@@ -33,6 +33,13 @@ jobs:
           uv sync --locked --dev
           npm --prefix app/static ci
           npm --prefix app/static run build
+          # Regional EC2 mirrors can stall font/audio packages for many minutes.
+          # Keep signature checks and use Ubuntu's official HTTPS archive on this
+          # ephemeral runner; this does not change the published image or Unraid.
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+          fi
+          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "2";' | sudo tee /etc/apt/apt.conf.d/99wizarr-ci-network >/dev/null
           uv run --frozen playwright install --with-deps chromium
       - name: Check code and run regression tests
         run: |
