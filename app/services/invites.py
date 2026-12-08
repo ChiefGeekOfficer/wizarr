@@ -67,7 +67,9 @@ def _get_form_list(form: Any, key: str) -> list[str]:
     return []
 
 
-def create_invite(form: Any) -> Invitation:
+def create_invite(
+    form: Any, *, source_user_id=None, source_invite_key=None
+) -> Invitation:
     """Takes a WTForms or dict-like `form` with the same keys as your old version."""
     # Metadata stays on the invitation; it is not a media-user name or policy.
     from app.services.invitation_email import email_address
@@ -189,6 +191,8 @@ def create_invite(form: Any) -> Invitation:
         recipient_email=recipient_email or None,
         private_note=private_note or None,
         creation_key=form.get("_creation_key") or None,
+        source_user_id=source_user_id,
+        source_invite_key=source_invite_key,
         used=False,
         used_at=None,
         created=now,
@@ -261,6 +265,16 @@ def create_invite(form: Any) -> Invitation:
     # Wire up LDAP user creation flag
     invite.create_ldap_user = bool(form.get("create_ldap_user"))
 
+    if source_user_id is not None:
+        from app.models import InvitationSourceAction
+
+        db.session.add(
+            InvitationSourceAction(
+                request_key=invite.creation_key,
+                invitation_id=invite.id,
+                source_user_id=source_user_id,
+            )
+        )
     db.session.commit()
     return invite
 

@@ -32,6 +32,13 @@
       }
 
       function handleServerToggle(checkbox, serverId) {
+          if (document.querySelector('input[name="source_user_id"]')) {
+              document.querySelectorAll('#server-grid input[name="server_ids"]').forEach(target => {
+                  target.closest('#server-grid > div').querySelectorAll('input:not([name="server_ids"]), select').forEach(input => {
+                      input.disabled = !target.checked;
+                  });
+              });
+          }
           // When a server is unchecked, clear its library dropdown to prevent duplicate submissions
           if (!checkbox.checked) {
               const dropdown = document.getElementById(`libMenu${serverId}`);
@@ -65,6 +72,13 @@
               libraryCheckboxes.forEach(libCheckbox => {
                   libCheckbox.disabled = !checkbox.checked;
               });
+              // A user-origin invitation has exactly one target. Only that
+              // target's account mode and policies may reach the server.
+              if (document.querySelector('input[name="source_user_id"]')) {
+                  checkbox.closest('#server-grid > div').querySelectorAll('input:not([name="server_ids"]), select').forEach(input => {
+                      input.disabled = !checkbox.checked;
+                  });
+              }
               // Plex restrictions of a server that is not selected must not apply
               document.querySelectorAll(`#plexRestrictions${serverId} input`).forEach(input => {
                   input.disabled = !checkbox.checked;

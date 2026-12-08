@@ -129,3 +129,48 @@ creates a diagnostic-receipt table and adds nullable trace fields to existing
 send attempts. Existing invitations, users, settings and send keys are preserved.
 Downgrading to `20261208_invitation_delivery` removes these new diagnostics only;
 use the same stopped-container appdata-backup procedure before updating.
+
+
+## Invite an existing user to another media server
+
+In **Users**, choose **Invite to another server** on an individual user card or
+in **User Details**. The normal invitation dialog prefills the known email and
+nickname/username as the private recipient label. Correct either before creating;
+a user without an email can still receive a copied link. Email delivery is opt-in.
+
+Select one destination server, its enabled libraries, access duration, expiry,
+and Emby account mode where applicable. Servers already represented by the
+user's known linked accounts are excluded. For Plex, Emby and Jellyfin, at least one enabled library is required. Leaving
+the picker untouched saves the currently enabled libraries on the invitation;
+later server-default changes do not expand that selection. Source library permissions, passwords,
+access tokens and account expiry are never copied. Existing source access remains
+unchanged. The recipient completes normal destination onboarding; an invitation
+email does not itself provision an account or link Emby Connect.
+
+**User Details → Invitations to other servers** shows Pending, Accepted, Expired,
+or Setup in progress. This is administrative provenance, not proof that the
+person redeeming the link owns the original account. No new account-linking rule
+is introduced. Names/notes and source-account information stay admin-only.
+
+A second action for the same user and destination reuses an outstanding invitation
+and its original permissions/email; it does not send another message. Manage
+copying, deliberate resend or revocation from **Invitations**. After an ordinary
+invite is used or expires, another can be created if that destination is still
+eligible. An unfinished Emby Connect setup retains the original invitation even
+after expiry; review that setup before revoking it and starting again. Existing
+destination accounts still follow normal onboarding collision handling; email
+matching never authorizes replacing an account.
+
+Migration `20261208_user_server_invites` adds nullable source provenance and a
+unique pending-invitation key, plus a table of consumed form actions. Replaying
+an action returns its original invitation, even after acceptance or expiry; if
+that invitation was deleted, the action asks you to reopen the user. Existing
+invitations keep NULL values. Deleting
+the source user retains the invitation but removes its source reference. Back up
+appdata and secrets before updating. Downgrade to `20261208_invitation_email_test`
+removes this provenance/deduplication metadata (including consumed form actions)
+and preserves invitations, grants,
+and delivery history; previously emailed links remain valid. Restoring a backup
+also discards subsequent changes, and neither rollback method reverses remote
+accounts or sent messages. As with other releases, stable promotion publishes an
+image; it does not deploy to Unraid.

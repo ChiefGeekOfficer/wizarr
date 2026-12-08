@@ -22,9 +22,9 @@
   <h1 id="invite-modal-title"
       class="text-lg font-semibold text-gray-900 sm:text-xl dark:text-white">
     {% if not link %}
-      {{ _("Create Invitation") }}
+      {{ _("Invite to another server") if source_user else _("Create Invitation") }}
     {% else %}
-      {{ _("Invitation Created") }}
+      {{ _("Existing invitation") if reused_pending else _("Invitation Created") }}
     {% endif %}
   </h1>
   <button onclick="closeInviteModal()"
@@ -42,6 +42,7 @@
 </div>
 {% if not link %}
   <form class="flex min-h-0 flex-1 flex-col"
+        data-source-user="{{ source_user.id if source_user else '' }}"
         hx-post="/invite"
         hx-target="#inviteModalContent"
         hx-swap="innerHTML"
@@ -54,6 +55,12 @@
                role="alert">{{ error_message }}</div>
         {% endif %}
       </div>
+      {% if source_user %}
+        <input type="hidden" name="source_user_id" value="{{ source_user.id }}">
+        <p class="text-sm text-gray-600 dark:text-gray-300">{{ _("Invite") }} <strong>{{ source_user.username }}</strong> {{ _("to one other media server. Review their email and choose the destination permissions. Their existing access stays unchanged.") }}</p>
+        {% include "partials/user_server_invites.html" %}
+        {% if not servers %}<p role="status">{{ _("No other media servers are available for this user.") }}</p>{% endif %}
+      {% endif %}
       <input type="hidden" name="creation_token" value="{{ creation_token }}">
       <fieldset class="space-y-3">
         <legend class="{{ label_class }}">{{ _("Recipient (optional)") }}</legend>
@@ -62,7 +69,7 @@
           <input id="recipient_name"
                  name="recipient_name"
                  maxlength="120"
-                 value="{{ request.form.get('recipient_name', '') }}"
+                 value="{{ request.form.get('recipient_name', (source_user.identity.nickname if source_user.identity and source_user.identity.nickname else source_user.username) if source_user else '') }}"
                  class="{{ field_class }}"
                  placeholder="{{ _('Aunt Jane') }}">
         </div>
@@ -72,7 +79,7 @@
                  name="recipient_email"
                  type="email"
                  maxlength="320"
-                 value="{{ request.form.get('recipient_email', '') }}"
+                 value="{{ request.form.get('recipient_email', (source_user.email or '') if source_user else '') }}"
                  class="{{ field_class }}">
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _("For a single-use invitation. Prefills account email; the invitee can correct it and separately confirm their Emby Connect email.") }}</p>
         </div>
@@ -137,7 +144,7 @@
         <div id="server-grid" class="space-y-3">
           {% for s in servers %}
             <div class="relative rounded-lg border border-gray-200 bg-white transition-colors has-[>input:checked]:border-primary has-[>input:focus-visible]:ring-2 has-[>input:focus-visible]:ring-primary dark:border-gray-700 dark:bg-gray-800">
-              <input type="checkbox"
+              <input type="{{ 'radio' if source_user else 'checkbox' }}"
                      class="sr-only peer"
                      id="srv{{ s.id }}"
                      name="server_ids"
@@ -206,7 +213,7 @@
                             aria-controls="libMenu{{ s.id }}"
                             aria-expanded="false"
                             hx-post="/invite/scan-libraries"
-                            hx-vals='{"server_ids":"{{ s.id }}"}'
+                            hx-vals='{"server_ids":"{{ s.id }}", "enabled_only":"{{ "true" if source_user else "false" }}"}'
                             hx-target="#libMenu{{ s.id }} .dropdown-content"
                             hx-swap="innerHTML"
                             hx-trigger="click[!isLibraryDropdownLoaded('libMenu{{ s.id }}')]"
@@ -270,7 +277,7 @@
           <!-- Invite Settings Section -->
           <div class="space-y-4">
             <h2 class="text-base font-semibold text-gray-800 dark:text-gray-200">{{ _("Invite Settings") }}</h2>
-            {{ toggle("unlimited", "unlimited", _("Unlimited Usages")) }}
+            {% if not source_user %}{{ toggle("unlimited", "unlimited", _("Unlimited Usages")) }}{% endif %}
             <!-- Duration (in days) -->
             <div>
               <label for="duration" class="{{ label_class }}">
@@ -306,7 +313,9 @@
       <button onclick="closeInviteModal()"
               type="button"
               class="{{ secondary_button_class }}">{{ _("Cancel") }}</button>
-      <button type="submit" class="{{ primary_button_class }}">{{ _("Create Invitation") }}</button>
+      <button type="submit"
+              {% if source_user and not servers %}disabled{% endif %}
+              class="{{ primary_button_class }}">{{ _("Create Invitation") }}</button>
     </div>
   </form>
 {% else %}
@@ -322,9 +331,10 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
           </svg>
         </div>
-        <h3 class="text-lg font-semibold text-gray-900 dark:text-white">{{ _("Successfully generated an Invitation!") }}</h3>
+        <h3 class="text-lg font-semibold text-gray-900 dark:text-white">{{ _("Existing invitation") if reused_pending else _("Successfully generated an Invitation!") }}</h3>
       </div>
       <div>
+        {% if reused_pending %}<p role="status" class="mb-3 text-sm text-amber-800 dark:text-amber-200">{{ _("This action already has an invitation. Reusing its original link and permissions; no additional email was sent. Manage delivery or revoke it from Invitations.") }} {{ _("Status") }}: {{ _(reused_state) }}</p>{% endif %}
         <label for="link" class="{{ label_class }}">{{ _("Invitation Link") }}</label>
         <div class="flex gap-2">
           <input readonly
@@ -353,9 +363,11 @@
       <button onclick="closeInviteModal()"
               type="button"
               class="{{ secondary_button_class }}">{{ _("Close") }}</button>
-      <button onclick="createAnother()"
-              type="button"
-              class="{{ primary_button_class }}">{{ _("Create Another") }}</button>
+      {% if not source_user %}
+        <button onclick="createAnother()"
+                type="button"
+                class="{{ primary_button_class }}">{{ _("Create Another") }}</button>
+      {% endif %}
     </div>
   </div>
 {% endif %}

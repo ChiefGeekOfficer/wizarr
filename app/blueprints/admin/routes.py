@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from flask import (
     Blueprint,
     Response,
+    abort,
     jsonify,
     redirect,
     render_template,
@@ -35,7 +36,7 @@ from app.models import (
     invitation_servers,
     invitation_users,
 )
-from app.services import invitation_email
+from app.services import invitation_email, user_server_invites
 from app.services.expiry import get_expiring_this_week_users
 from app.services.identity_linking import link_user_accounts, primary_account
 from app.services.invites import create_invite
@@ -151,8 +152,19 @@ def invite():
     if not request.headers.get("HX-Request"):
         return redirect(url_for(".dashboard"))
 
-    # All servers for dropdown
-    servers = MediaServer.query.order_by(MediaServer.name).all()
+    source_id = (request.form if request.method == "POST" else request.args).get(
+        "source_user_id"
+    )
+    source_user = None
+    if source_id is not None:
+        if not source_id.isdigit():
+            abort(400)
+        source_user = db.get_or_404(User, int(source_id))
+    servers = (
+        user_server_invites.destinations(source_user)
+        if source_user
+        else MediaServer.query.order_by(MediaServer.name).all()
+    )
     first_server = servers[0] if servers else None
 
     # Determine which server is being targeted (id from form or query)
@@ -169,7 +181,9 @@ def invite():
     target_server = None
     for sid in chosen_ids:
         if sid:
-            target_server = db.session.get(MediaServer, int(sid))
+            target_server = next(
+                (server for server in servers if str(server.id) == sid), None
+            )
             break
     if not target_server:
         target_server = first_server
@@ -183,7 +197,8 @@ def invite():
     ldap_enabled = ldap_config and ldap_config.enabled
 
     creation_token = request.form.get("creation_token") or invitation_email.token(
-        "create"
+        "create-user" if source_user else "create",
+        source_user.id if source_user else None,
     )
     if request.method == "POST":
         from app.models import WizardBundle
@@ -192,23 +207,88 @@ def invite():
 
         try:
             key = None
+            source_key = None
+            reused_pending = False
             if request.form.get("creation_token"):
                 key = invitation_email.token_key(
-                    request.form["creation_token"], "create"
+                    request.form["creation_token"],
+                    "create-user" if source_user else "create",
+                    source_user.id if source_user else None,
                 )
-            elif request.form.get("send_email"):
+            elif source_user or request.form.get("send_email"):
                 raise ValueError(
                     "Reopen New Invite before sending an email invitation."
                 )
+            # Resolve a consumed source action first: retries preserve the first
+            # outcome even if permissions, destination accounts, or expiry changed.
             invite = (
-                Invitation.query.filter_by(creation_key=key).first() if key else None
+                user_server_invites.resolve_action(source_user, key)
+                if source_user
+                else None
             )
+            reused_pending = invite is not None
+            if invite is None:
+                invite = (
+                    Invitation.query.filter_by(creation_key=key).first()
+                    if key
+                    else None
+                )
+                if source_user and invite and invite.source_user_id != source_user.id:
+                    raise ValueError("Reopen the invitation from the selected user.")
+            permitted = set()
+            if source_user and invite is None:
+                if len(chosen_ids) != 1 or chosen_ids[0] not in {
+                    str(server.id) for server in servers
+                }:
+                    raise ValueError(
+                        "Choose one destination where this user does not already have a known account."
+                    )
+                if request.form.get("unlimited"):
+                    raise ValueError(
+                        "Invitations from an existing user must be single-use."
+                    )
+                invite, source_key = user_server_invites.prepare(
+                    source_user, int(chosen_ids[0])
+                )
+                reused_pending = invite is not None
+                if invite is None:
+                    # Never accept source-server, disabled, or fabricated library IDs.
+                    libraries = request.form.getlist("libraries")
+                    permitted = {
+                        str(lib.id)
+                        for lib in Library.query.filter_by(
+                            server_id=int(chosen_ids[0]), enabled=True
+                        ).all()
+                    }
+                    if any(library not in permitted for library in libraries):
+                        raise ValueError(
+                            "Choose only enabled libraries on the destination server."
+                        )
+                    if (
+                        target_server.server_type in ("plex", "emby", "jellyfin")
+                        and not permitted
+                    ):
+                        raise ValueError(
+                            "Scan and enable at least one library on the destination server before inviting this user."
+                        )
             created = invite is None
             if created:
                 values = request.form.copy()
                 values["_creation_key"] = key
+                if (
+                    source_user
+                    and not values.getlist("libraries")
+                    and not values.get("library_picker_used")
+                ):
+                    # Snapshot this destination's enabled defaults; later settings
+                    # changes must not broaden an already issued invitation.
+                    values.setlist("libraries", sorted(permitted))
                 try:
-                    invite = create_invite(values)
+                    invite = create_invite(
+                        values,
+                        source_user_id=source_user.id if source_user else None,
+                        source_invite_key=source_key,
+                    )
                 except IntegrityError:
                     db.session.rollback()
                     invite = (
@@ -216,16 +296,25 @@ def invite():
                         if key
                         else None
                     )
+                    if invite is None and source_key:
+                        invite = Invitation.query.filter_by(
+                            source_invite_key=source_key
+                        ).first()
+                        reused_pending = invite is not None
                     if invite is None:
                         raise
                     created = False
+            if source_user:
+                invite = user_server_invites.record_action(source_user, key, invite)
         except ValueError as e:
+            db.session.rollback()
             # Return user-friendly error message
             error_message = str(e)
             return (
                 render_template(
                     "modals/invite.html",
                     error_message=error_message,
+                    source_user=source_user,
                     creation_token=creation_token,
                     server_type=server_type,
                     allow_downloads=allow_downloads,
@@ -260,6 +349,9 @@ def invite():
         return render_template(
             "modals/invite.html",
             link=link,
+            source_user=source_user,
+            reused_pending=reused_pending,
+            reused_state=user_server_invites.status(invite) if reused_pending else None,
             created_invite=invite,
             email_notice=email_notice,
             email_state=invitation_email.delivery_state(invite),
@@ -281,6 +373,9 @@ def invite():
     return render_template(
         "modals/invite.html",
         creation_token=creation_token,
+        source_user=source_user,
+        source_invites=user_server_invites.history(source_user) if source_user else [],
+        source_invite_status=user_server_invites.status,
         server_type=server_type,
         allow_downloads=allow_downloads,
         allow_live_tv=allow_live_tv,
@@ -1093,9 +1188,10 @@ def invite_scan_libraries():
 
         # Flush so the temporary changes are visible for listing
         db.session.flush()
-        server_libs[server.id] = (
-            Library.query.filter_by(server_id=server.id).order_by(Library.name).all()
-        )
+        library_query = Library.query.filter_by(server_id=server.id)
+        if request.form.get("enabled_only") == "true":
+            library_query = library_query.filter_by(enabled=True)
+        server_libs[server.id] = library_query.order_by(Library.name).all()
 
     db.session.commit()
 
@@ -1407,6 +1503,8 @@ def user_details_modal(db_id: int):
         user=details.user,
         join_date=details.join_date,
         accounts_info=details.accounts_info,
+        source_invites=user_server_invites.history(details.user),
+        source_invite_status=user_server_invites.status,
     )
 
 

@@ -675,3 +675,156 @@ def test_diagnostic_email_migration_preserves_invitations_and_delivery_history(
         with engine.connect() as conn:
             assert not conn.execute(text("SELECT * FROM invitation_email_test")).all()
         engine.dispose()
+
+
+def test_user_server_invite_migration_preserves_existing_data(migration_app, temp_db):
+    """Provenance upgrades preserve grants; rollback removes only new metadata."""
+    with migration_app.app_context():
+        upgrade(revision="20261208_invitation_email_test")
+        engine = create_engine(temp_db)
+        with engine.begin() as conn:
+            conn.execute(
+                text("""
+                INSERT INTO media_server
+                    (id, name, server_type, url, api_key, verified, created_at,
+                     allow_downloads, allow_live_tv, allow_mobile_uploads, hide_users_from_login)
+                VALUES (81, 'Destination Emby', 'emby', 'http://emby.invalid', 'test',
+                        1, '2026-12-08', 0, 0, 0, 1)
+            """)
+            )
+            conn.execute(
+                text("""
+                INSERT INTO "user" (id, token, username, email, code, is_disabled, is_ldap_user)
+                VALUES (81, 'source-token', 'family', 'family@example.com', 'SOURCE81', 0, 0)
+            """)
+            )
+            conn.execute(
+                text("""
+                INSERT INTO invitation (id, code, used, created, recipient_email, creation_key)
+                VALUES (81, 'OLDINV81', 0, '2026-12-08', 'family@example.com', 'create-81')
+            """)
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO library (id, name, external_id, enabled, server_id) VALUES (81, 'Movies', 'movies-81', 1, 81)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invitation_server (invite_id, server_id, used) VALUES (81, 81, 0)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invite_library (invite_id, library_id) VALUES (81, 81)"
+                )
+            )
+            conn.execute(
+                text("""
+                INSERT INTO invitation_email_attempt (request_key, invitation_id, created_at, sender, message_id)
+                VALUES ('send-81', 81, '2026-12-08', 'sender@example.com', '<mail-81@example.com>')
+            """)
+            )
+            queries = (
+                text(
+                    "SELECT id, code, used, created, recipient_email, creation_key FROM invitation WHERE id=81"
+                ),
+                text("SELECT * FROM invitation_server"),
+                text("SELECT * FROM invite_library"),
+                text("SELECT * FROM invitation_email_attempt"),
+                text('SELECT * FROM "user" WHERE id=81'),
+            )
+            expected = [conn.execute(query).all() for query in queries]
+
+        def preserved():
+            with engine.connect() as conn:
+                for query, rows in zip(queries, expected, strict=True):
+                    assert conn.execute(query).all() == rows
+                assert not conn.execute(text("PRAGMA foreign_key_check")).all()
+
+        upgrade(revision="20261208_user_server_invites")
+        preserved()
+        with engine.begin() as conn:
+            assert conn.execute(
+                text(
+                    "SELECT source_user_id, source_invite_key FROM invitation WHERE id=81"
+                )
+            ).one() == (None, None)
+            conn.execute(
+                text(
+                    "UPDATE invitation SET source_user_id=81, source_invite_key='81:81' WHERE id=81"
+                )
+            )
+        with engine.begin() as conn:
+            conn.execute(
+                text("""
+                INSERT INTO invitation_source_action (request_key, invitation_id, source_user_id)
+                VALUES ('action-81', 81, 81)
+            """)
+            )
+        with engine.begin() as conn, pytest.raises(IntegrityError, match="UNIQUE"):
+            conn.execute(
+                text("""
+                INSERT INTO invitation (id, code, used, created, source_user_id, source_invite_key)
+                VALUES (82, 'DUPLCT82', 0, '2026-12-08', 81, '81:81')
+            """)
+            )
+        preserved()
+        with engine.begin() as conn, pytest.raises(IntegrityError, match="UNIQUE"):
+            conn.execute(
+                text("""
+                INSERT INTO invitation_source_action (request_key, invitation_id, source_user_id)
+                VALUES ('action-81', 81, 81)
+            """)
+            )
+        downgrade(revision="20261208_invitation_email_test")
+        preserved()
+        with engine.connect() as conn:
+            assert not conn.execute(
+                text(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='invitation_source_action'"
+                )
+            ).all()
+            columns = {
+                row[1] for row in conn.execute(text("PRAGMA table_info(invitation)"))
+            }
+            assert (
+                "source_user_id" not in columns and "source_invite_key" not in columns
+            )
+        upgrade(revision="20261208_user_server_invites")
+        preserved()
+        with engine.begin() as conn:
+            conn.execute(text("PRAGMA foreign_keys=ON"))
+            assert not conn.execute(
+                text("SELECT * FROM invitation_source_action")
+            ).all()
+            conn.execute(
+                text("""
+                INSERT INTO invitation_source_action (request_key, invitation_id, source_user_id)
+                VALUES ('action-81', 81, 81)
+            """)
+            )
+            conn.execute(
+                text(
+                    "UPDATE invitation SET source_user_id=81, source_invite_key='81:81' WHERE id=81"
+                )
+            )
+            conn.execute(text('DELETE FROM "user" WHERE id=81'))
+            assert conn.execute(
+                text("SELECT source_user_id, code FROM invitation WHERE id=81")
+            ).one() == (None, "OLDINV81")
+            assert (
+                conn.execute(
+                    text("SELECT count(*) FROM invite_library WHERE invite_id=81")
+                ).scalar_one()
+                == 1
+            )
+            assert not conn.execute(text("PRAGMA foreign_key_check")).all()
+            conn.execute(text("DELETE FROM invitation WHERE id=81"))
+            assert conn.execute(
+                text(
+                    "SELECT request_key, invitation_id, source_user_id FROM invitation_source_action"
+                )
+            ).all() == [("action-81", None, 81)]
+            assert not conn.execute(text("PRAGMA foreign_key_check")).all()
+        engine.dispose()

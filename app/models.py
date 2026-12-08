@@ -87,6 +87,11 @@ class Invitation(db.Model):
     recipient_email = db.Column(db.String(320), nullable=True)
     private_note = db.Column(db.Text, nullable=True)
     creation_key = db.Column(db.String(64), nullable=True, unique=True, index=True)
+    # Admin-only invitation origin; never an account-linking or access grant.
+    source_user_id = db.Column(
+        db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    source_invite_key = db.Column(db.String(64), nullable=True, unique=True, index=True)
     email_status = db.Column(db.String(24), nullable=True)
     email_request_key = db.Column(db.String(64), nullable=True)
     email_attempted_at = db.Column(db.DateTime, nullable=True)
@@ -172,6 +177,18 @@ class Invitation(db.Model):
     def get_all_users(self):
         """Get all users who have used this invitation."""
         return list(self.users)  # type: ignore
+
+
+class InvitationSourceAction(db.Model):
+    """Consumed source-user actions survive invitation deletion and retries."""
+
+    __tablename__ = "invitation_source_action"
+    request_key = db.Column(db.String(64), primary_key=True)
+    invitation_id = db.Column(
+        db.Integer, db.ForeignKey("invitation.id", ondelete="SET NULL"), nullable=True
+    )
+    # Kept as historical binding, not a foreign key/account relationship.
+    source_user_id = db.Column(db.Integer, nullable=False)
 
 
 class InvitationEmailAttempt(db.Model):
