@@ -1,0 +1,37 @@
+{% set delivery_context = delivery_context|default('list') %}
+{% set delivery_id = delivery_context ~ '-invitation-delivery-' ~ created_invite.id %}
+<div id="{{ delivery_id }}"
+     class="p-3 space-y-2 text-sm"
+     aria-live="polite">
+  <p class="font-medium">{{ _("Email to") }}: {{ created_invite.recipient_email }}</p>
+  {% if email_state == "sent" %}
+    <p class="text-green-700 dark:text-green-400">{{ _("Sent — accepted by your mail server. Inbox delivery is not confirmed; ask the recipient to check spam too.") }}</p>
+  {% elif email_state == "sending" %}
+    <p>{{ _("Sending. Refresh the invitations page to check the result before trying again.") }}</p>
+  {% elif email_state == "unknown" %}
+    <p class="text-amber-700 dark:text-amber-300">{{ _("Delivery is unconfirmed after an interruption. Check with the recipient before resending; they may already have the email.") }}</p>
+  {% elif email_state == "failed" %}
+    <p class="text-red-600 dark:text-red-400">{{ _("Email failed. The invitation is saved; retry sending this same link after fixing the issue.") }}</p>
+  {% else %}
+    <p>{{ _("Email has not been sent.") }}</p>
+  {% endif %}
+  {% if email_notice or created_invite.email_error %}<p role="alert"
+   class="text-amber-700 dark:text-amber-300">{{ email_notice or created_invite.email_error }}</p>{% endif %}
+  {% if created_invite.email_sent_at %}<p class="text-xs">{{ _("Last accepted by mail server") }}: {{ created_invite.email_sent_at|local_date("%b %-d, %Y at %-I:%M %p") }}</p>{% endif %}
+  {% if allow_send is not defined or allow_send %}
+    <form hx-post="{{ url_for('admin.email_invitation', invite_id=created_invite.id) }}"
+          hx-target="#{{ delivery_id }}"
+          hx-swap="outerHTML"
+          hx-disabled-elt="find button"
+          {% if email_state in ['sent', 'unknown'] %}hx-confirm="{{ _('Send this invitation email again? The recipient may already have a copy.') }}"{% endif %}>
+      <input type="hidden" name="delivery_context" value="{{ delivery_context }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="email_token" value="{{ email_token }}">
+      <button type="submit"
+              class="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600"
+              {% if email_state == 'sending' %}disabled{% endif %}>{{ _("Resend invitation email") if email_state in ['sent', 'unknown'] else _('Send invitation email') }}</button>
+    </form>
+  {% else %}
+    <p>{{ _("This invitation is no longer active; email sending is unavailable.") }}</p>
+  {% endif %}
+</div>

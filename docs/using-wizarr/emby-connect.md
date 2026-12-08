@@ -37,6 +37,12 @@ The saved Emby API key must have administrator access to `/Users/{Id}/Connect/Li
 Keep it only in Wizarr's server configuration. Remote access to Emby must already
 work; Connect discovers the server but is not a relay, tunnel, or firewall fix.
 
+## Recipient notes and email delivery
+
+You can label a single-use invitation, add a private admin note, and optionally
+[email its link](invitation-email.md). The recipient email prefills onboarding but
+remains editable and requires separate confirmation before Connect linking.
+
 ## Phone-to-TV journey
 
 ### Let the invitee choose

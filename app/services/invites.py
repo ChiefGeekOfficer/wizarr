@@ -69,6 +69,27 @@ def _get_form_list(form: Any, key: str) -> list[str]:
 
 def create_invite(form: Any) -> Invitation:
     """Takes a WTForms or dict-like `form` with the same keys as your old version."""
+    # Metadata stays on the invitation; it is not a media-user name or policy.
+    from app.services.invitation_email import email_address
+
+    recipient_name = (form.get("recipient_name") or "").strip()
+    recipient_email = (form.get("recipient_email") or "").strip()
+    private_note = (form.get("private_note") or "").strip()
+    if (
+        len(recipient_name) > 120
+        or len(private_note) > 2000
+        or len(recipient_email) > 320
+    ):
+        raise ValueError("Recipient name, email or private note is too long.")
+    if recipient_email:
+        recipient_email = email_address(recipient_email)
+        if form.get("unlimited"):
+            raise ValueError(
+                "Use a single-use invitation for a named email recipient. Reusable links must not prefill someone's email."
+            )
+    if form.get("send_email") and not recipient_email:
+        raise ValueError("Enter a recipient email before choosing email delivery.")
+
     # generate or validate provided code
     code = (form.get("code") or _generate_code()).strip().upper()
 
@@ -164,6 +185,10 @@ def create_invite(form: Any) -> Invitation:
     invite = Invitation(
         code=code,
         emby_account_mode=mode,
+        recipient_name=recipient_name or None,
+        recipient_email=recipient_email or None,
+        private_note=private_note or None,
+        creation_key=form.get("_creation_key") or None,
         used=False,
         used_at=None,
         created=now,

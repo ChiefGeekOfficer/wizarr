@@ -164,3 +164,26 @@ To reclaim the footer space, open **Settings → General → Display**, check
 the choice, which persists in Wizarr's existing database. Uncheck it to restore
 the banner. This is a fork setting; no container variable or data migration is
 needed. Existing installations keep the banner until this option is selected.
+
+## Optional invitation email
+
+The development image includes private recipient labels/notes and targeted SMTP
+invitation delivery. After updating the dev stack, configure **Settings →
+Invitation email**, including your externally reachable Wizarr URL. Email remains
+disabled until configured; no SMTP credentials belong in the Compose file. See
+[recipient notes, delivery states and rollback](../../docs/using-wizarr/invitation-email.md).
+The image migration adds nullable fields and a consumed-send-key table. Back up
+appdata and secrets before updating; restoring only an older image is not the
+recommended rollback. This development update does not promote `stable`.
+
+## Library selection on newly added servers
+
+The development build also fixes unchecked libraries being enabled again after
+adding a server and rescanning. The complete scanned inventory is now saved,
+including disabled rows. Select at least one library before saving a scanned
+server; an empty Plex permission set fails before making a Plex invitation.
+
+If a server was added with the affected version, edit it after updating, scan,
+reselect the intended libraries, and save. Previously lost checkbox choices cannot
+be recovered automatically. Check older invitations separately: explicit saved
+invitation grants and permissions already applied to media users are not rewritten.

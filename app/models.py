@@ -82,6 +82,16 @@ class Invitation(db.Model):
     __tablename__ = "invitation"
     id = db.Column(db.Integer, primary_key=True)
     code = db.Column(db.String, nullable=False, index=True)
+    # Admin metadata is never included in public invitation templates/emails.
+    recipient_name = db.Column(db.String(120), nullable=True)
+    recipient_email = db.Column(db.String(320), nullable=True)
+    private_note = db.Column(db.Text, nullable=True)
+    creation_key = db.Column(db.String(64), nullable=True, unique=True, index=True)
+    email_status = db.Column(db.String(24), nullable=True)
+    email_request_key = db.Column(db.String(64), nullable=True)
+    email_attempted_at = db.Column(db.DateTime, nullable=True)
+    email_sent_at = db.Column(db.DateTime, nullable=True)
+    email_error = db.Column(db.String(255), nullable=True)
     # Snapshot at creation: NULL/old invitations always mean local-only.
     emby_account_mode = db.Column(db.String(16), nullable=True, default="local")
     used = db.Column(db.Boolean, default=False, nullable=False)
@@ -162,6 +172,19 @@ class Invitation(db.Model):
     def get_all_users(self):
         """Get all users who have used this invitation."""
         return list(self.users)  # type: ignore
+
+
+class InvitationEmailAttempt(db.Model):
+    """Consumed send keys survive subsequent resends; never store message content."""
+
+    __tablename__ = "invitation_email_attempt"
+    request_key = db.Column(db.String(64), primary_key=True)
+    invitation_id = db.Column(
+        db.Integer, db.ForeignKey("invitation.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
 
 
 class EmbyConnectOnboarding(db.Model):

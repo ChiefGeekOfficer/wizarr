@@ -48,10 +48,49 @@
         hx-disabled-elt="find button[type='submit']"
         onsubmit="return validateServerSelection()">
     <div class="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
-      {% if error_message %}
-        <div class="p-4 text-sm text-red-800 rounded-lg bg-red-50 dark:bg-red-800 dark:text-red-200"
-             role="alert">{{ error_message }}</div>
-      {% endif %}
+      <div id="invite-form-errors" aria-live="polite">
+        {% if error_message %}
+          <div class="p-4 text-sm text-red-800 rounded-lg bg-red-50 dark:bg-red-800 dark:text-red-200"
+               role="alert">{{ error_message }}</div>
+        {% endif %}
+      </div>
+      <input type="hidden" name="creation_token" value="{{ creation_token }}">
+      <fieldset class="space-y-3">
+        <legend class="{{ label_class }}">{{ _("Recipient (optional)") }}</legend>
+        <div>
+          <label for="recipient_name" class="{{ label_class }}">{{ _("Recipient name / label") }}</label>
+          <input id="recipient_name"
+                 name="recipient_name"
+                 maxlength="120"
+                 value="{{ request.form.get('recipient_name', '') }}"
+                 class="{{ field_class }}"
+                 placeholder="{{ _('Aunt Jane') }}">
+        </div>
+        <div>
+          <label for="recipient_email" class="{{ label_class }}">{{ _("Recipient email") }}</label>
+          <input id="recipient_email"
+                 name="recipient_email"
+                 type="email"
+                 maxlength="320"
+                 value="{{ request.form.get('recipient_email', '') }}"
+                 class="{{ field_class }}">
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _("For a single-use invitation. Prefills account email; the invitee can correct it and separately confirm their Emby Connect email.") }}</p>
+        </div>
+        <div>
+          <label for="private_note" class="{{ label_class }}">{{ _("Private admin note") }}</label>
+          <textarea id="private_note"
+                    name="private_note"
+                    rows="2"
+                    maxlength="2000"
+                    class="{{ field_class }}">{{ request.form.get('private_note', '') }}</textarea>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _("The name/label and note are visible only to administrators, never in the email or acceptance screen.") }}</p>
+        </div>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox"
+       name="send_email"
+       value="true"
+       {% if request.form.get('send_email') %}checked{% endif %}>{{ _("Email this invitation when created") }}</label>
+        <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Configure the sender in Settings → Invitation email. Otherwise you can copy the link and send it yourself.") }}</p>
+      </fieldset>
       <!-- Invite Code -->
       <div>
         <label for="code" class="{{ label_class }}">
@@ -304,6 +343,11 @@
            class="mt-2 text-sm text-green-600 dark:text-green-500"
            hidden>{{ _("Link has been copied to clipboard!") }}</p>
       </div>
+      {% if created_invite and created_invite.recipient_email %}
+        {% with delivery_context="modal" %}
+          {% include "partials/invitation_delivery.html" %}
+        {% endwith %}
+      {% endif %}
     </div>
     <div class="{{ footer_class }}">
       <button onclick="closeInviteModal()"

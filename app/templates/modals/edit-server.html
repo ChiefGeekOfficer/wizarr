@@ -185,7 +185,7 @@
                 Scanning...
               </span>
               <div id="libraries" class="space-y-2 mt-2">
-                {% set libs = server.libraries|sort(attribute='name') %}
+                {% set libs = submitted_libraries if submitted_libraries is defined else server.libraries|sort(attribute='name') %}
                 {% include "partials/library_checkboxes.html" with context %}
               </div>
             </div>

@@ -111,7 +111,10 @@ def create_media_blueprint(server_type: str, url_prefix: str) -> Blueprint:
 
         invitation = Invitation.query.filter_by(code=form.code.data).first()
         if invitation and invitation.emby_account_mode in ("connect", "optional"):
-            session["emby_prefill_email"] = (form.email.data or "")[:320]
+            session["emby_prefill_email"] = {
+                "code": invitation.code,
+                "email": (form.email.data or "")[:320],
+            }
             return redirect(url_for("emby.connect_onboarding", code=invitation.code))
 
         if form.validate_on_submit():

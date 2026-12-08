@@ -1,5 +1,12 @@
 {# templates/partials/library_checkboxes.html #}
+<input type="hidden" name="libraries_present" value="1" />
 {% for lib in libs %}
+  <input type="hidden"
+         name="available_libraries"
+         value="{{ lib.external_id }}" />
+  <input type="hidden"
+         name="library_name_{{ lib.external_id }}"
+         value="{{ lib.name }}" />
   <div class="flex items-center ps-2 rounded hover:bg-gray-100 dark:hover:bg-gray-600 cursor-pointer">
     <input type="checkbox"
            name="libraries"

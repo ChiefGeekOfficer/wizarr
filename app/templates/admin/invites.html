@@ -21,7 +21,7 @@
                name="q"
                type="search"
                maxlength="200"
-               placeholder="{{ _('Search code or recipient username') }}"
+               placeholder="{{ _('Search recipient, code or private note') }}"
                class="w-full bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                hx-post="/invite/table"
                hx-trigger="input changed delay:300ms, search"
@@ -46,11 +46,11 @@
       </div>
     </form>
     <div hx-post="/invite/table"
-         hx-trigger="load"
+         hx-trigger="load, invitationEmailUpdated from:body"
          hx-sync="#invite-filters:replace"
          hx-target="#invite_table"
          hx-swap="outerHTML settle:0ms"
-         hx-include="#invite-filters"
+         hx-include="#invite-filters,#invite_status,#invite_page"
          class="mb-6">
       <div id="invite_table"></div>
     </div>

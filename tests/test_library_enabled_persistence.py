@@ -6,6 +6,7 @@ set for invites that carry none of their own. Library scans must therefore not
 reset it, and the legacy settings scan must not delete rows it does not own.
 """
 
+import re
 from unittest.mock import Mock, patch
 
 import pytest
@@ -262,7 +263,7 @@ def test_add_server_scan_does_not_mix_identical_ids_from_saved_servers(
     assert resp.status_code == 200
     assert b"New Movies" in resp.data and b"New Music" in resp.data
     assert b"Existing Movies" not in resp.data
-    assert resp.text.count('value="1"') == 1
+    assert len(re.findall(r'name="libraries"\s+value="1"', resp.text)) == 1
     assert Library.query.filter_by(server_id=server.id).one().name == "Existing Movies"
 
 

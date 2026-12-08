@@ -17,6 +17,7 @@ from flask import (
 from flask_babel import _
 from flask_login import login_required
 from markupsafe import escape
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.extensions import db, limiter
@@ -34,6 +35,7 @@ from app.models import (
     invitation_servers,
     invitation_users,
 )
+from app.services import invitation_email
 from app.services.expiry import get_expiring_this_week_users
 from app.services.identity_linking import link_user_accounts, primary_account
 from app.services.invites import create_invite
@@ -180,38 +182,88 @@ def invite():
     ldap_config = LDAPConfiguration.query.first()
     ldap_enabled = ldap_config and ldap_config.enabled
 
+    creation_token = request.form.get("creation_token") or invitation_email.token(
+        "create"
+    )
     if request.method == "POST":
         from app.models import WizardBundle
 
         bundles = WizardBundle.query.order_by(WizardBundle.name).all()
 
         try:
-            invite = create_invite(request.form)
+            key = None
+            if request.form.get("creation_token"):
+                key = invitation_email.token_key(
+                    request.form["creation_token"], "create"
+                )
+            elif request.form.get("send_email"):
+                raise ValueError(
+                    "Reopen New Invite before sending an email invitation."
+                )
+            invite = (
+                Invitation.query.filter_by(creation_key=key).first() if key else None
+            )
+            created = invite is None
+            if created:
+                values = request.form.copy()
+                values["_creation_key"] = key
+                try:
+                    invite = create_invite(values)
+                except IntegrityError:
+                    db.session.rollback()
+                    invite = (
+                        Invitation.query.filter_by(creation_key=key).first()
+                        if key
+                        else None
+                    )
+                    if invite is None:
+                        raise
+                    created = False
         except ValueError as e:
             # Return user-friendly error message
             error_message = str(e)
-            return render_template(
-                "modals/invite.html",
-                error_message=error_message,
-                server_type=server_type,
-                allow_downloads=allow_downloads,
-                allow_live_tv=allow_live_tv,
-                servers=servers,
-                chosen_server_id=target_server.id if target_server else None,
-                bundles=bundles,
-                ldap_enabled=ldap_enabled,
-            ), 400
+            return (
+                render_template(
+                    "modals/invite.html",
+                    error_message=error_message,
+                    creation_token=creation_token,
+                    server_type=server_type,
+                    allow_downloads=allow_downloads,
+                    allow_live_tv=allow_live_tv,
+                    servers=servers,
+                    chosen_server_id=target_server.id if target_server else None,
+                    bundles=bundles,
+                    ldap_enabled=ldap_enabled,
+                ),
+                400,
+                {
+                    # Keep the original draft, including library permissions, when
+                    # displaying an error. Rerendering the form resets its defaults.
+                    "HX-Retarget": "#invite-form-errors",
+                    "HX-Reselect": "#invite-form-errors",
+                    "HX-Reswap": "outerHTML show:top",
+                },
+            )
 
-        current_url = request.headers.get("HX-Current-URL")
+        email_notice = None
+        if created and request.form.get("send_email"):
+            email_notice = invitation_email.send_invitation(invite, key)
+        current_url = request.headers.get("HX-Current-URL") or request.host_url
         parsed_url = urlparse(current_url)
         host_url = f"{parsed_url.scheme}://{parsed_url.netloc}"
-        link = f"{host_url}/j/{invite.code}"
-
-        invitations = Invitation.query.order_by(Invitation.created.desc()).all()
+        mail_config = invitation_email.settings()
+        link = (
+            invitation_email.link(invite, mail_config)
+            if mail_config.get("public_url")
+            else f"{host_url}/j/{invite.code}"
+        )
         return render_template(
             "modals/invite.html",
             link=link,
-            invitations=invitations,
+            created_invite=invite,
+            email_notice=email_notice,
+            email_state=invitation_email.delivery_state(invite),
+            email_token=invitation_email.token("email", invite.id),
             server_type=server_type,
             allow_downloads=allow_downloads,
             allow_live_tv=allow_live_tv,
@@ -227,6 +279,7 @@ def invite():
     bundles = WizardBundle.query.order_by(WizardBundle.name).all()
     return render_template(
         "modals/invite.html",
+        creation_token=creation_token,
         server_type=server_type,
         allow_downloads=allow_downloads,
         allow_live_tv=allow_live_tv,
@@ -357,6 +410,9 @@ def invite_table():
         query = query.filter(
             db.or_(
                 Invitation.code.ilike(pattern, escape="\\"),
+                Invitation.recipient_name.ilike(pattern, escape="\\"),
+                Invitation.recipient_email.ilike(pattern, escape="\\"),
+                Invitation.private_note.ilike(pattern, escape="\\"),
                 Invitation.users.any(User.username.ilike(pattern, escape="\\")),
                 Invitation.used_by.has(User.username.ilike(pattern, escape="\\")),
                 db.session.query(EmbyConnectOnboarding.id)
@@ -422,7 +478,13 @@ def invite_table():
     # ------------------------------------------------------------------
     # 5. Annotate invitations for the template (view-model enrichment)
     # ------------------------------------------------------------------
+    mail_config = invitation_email.settings()
     for inv in invites:
+        inv.public_invitation_link = (
+            invitation_email.link(inv, mail_config)
+            if mail_config.get("public_url")
+            else ""
+        )
         # ---- expiry / expired ----
         if inv.expires:
             if isinstance(inv.expires, str):
@@ -483,6 +545,10 @@ def invite_table():
         )
         inv.setup_pending = bool(setup_states[inv.id])
         inv.setup_support = "support" in setup_states[inv.id]
+        inv.delivery_state = invitation_email.delivery_state(inv)
+        inv.delivery_token = (
+            invitation_email.token("email", inv.id) if inv.recipient_email else None
+        )
 
     # ------------------------------------------------------------------
     # 6. Render partial
@@ -526,6 +592,35 @@ def _rel_string(target: datetime.datetime, now: datetime.datetime) -> str:
     if mins >= 1:
         return _("in %(n)d m", n=mins)  # in 45 m
     return _("soon")
+
+
+@admin_bp.post("/invite/<int:invite_id>/email")
+@login_required
+@limiter.limit("10 per minute")
+def email_invitation(invite_id):
+    invitation = db.get_or_404(Invitation, invite_id)
+    try:
+        key = invitation_email.token_key(
+            request.form.get("email_token"), "email", invite_id
+        )
+        notice = invitation_email.send_invitation(invitation, key)
+    except ValueError as exc:
+        notice = str(exc)
+    response = Response(
+        render_template(
+            "partials/invitation_delivery.html",
+            created_invite=invitation,
+            email_notice=notice,
+            email_state=invitation_email.delivery_state(invitation),
+            email_token=invitation_email.token("email", invite_id),
+            delivery_context="modal"
+            if request.form.get("delivery_context") == "modal"
+            else "list",
+        )
+    )
+    if notice is None:
+        response.headers["HX-Trigger-After-Swap"] = "invitationEmailUpdated"
+    return response
 
 
 @admin_bp.get("/invite/<int:invite_id>/delete-modal")

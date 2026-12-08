@@ -160,10 +160,17 @@
               </button>
             </li>
           {% endif %}
+          <li class="md:me-2">
+            <button class="tab-btn w-full px-4 py-3 rounded-lg text-gray-600 dark:text-gray-300"
+                    hx-get="{{ url_for('settings.invitation_email_settings') }}"
+                    hx-target="#tab-body"
+                    hx-swap="innerHTML">{{ _("Invitation email") }}</button>
+          </li>
         </ul>
       </div>
       <!-- Tab Content -->
       <div id="tab-body"
+           hx-on::before-swap="if (event.detail.xhr.status === 400 &amp;&amp; event.detail.xhr.responseURL.includes('/settings/invitation-email')) { event.detail.shouldSwap = true; event.detail.isError = false; }"
            class="animate__animated animate__fadeIn animated__fastest"></div>
     </div>
   </section>

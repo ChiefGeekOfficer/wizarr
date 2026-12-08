@@ -423,3 +423,153 @@ def test_wizard_step_category_unique_constraint(migration_app, temp_db):
             row = result.fetchone()
             assert row is not None
             assert row[0] == 4, "Should have 4 total steps"
+
+
+def test_invitation_delivery_migration_preserves_existing_access_and_journal(
+    migration_app, temp_db
+):
+    """Email metadata must not rewrite invites, library grants, or in-flight linking."""
+    with migration_app.app_context():
+        upgrade(revision="20261207_emby_connect")
+        engine = create_engine(temp_db)
+        with engine.begin() as conn:
+            conn.execute(text("PRAGMA foreign_keys=ON"))
+            conn.execute(
+                text("""
+                    INSERT INTO media_server
+                        (id, name, server_type, url, api_key, verified, created_at,
+                         allow_downloads, allow_live_tv, allow_mobile_uploads,
+                         hide_users_from_login)
+                    VALUES (61, 'Emby', 'emby', 'http://emby.invalid', 'test', 1,
+                            '2026-12-01', 0, 0, 0, 1)
+                """)
+            )
+            conn.execute(
+                text("""
+                    INSERT INTO invitation (id, code, used, created, emby_account_mode)
+                    VALUES (61, 'PENDING1', 0, '2026-12-01', 'connect'),
+                           (62, 'LEGACY12', 0, '2026-12-01', NULL)
+                """)
+            )
+            conn.execute(
+                text("""
+                    INSERT INTO library (id, name, external_id, enabled, server_id)
+                    VALUES (61, 'Movies', 'movie-guid', 1, 61)
+                """)
+            )
+            conn.execute(
+                text("""
+                    INSERT INTO invitation_server (invite_id, server_id, used)
+                    VALUES (61, 61, 0), (62, 61, 0)
+                """)
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invite_library (invite_id, library_id) VALUES (61, 61)"
+                )
+            )
+            conn.execute(
+                text("""
+                    INSERT INTO "user"
+                        (id, token, username, email, code, server_id, is_disabled,
+                         is_ldap_user)
+                    VALUES (61, 'exact-emby-user-id', 'family', 'family@example.com',
+                            'PENDING1', 61, 0, 0)
+                """)
+            )
+            conn.execute(
+                text("""
+                    INSERT INTO emby_connect_onboarding
+                        (id, invitation_id, server_id, slot, owner_hash, username,
+                         email, connect_email, external_user_id, user_id, state,
+                         created_at)
+                    VALUES (61, 61, 61, 'single', 'owner-hash', 'family',
+                            'family@example.com', 'connect@example.com',
+                            'exact-emby-user-id', 61, 'pending', '2026-12-01')
+                """)
+            )
+            expected_journal = conn.execute(
+                text("SELECT * FROM emby_connect_onboarding")
+            ).all()
+
+        def preserved():
+            with engine.connect() as conn:
+                assert conn.execute(
+                    text(
+                        "SELECT id, code, used, emby_account_mode FROM invitation ORDER BY id"
+                    )
+                ).all() == [(61, "PENDING1", 0, "connect"), (62, "LEGACY12", 0, None)]
+                assert conn.execute(
+                    text(
+                        "SELECT invite_id, server_id, used FROM invitation_server ORDER BY invite_id"
+                    )
+                ).all() == [(61, 61, 0), (62, 61, 0)]
+                assert conn.execute(
+                    text("SELECT invite_id, library_id FROM invite_library")
+                ).all() == [(61, 61)]
+                assert (
+                    conn.execute(text("SELECT * FROM emby_connect_onboarding")).all()
+                    == expected_journal
+                )
+                assert (
+                    conn.execute(
+                        text('SELECT token FROM "user" WHERE id=61')
+                    ).scalar_one()
+                    == "exact-emby-user-id"
+                )
+                assert not conn.execute(text("PRAGMA foreign_key_check")).all()
+
+        upgrade(revision="20261208_invitation_delivery")
+        preserved()
+        with engine.begin() as conn:
+            conn.execute(text("PRAGMA foreign_keys=ON"))
+            assert not conn.execute(
+                text("SELECT * FROM invitation_email_attempt")
+            ).all()
+            conn.execute(
+                text("""
+                INSERT INTO invitation (id, code, used, created)
+                VALUES (63, 'DELETE12', 0, '2026-12-08')
+            """)
+            )
+            conn.execute(
+                text("""
+                INSERT INTO invitation_email_attempt (request_key, invitation_id, created_at)
+                VALUES ('delete-key', 63, '2026-12-08'), ('preserve-key', 61, '2026-12-08')
+            """)
+            )
+            conn.execute(text("DELETE FROM invitation WHERE id=63"))
+            assert conn.execute(
+                text("SELECT request_key FROM invitation_email_attempt")
+            ).all() == [("preserve-key",)]
+            assert conn.execute(
+                text("""
+                    SELECT recipient_name, recipient_email, private_note, creation_key,
+                           email_status, email_request_key, email_attempted_at,
+                           email_sent_at, email_error FROM invitation
+                """)
+            ).all() == [(None,) * 9, (None,) * 9]
+            conn.execute(
+                text("""
+                    UPDATE invitation SET recipient_name='Private label',
+                        recipient_email='family@example.com', private_note='Private note',
+                        creation_key='deduplicate', email_status='sent',
+                        email_request_key='sent-key', email_sent_at='2026-12-08'
+                    WHERE id=61
+                """)
+            )
+        downgrade(revision="20261207_emby_connect")
+        preserved()
+        with engine.connect() as conn:
+            columns = {
+                row[1] for row in conn.execute(text("PRAGMA table_info(invitation)"))
+            }
+            assert "recipient_email" not in columns and "email_status" not in columns
+            assert not conn.execute(
+                text(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='invitation_email_attempt'"
+                )
+            ).all()
+        upgrade(revision="20261208_invitation_delivery")
+        preserved()
+        engine.dispose()

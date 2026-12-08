@@ -27,6 +27,13 @@ from app.services.invites import is_invite_valid
 emby_bp = create_media_blueprint("emby", "/emby")
 
 
+def _prefill_email(invitation):
+    previous = session.get("emby_prefill_email")
+    if isinstance(previous, dict) and previous.get("code") == invitation.code:
+        return previous.get("email", "")
+    return invitation.recipient_email if not invitation.unlimited else ""
+
+
 @emby_bp.route("/connect/<code>", methods=["GET", "POST"])
 @limiter.limit("20 per minute")
 def connect_onboarding(code):
@@ -58,7 +65,7 @@ def connect_onboarding(code):
             form.email.data = attempt.email
             form.connect_email.data = attempt.connect_email
         elif request.method == "GET":
-            form.email.data = session.get("emby_prefill_email", "")
+            form.email.data = _prefill_email(invitation) or ""
             form.connect_email.data = form.email.data
     if request.method == "POST" and form.validate_on_submit():
         if needs_details and attempt is None:
@@ -122,7 +129,7 @@ def _optional_onboarding(invitation, server, attempt):
             form.username.data = attempt.username
             form.email.data = attempt.email
         elif request.method == "GET":
-            form.email.data = session.get("emby_prefill_email", "")
+            form.email.data = _prefill_email(invitation) or ""
     elif attempt.state == "connect_details" and action != "skip":
         form = EmbyConnectEmailForm()
         if request.method == "GET":

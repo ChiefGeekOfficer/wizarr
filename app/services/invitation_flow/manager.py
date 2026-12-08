@@ -187,7 +187,10 @@ class InvitationFlowManager:
             server_ids = [server.id for server in servers]
 
             if invitation.emby_account_mode in ("connect", "optional"):
-                session["emby_prefill_email"] = form_data.get("email", "")[:320]
+                session["emby_prefill_email"] = {
+                    "code": invitation.code,
+                    "email": form_data.get("email", "")[:320],
+                }
                 return InvitationResult(
                     status=ProcessingStatus.REDIRECT_REQUIRED,
                     message="Confirm your Emby Connect email",

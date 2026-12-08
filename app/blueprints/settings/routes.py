@@ -601,3 +601,38 @@ def sync_all_ldap_users():
         skipped_count=skipped_count,
         errors=errors,
     )
+
+
+@settings_bp.route("/invitation-email", methods=["GET", "POST"])
+@login_required
+def invitation_email_settings():
+    from app.services import invitation_email
+
+    error = None
+    if request.method == "POST":
+        try:
+            invitation_email.save_settings(request.form)
+            flash(_("Invitation email settings saved."), "success")
+        except ValueError as exc:
+            error = str(exc)
+    values = invitation_email.settings()
+    password_saved = bool(values.pop("password", ""))
+    if error:
+        # Preserve ordinary entries, but never echo a submitted/stored password.
+        for key in (
+            "host",
+            "port",
+            "security",
+            "username",
+            "from_email",
+            "from_name",
+            "public_url",
+        ):
+            values[key] = request.form.get(key, "")
+        values["enabled"] = "true" if request.form.get("enabled") else "false"
+    return render_template(
+        "settings/invitation_email.html",
+        values=values,
+        password_saved=password_saved,
+        error=error,
+    ), 400 if error else 200
