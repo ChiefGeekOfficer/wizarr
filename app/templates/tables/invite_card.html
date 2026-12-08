@@ -49,7 +49,7 @@
                  title="{{ invite.recipient_name or invite.recipient_email }}">{{ invite.recipient_name or invite.recipient_email }}</p>
             {% endif %}
             {% if invite.recipient_email %}
-              <span class="text-xs text-gray-500 dark:text-gray-400">{{ {'sent': _("Email sent"), 'failed': _('Email failed'), 'unknown': _('Email unconfirmed'), 'sending': _('Sending email')}.get(invite.delivery_state, _('Email not sent')) }}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ {'sent': _("SMTP accepted"), 'failed': _('Email failed'), 'unknown': _('Email unconfirmed'), 'sending': _('Sending email')}.get(invite.delivery_state, _('Email not sent')) }}</span>
             {% endif %}
             <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm text-gray-500 dark:text-gray-400">
               <span class="break-words">{{ invite.display_servers|map(attribute='name')|join(', ') or _('No server') }}</span>
@@ -100,7 +100,7 @@
             {% endif %}
             {% if invite.recipient_email %}
               <div class="sm:col-span-2">
-                {% with created_invite=invite, email_state=invite.delivery_state, email_token=invite.delivery_token, allow_send=(invite.list_status == "active") %}
+                {% with created_invite=invite, email_state=invite.delivery_state, email_token=invite.delivery_token, email_details=invite.delivery_details, allow_send=(invite.list_status == "active") %}
                   {% include "partials/invitation_delivery.html" %}
                 {% endwith %}
               </div>

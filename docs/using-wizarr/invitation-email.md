@@ -39,6 +39,44 @@ email** in the saved invitation's Details. This uses the configured SMTP transpo
 not the broadcast notification agents. Messages contain the existing invitation
 link; sending does not create a media user or consume the invitation.
 
+## Test the saved settings
+
+After saving and enabling email, use **Send a test email** on the same settings
+page. Enter a mailbox you can inspect. The test uses the exact same SMTP sending
+path as invitations and only the saved configuration; changing a field without
+saving it does not affect the test. No invitation or media account is created.
+
+The result identifies connection, TLS, login or submission failures and shows a
+numeric SMTP rejection code when available. It never displays provider reply
+text, passwords or API keys. The saved receipt includes the actual server/port,
+security mode, envelope sender, recipient, UTC time and Message-ID. Changing
+settings later does not rewrite those historical details.
+
+**SMTP accepted** confirms that your outgoing server accepted the message, not
+that the destination mailbox received it. Look for **Wizarr test email** in the
+recipient inbox and Junk folder. If missing, search your provider's outgoing
+logs using the receipt, and check the sender's mailbox for a bounce. Deferred or
+rejected delivery can happen after acceptance; Wizarr has no provider webhooks
+or mailbox access to observe it. Receipt of one test also does not guarantee
+future inbox placement. Test messages contain no invitation link, so filters
+may treat the invitation message differently.
+
+For MXroute, open **Management → Subscriptions → Open control panel → Advanced →
+Email Logs**, choose your domain, Outgoing and the time range, and search for the
+recipient. Its alpha log viewer can be incomplete: no result does not prove
+nothing was sent, and a Delivered result does not prove inbox placement. See
+[MXroute's Email Logs guide](https://docs.mxroute.com/docs/panel/email-logs.html).
+
+Interrupted tests display **unconfirmed** rather than automatically retrying.
+Replaying the same submitted action returns the original receipt. To send another
+message deliberately, use the new test button action. Test requests are limited
+to five per minute. Diagnostic receipts are stored in the database and contain
+sender/recipient metadata; protect them with the rest of appdata.
+
+Future invitation sends also retain a Message-ID and sender under **Details →
+Delivery troubleshooting**. Older sends have no stored trace metadata; it is not
+reconstructed from settings that may since have changed.
+
 ## Delivery and retries
 
 - **Sent:** the SMTP server accepted the message. This is not inbox delivery or
@@ -85,3 +123,9 @@ remove users already created on media servers. Controlled Alembic downgrade to
 `20261207_emby_connect` is tested for association/journal preservation but discards
 all new invitation metadata/delivery history; prefer the backup route for Unraid.
 There is no deployment or live SMTP/Emby configuration change in the code update.
+
+The test-email update adds migration `20261208_invitation_email_test`, which
+creates a diagnostic-receipt table and adds nullable trace fields to existing
+send attempts. Existing invitations, users, settings and send keys are preserved.
+Downgrading to `20261208_invitation_delivery` removes these new diagnostics only;
+use the same stopped-container appdata-backup procedure before updating.

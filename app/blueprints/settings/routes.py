@@ -19,7 +19,7 @@ from app.services import outbound
 from app.services.expiry import disable_or_delete_user_if_expired
 from app.services.media.service import scan_libraries as scan_media
 
-from ...extensions import db
+from ...extensions import db, limiter
 from ...forms.general import GeneralSettingsForm
 from ...forms.settings import SettingsForm
 from ...models import Library, MediaServer, Settings
@@ -635,4 +635,36 @@ def invitation_email_settings():
         values=values,
         password_saved=password_saved,
         error=error,
+        test_token=invitation_email.token("test-email"),
+        test_receipt=db.session.get(
+            invitation_email.InvitationEmailTest, session["last_invitation_email_test"]
+        )
+        if session.get("last_invitation_email_test")
+        else None,
+        test_state=invitation_email.test_state,
     ), 400 if error else 200
+
+
+@settings_bp.post("/invitation-email/test")
+@login_required
+@limiter.limit("5 per minute")
+def invitation_email_test():
+    from app.services import invitation_email
+
+    receipt = None
+    error = None
+    recipient = request.form.get("email_to", "")
+    try:
+        key = invitation_email.token_key(request.form.get("test_token"), "test-email")
+        receipt = invitation_email.send_test(recipient, key)
+        session["last_invitation_email_test"] = key
+    except ValueError as exc:
+        error = str(exc)
+    return render_template(
+        "partials/invitation_email_test.html",
+        test_token=invitation_email.token("test-email"),
+        test_recipient=recipient,
+        test_receipt=receipt,
+        test_error=error,
+        test_state=invitation_email.test_state,
+    )

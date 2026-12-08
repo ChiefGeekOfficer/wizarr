@@ -573,3 +573,105 @@ def test_invitation_delivery_migration_preserves_existing_access_and_journal(
         upgrade(revision="20261208_invitation_delivery")
         preserved()
         engine.dispose()
+
+
+def test_diagnostic_email_migration_preserves_invitations_and_delivery_history(
+    migration_app, temp_db
+):
+    """Rollback removes diagnostics while preserving invitation and send history."""
+    with migration_app.app_context():
+        upgrade(revision="20261208_invitation_delivery")
+        engine = create_engine(temp_db)
+        with engine.begin() as conn:
+            conn.execute(
+                text("""
+                INSERT INTO invitation
+                    (id, code, used, created, recipient_name, recipient_email,
+                     private_note, creation_key, email_status, email_request_key,
+                     email_attempted_at, email_sent_at)
+                VALUES (71, 'KEEPEMAIL', 0, '2026-12-08', 'Private label',
+                        'family@example.com', 'Private note', 'create-key', 'sent',
+                        'send-key', '2026-12-08', '2026-12-08')
+            """)
+            )
+            conn.execute(
+                text("""
+                INSERT INTO invitation_email_attempt
+                    (request_key, invitation_id, created_at)
+                VALUES ('send-key', 71, '2026-12-08')
+            """)
+            )
+            conn.execute(
+                text("""
+                INSERT INTO settings (key, value)
+                VALUES ('invitation_mail_password', 'encrypted-smtp-secret')
+            """)
+            )
+            queries = (
+                text("SELECT * FROM invitation"),
+                text(
+                    "SELECT request_key, invitation_id, created_at FROM invitation_email_attempt"
+                ),
+                text("SELECT * FROM settings"),
+                text('SELECT * FROM "user"'),
+            )
+            existing = [conn.execute(query).all() for query in queries]
+
+        def preserved():
+            with engine.connect() as conn:
+                for query, rows in zip(queries, existing, strict=True):
+                    assert conn.execute(query).all() == rows
+                assert not conn.execute(text("PRAGMA foreign_key_check")).all()
+
+        upgrade(revision="20261208_invitation_email_test")
+        preserved()
+        with engine.begin() as conn:
+            assert conn.execute(
+                text("SELECT sender, message_id FROM invitation_email_attempt")
+            ).all() == [(None, None)]
+            conn.execute(
+                text("""
+                UPDATE invitation_email_attempt SET sender='original@example.com',
+                    message_id='<original-message@example.com>' WHERE request_key='send-key'
+            """)
+            )
+            assert not conn.execute(text("SELECT * FROM invitation_email_test")).all()
+            assert not conn.execute(
+                text("PRAGMA foreign_key_list(invitation_email_test)")
+            ).all()
+            conn.execute(
+                text("""
+                INSERT INTO invitation_email_test
+                    (request_key, created_at, recipient, sender, message_id, state, stage, smtp_code,
+                     smtp_host, smtp_port, smtp_security)
+                VALUES ('test-key', '2026-12-08', 'me@example.com', 'sender@example.com',
+                        '<test-message@example.com>', 'sent', 'accepted', 250,
+                        'smtp.example.com', 587, 'starttls')
+            """)
+            )
+        with engine.begin() as conn, pytest.raises(IntegrityError, match="UNIQUE"):
+            conn.execute(
+                text("""
+                    INSERT INTO invitation_email_test
+                        (request_key, created_at, recipient, sender, message_id, state, stage,
+                         smtp_host, smtp_port, smtp_security)
+                    VALUES ('test-key', '2026-12-08', 'other@example.com', 'sender@example.com',
+                            '<second@example.com>', 'sending', 'connecting',
+                            'smtp.example.com', 465, 'ssl')
+                """)
+            )
+        preserved()
+        downgrade(revision="20261208_invitation_delivery")
+        preserved()
+        with engine.connect() as conn:
+            assert not conn.execute(
+                text("""
+                SELECT name FROM sqlite_master
+                WHERE type='table' AND name='invitation_email_test'
+            """)
+            ).all()
+        upgrade(revision="20261208_invitation_email_test")
+        preserved()
+        with engine.connect() as conn:
+            assert not conn.execute(text("SELECT * FROM invitation_email_test")).all()
+        engine.dispose()

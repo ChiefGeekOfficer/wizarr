@@ -263,6 +263,7 @@ def invite():
             created_invite=invite,
             email_notice=email_notice,
             email_state=invitation_email.delivery_state(invite),
+            email_details=invitation_email.delivery_details(invite),
             email_token=invitation_email.token("email", invite.id),
             server_type=server_type,
             allow_downloads=allow_downloads,
@@ -546,6 +547,7 @@ def invite_table():
         inv.setup_pending = bool(setup_states[inv.id])
         inv.setup_support = "support" in setup_states[inv.id]
         inv.delivery_state = invitation_email.delivery_state(inv)
+        inv.delivery_details = invitation_email.delivery_details(inv)
         inv.delivery_token = (
             invitation_email.token("email", inv.id) if inv.recipient_email else None
         )
@@ -612,6 +614,7 @@ def email_invitation(invite_id):
             created_invite=invitation,
             email_notice=notice,
             email_state=invitation_email.delivery_state(invitation),
+            email_details=invitation_email.delivery_details(invitation),
             email_token=invitation_email.token("email", invite_id),
             delivery_context="modal"
             if request.form.get("delivery_context") == "modal"

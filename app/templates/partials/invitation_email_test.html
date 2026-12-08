@@ -1,0 +1,90 @@
+<section id="invitation-email-test"
+         class="space-y-4 max-w-2xl border-t border-gray-200 dark:border-gray-700 pt-5"
+         aria-labelledby="email-test-title">
+  <h2 id="email-test-title" class="text-xl font-semibold">{{ _("Send a test email") }}</h2>
+  <p class="text-sm text-gray-500 dark:text-gray-400">{{ _("Uses your saved, enabled SMTP settings. Save changes above first. Sends only a diagnostic message; no invitation or media account is created.") }}</p>
+  <form hx-post="{{ url_for('settings.invitation_email_test') }}"
+        hx-target="#invitation-email-test"
+        hx-swap="outerHTML"
+        hx-disabled-elt="find button"
+        hx-indicator="#email-test-progress"
+        class="space-y-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="test_token" value="{{ test_token }}">
+    <label for="email_test_to" class="block text-sm font-medium">{{ _("Test recipient") }}</label>
+    <input id="email_test_to"
+           name="email_to"
+           type="email"
+           required
+           maxlength="320"
+           autocomplete="email"
+           placeholder="you@example.com"
+           value="{{ test_recipient|default(test_receipt.recipient if test_receipt else '') }}"
+           class="w-full rounded-lg border border-gray-300 p-2.5 bg-gray-50 dark:bg-gray-700 dark:border-gray-600">
+    <button type="submit"
+            class="px-5 py-2.5 rounded-lg bg-primary text-white disabled:opacity-60">{{ _("Send test email") }}</button>
+    <span id="email-test-progress"
+          class="htmx-indicator hidden [&.htmx-request]:block text-sm"
+          aria-live="polite">{{ _("Connecting and submitting… Please wait; do not send another copy.") }}</span>
+  </form>
+  {% if test_error %}<p role="alert" class="text-red-600 dark:text-red-400">{{ test_error }}</p>{% endif %}
+  {% if test_receipt %}
+    {% set state = test_state(test_receipt) %}
+    <div class="space-y-3 rounded-lg border border-gray-200 dark:border-gray-600 p-4 text-sm"
+         aria-live="polite">
+      <h3 class="font-semibold">{{ _("Last test result") }}</h3>
+      {% if state == "sent" %}
+        <p class="font-medium text-green-700 dark:text-green-400">{{ _("SMTP accepted — inbox delivery is not confirmed") }}</p>
+        <p>{{ _("Your mail server accepted the message for delivery. Check the recipient inbox and Junk folder for “Wizarr test email”. Only finding the message confirms that this test reached the mailbox.") }}</p>
+      {% elif state == "unknown" %}
+        <p class="font-medium text-amber-700 dark:text-amber-300">{{ _("Acceptance unconfirmed after an interruption") }}</p>
+        <p>{{ _("The message may already have been accepted. Check the mailbox and provider logs before sending another test. Nothing will be retried automatically.") }}</p>
+      {% elif state == "sending" %}
+        <p>{{ _("This test is still in progress. Refresh these settings to check the result. Do not send another test yet.") }}</p>
+      {% else %}
+        <p class="font-medium text-red-600 dark:text-red-400">{{ _("Test failed") }}</p>
+      {% endif %}
+      {% if test_receipt.error %}<p>{{ test_receipt.error }}</p>{% endif %}
+      <dl class="space-y-2">
+        <div>
+          <dt class="font-medium">{{ _("Stage") }}</dt>
+          <dd>
+            {{ {'connection': _("Connecting to SMTP"), 'tls': _('Secure SMTP connection / TLS'), 'authentication': _('SMTP login'), 'submission': _('Message submission'), 'accepted': _('Submission accepted')}.get(test_receipt.stage, _('Unknown')) }}
+          </dd>
+        </div>
+        {% if test_receipt.smtp_code %}<div><dt class="font-medium">{{ _("SMTP status code") }}</dt><dd>{{ test_receipt.smtp_code }}</dd></div>{% endif %}
+        <div>
+          <dt class="font-medium">{{ _("Time (UTC)") }}</dt>
+          <dd>
+            {{ test_receipt.created_at.strftime("%Y-%m-%d %H:%M:%S") }} UTC
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium">{{ _("SMTP server used") }}</dt>
+          <dd class="break-all">
+            {{ test_receipt.smtp_host }}:{{ test_receipt.smtp_port }} ({{ test_receipt.smtp_security|upper }})
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium">{{ _("Envelope sender") }}</dt>
+          <dd class="break-all">
+            {{ test_receipt.sender }}
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium">{{ _("Recipient") }}</dt>
+          <dd class="break-all">
+            {{ test_receipt.recipient }}
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium">Message-ID</dt>
+          <dd class="break-all font-mono text-xs select-all">
+            {{ test_receipt.message_id }}
+          </dd>
+        </div>
+      </dl>
+      <p>{{ _("If it is missing, search your mail provider’s outgoing logs using the sender, recipient, UTC time and Message-ID above. Check the sender mailbox for a bounce. Provider logs can show deferral or rejection after SMTP acceptance; Wizarr cannot see those later events.") }}</p>
+    </div>
+  {% endif %}
+</section>

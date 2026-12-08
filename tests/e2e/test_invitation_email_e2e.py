@@ -110,7 +110,7 @@ def test_email_settings_create_delivery_and_private_note(email_admin):
     page.get_by_role("button", name="Create Invitation", exact=True).click()
     modal = page.locator("#inviteModalContent")
     expect(
-        modal.get_by_text("Sent — accepted by your mail server.", exact=False)
+        modal.get_by_text("Submitted — accepted by your mail server.", exact=False)
     ).to_be_visible()
     expect(page.locator("#link")).to_have_value(
         "https://invite.example.com/wizarr/j/JANE2026"
@@ -123,7 +123,7 @@ def test_email_settings_create_delivery_and_private_note(email_admin):
     page.locator("#invite_search").fill("reunion")
     card = page.locator(".invite-card")
     expect(card).to_have_count(1)
-    card.locator("summary").click()
+    card.locator("summary").filter(has_text="Details").click()
     expect(
         card.get_by_text("Family reunion — invited by Sam", exact=True)
     ).to_be_visible()
@@ -165,7 +165,7 @@ def test_mobile_recipient_form_and_delivery_keep_actions_reachable(email_admin):
     create.click()
     modal = page.locator("#inviteModalContent")
     expect(
-        modal.get_by_text("Sent — accepted by your mail server.", exact=False)
+        modal.get_by_text("Submitted — accepted by your mail server.", exact=False)
     ).to_be_visible()
     assert_onscreen(modal.get_by_role("button", name="Close", exact=True), page)
     assert_onscreen(

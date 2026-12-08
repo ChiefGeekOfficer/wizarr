@@ -6,6 +6,7 @@ import hashlib
 import secrets
 import smtplib
 import ssl
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import format_datetime, formataddr
@@ -19,7 +20,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
-from app.models import Invitation, InvitationEmailAttempt, Settings
+from app.models import Invitation, InvitationEmailAttempt, InvitationEmailTest, Settings
 from app.services.invites import is_invite_valid
 
 PREFIX = "invitation_mail_"
@@ -235,6 +236,97 @@ def _message(invitation, config, key):
     return message
 
 
+@dataclass(frozen=True)
+class DeliveryResult:
+    state: str
+    error: str | None
+    stage: str
+    smtp_code: int | None = None
+
+
+def _smtp_code(value):
+    return value if type(value) is int and 100 <= value <= 599 else None
+
+
+def _deliver(message, recipient, config, password):
+    """Shared SMTP path for real invitations and explicit diagnostic messages."""
+    smtp = None
+    submitting = False
+    stage = "connection"
+    smtp_code = None
+    state, error = (
+        "failed",
+        "The SMTP connection failed before message submission. Check the host, port and security settings.",
+    )
+    try:
+        context = ssl.create_default_context()
+        if config["security"] == "ssl":
+            stage = "tls"
+            smtp = smtplib.SMTP_SSL(
+                config["host"], int(config["port"]), timeout=10, context=context
+            )
+        else:
+            smtp = smtplib.SMTP(config["host"], int(config["port"]), timeout=10)
+            smtp.ehlo()
+            if config["security"] == "starttls":
+                stage = "tls"
+                smtp.starttls(context=context)
+                smtp.ehlo()
+        if config.get("username"):
+            stage = "authentication"
+            smtp.login(config["username"], password)
+        stage = "submission"
+        submitting = True
+        smtp.send_message(
+            message,
+            from_addr=config["from_email"],
+            to_addrs=[recipient],
+        )
+        state, error, stage = "sent", None, "accepted"
+    except UnicodeError:
+        error = "SMTP could not encode the configured credentials or message. Check your provider's SMTP username and app password."
+    except ssl.SSLError:
+        if submitting:
+            state, error = (
+                "unknown",
+                "The secure connection ended before acceptance could be confirmed. Check with the recipient before sending another message; the message may already have arrived.",
+            )
+        else:
+            error = "TLS negotiation or certificate verification failed. Check the SMTP hostname, port and security mode."
+    except smtplib.SMTPAuthenticationError as exc:
+        smtp_code = _smtp_code(exc.smtp_code)
+        error = (
+            "SMTP authentication failed. Check the username and password in Settings."
+        )
+    except (
+        smtplib.SMTPRecipientsRefused,
+        smtplib.SMTPSenderRefused,
+        smtplib.SMTPDataError,
+    ) as exc:
+        smtp_code = _smtp_code(getattr(exc, "smtp_code", None))
+        if isinstance(exc, smtplib.SMTPRecipientsRefused):
+            replies = list(exc.recipients.values())
+            smtp_code = _smtp_code(replies[0][0]) if len(replies) == 1 else None
+        error = "The mail server rejected the message. Check the sender, recipient and provider restrictions."
+    except smtplib.SMTPNotSupportedError:
+        error = "The SMTP server does not support the selected security or login method. Check the port and security settings."
+    except (smtplib.SMTPException, OSError) as exc:
+        smtp_code = _smtp_code(getattr(exc, "smtp_code", None))
+        if submitting:
+            state, error = (
+                "unknown",
+                "The connection ended before delivery could be confirmed. Check with the recipient before resending; they may already have the email.",
+            )
+    finally:
+        # QUIT/close failure cannot turn an already accepted message into a retry.
+        if smtp:
+            with contextlib.suppress(Exception):
+                smtp.quit()
+            with contextlib.suppress(Exception):
+                smtp.close()
+    return DeliveryResult(state, error, stage, smtp_code)
+
+
 def send_invitation(invitation, key):
     """Claim once, then send. Ambiguous interruptions require an explicit resend."""
     now = datetime.now(UTC)
@@ -258,6 +350,8 @@ def send_invitation(invitation, key):
         )
     except (ValueError, KeyError, InvalidToken, UnicodeError):
         return "Check invitation email settings and re-enter the SMTP password if the server secret changed."
+    if db.session.get(InvitationEmailAttempt, key) is not None:
+        return "This send was already handled. Use a new action only for an intentional resend."
     claimed = Invitation.query.filter(
         Invitation.id == invitation.id,
         db.or_(
@@ -283,7 +377,12 @@ def send_invitation(invitation, key):
     )
     if claimed:
         db.session.add(
-            InvitationEmailAttempt(request_key=key, invitation_id=invitation.id)
+            InvitationEmailAttempt(
+                request_key=key,
+                invitation_id=invitation.id,
+                sender=config["from_email"],
+                message_id=str(message["Message-ID"]),
+            )
         )
         try:
             db.session.commit()
@@ -300,58 +399,8 @@ def send_invitation(invitation, key):
         db.session.refresh(invitation)
         return "This send was already handled or another send is in progress. Wait at least a minute before an intentional resend."
 
-    smtp = None
-    submitting = False
-    state, error = (
-        "failed",
-        "Could not connect to the mail server. Check SMTP settings and try again.",
-    )
-    try:
-        context = ssl.create_default_context()
-        if config["security"] == "ssl":
-            smtp = smtplib.SMTP_SSL(
-                config["host"], int(config["port"]), timeout=10, context=context
-            )
-        else:
-            smtp = smtplib.SMTP(config["host"], int(config["port"]), timeout=10)
-            smtp.ehlo()
-            if config["security"] == "starttls":
-                smtp.starttls(context=context)
-                smtp.ehlo()
-        if config.get("username"):
-            smtp.login(config["username"], password)
-        submitting = True
-        smtp.send_message(
-            message,
-            from_addr=config["from_email"],
-            to_addrs=[invitation.recipient_email],
-        )
-        state, error = "sent", None  # Accepted by SMTP, not proof of inbox delivery.
-    except UnicodeError:
-        error = "SMTP could not encode the configured credentials or message. Check your provider's SMTP username and app password."
-    except smtplib.SMTPAuthenticationError:
-        error = (
-            "SMTP authentication failed. Check the username and password in Settings."
-        )
-    except (
-        smtplib.SMTPRecipientsRefused,
-        smtplib.SMTPSenderRefused,
-        smtplib.SMTPDataError,
-    ):
-        error = "The mail server rejected the message. Check the sender, recipient and provider restrictions."
-    except (smtplib.SMTPException, OSError):
-        if submitting:
-            state, error = (
-                "unknown",
-                "The connection ended before delivery could be confirmed. Check with the recipient before resending; they may already have the email.",
-            )
-    finally:
-        # QUIT/close failure cannot turn an already accepted message into a retry.
-        if smtp:
-            with contextlib.suppress(Exception):
-                smtp.quit()
-            with contextlib.suppress(Exception):
-                smtp.close()
+    result = _deliver(message, invitation.recipient_email, config, password)
+    state, error = result.state, result.error
     values = {Invitation.email_status: state, Invitation.email_error: error}
     if state == "sent":
         values[Invitation.email_sent_at] = datetime.now(UTC)
@@ -361,3 +410,93 @@ def send_invitation(invitation, key):
     db.session.commit()
     db.session.refresh(invitation)
     return error
+
+
+def delivery_details(invitation):
+    return (
+        db.session.get(InvitationEmailAttempt, invitation.email_request_key)
+        if invitation.email_request_key
+        else None
+    )
+
+
+def send_test(recipient, key):
+    """Send once per signed action; replay returns the original result."""
+    existing = db.session.get(InvitationEmailTest, key)
+    if existing is not None:
+        return existing
+    recipient = email_address(recipient)
+    config = settings()
+    if config.get("enabled") != "true":
+        raise ValueError(
+            "Save and enable invitation email settings before sending a test."
+        )
+    try:
+        sender = email_address(config["from_email"])
+        if not config["host"] or config["security"] not in ("starttls", "ssl", "none"):
+            raise ValueError
+        port = int(config["port"])
+        if not 1 <= port <= 65535 or (
+            config["security"] == "none" and config.get("username")
+        ):
+            raise ValueError
+        password = (
+            _cipher().decrypt(config["password"].encode()).decode()
+            if config.get("password")
+            else ""
+        )
+    except (KeyError, ValueError, InvalidToken, UnicodeError):
+        raise ValueError(
+            "Check saved SMTP settings and re-enter the password if the server secret changed."
+        ) from None
+    now = datetime.now(UTC)
+    message = EmailMessage()
+    message["From"] = formataddr((config.get("from_name") or "Wizarr", sender))
+    message["To"] = recipient
+    message["Subject"] = "Wizarr test email"
+    message["Date"] = format_datetime(now)
+    message["Message-ID"] = f"<wizarr-test-{key}@{sender.rsplit('@', 1)[1]}>"
+    message.set_content(
+        "This is the test email you requested from Wizarr.\n\nReceiving this message confirms delivery to this mailbox for this test. It does not guarantee future messages will reach the inbox. No invitation or media account was created.\n\nTest reference: "
+        + str(message["Message-ID"])
+        + "\n"
+    )
+    receipt = InvitationEmailTest(
+        request_key=key,
+        created_at=now,
+        recipient=recipient,
+        sender=sender,
+        message_id=str(message["Message-ID"]),
+        state="sending",
+        stage="connection",
+        smtp_host=config["host"],
+        smtp_port=port,
+        smtp_security=config["security"],
+    )
+    db.session.add(receipt)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        existing = db.session.get(InvitationEmailTest, key)
+        if existing is None:
+            raise
+        return existing
+    result = _deliver(message, recipient, config, password)
+    receipt.state, receipt.error, receipt.stage, receipt.smtp_code = (
+        result.state,
+        result.error,
+        result.stage,
+        result.smtp_code,
+    )
+    db.session.commit()
+    return receipt
+
+
+def test_state(receipt):
+    if (
+        receipt.state == "sending"
+        and _aware(receipt.created_at) < datetime.now(UTC) - LEASE
+    ):
+        return "unknown"
+    return receipt.state

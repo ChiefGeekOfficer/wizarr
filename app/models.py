@@ -179,12 +179,34 @@ class InvitationEmailAttempt(db.Model):
 
     __tablename__ = "invitation_email_attempt"
     request_key = db.Column(db.String(64), primary_key=True)
+    sender = db.Column(db.String(320), nullable=True)
+    message_id = db.Column(db.String(512), nullable=True)
     invitation_id = db.Column(
         db.Integer, db.ForeignKey("invitation.id", ondelete="CASCADE"), nullable=False
     )
     created_at = db.Column(
         db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
     )
+
+
+class InvitationEmailTest(db.Model):
+    """One diagnostic test send; retains safe results for request replay."""
+
+    __tablename__ = "invitation_email_test"
+    request_key = db.Column(db.String(64), primary_key=True)
+    smtp_host = db.Column(db.String(253), nullable=False)
+    smtp_port = db.Column(db.Integer, nullable=False)
+    smtp_security = db.Column(db.String(16), nullable=False)
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
+    recipient = db.Column(db.String(320), nullable=False)
+    sender = db.Column(db.String(320), nullable=False)
+    message_id = db.Column(db.String(512), nullable=False)
+    state = db.Column(db.String(24), nullable=False, default="sending")
+    stage = db.Column(db.String(24), nullable=False, default="connecting")
+    smtp_code = db.Column(db.Integer, nullable=True)
+    error = db.Column(db.String(255), nullable=True)
 
 
 class EmbyConnectOnboarding(db.Model):
