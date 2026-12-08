@@ -137,3 +137,18 @@ for this fix.
 
 Source references: [GitHub container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry),
 [Compose Manager](https://github.com/mstrhakr/compose_plugin).
+
+## Reviewing the compact invitation list
+
+The development image opens Invitations on **Active**. **Used**, **Expired** and
+**All** retain invitation history without deleting anything. Expiration takes
+precedence over usage; reusable links stay Active after use until they expire.
+
+Search matches invitation codes and recipient usernames (including unfinished
+Emby setups). Counts reflect the current search and server selection. Pagination,
+creation and deletion preserve those filters. **Details** expands libraries,
+recipients, creation date, access duration and Emby account mode within a row.
+Unfinished Emby setups show **Setup pending** or **Setup needs help**.
+
+This display change needs no database migration. Review it in the development
+stack before deliberately promoting its tested image to `stable`.

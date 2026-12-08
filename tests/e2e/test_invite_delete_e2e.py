@@ -119,3 +119,157 @@ def test_failed_delete_keeps_list_and_confirmation_for_retry(invite_admin):
     ).click()
     expect(page.locator("#invite_table .invite-card")).to_have_count(1)
     assert_visible_list(page)
+
+
+@pytest.fixture
+def organized_invites(invite_admin):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import EmbyConnectOnboarding, Library, User
+
+    server = MediaServer(
+        name="Family Emby",
+        server_type="emby",
+        url="http://unused.invalid",
+        api_key="test",
+    )
+    library = Library(name="Family Movies", external_id="movies", server=server)
+    records = [
+        Invitation(
+            code="FAMILY2026",
+            servers=[server],
+            libraries=[library],
+            emby_account_mode="optional",
+        ),
+        Invitation(code="TVNIGHT26", servers=[server], used=True, unlimited=True),
+        Invitation(code="WELCOME26", servers=[server], emby_account_mode="connect"),
+        Invitation(code="ACCEPTED26", servers=[server], used=True),
+        Invitation(
+            code="SUMMER26",
+            servers=[server],
+            expires=datetime.now(UTC) - timedelta(days=90),
+        ),
+    ]
+    user = User(username="Taylor", token="test", code="ACCEPTED26", server=server)
+    records[3].users.append(user)
+    db.session.add_all(records)
+    db.session.flush()
+    db.session.add(
+        EmbyConnectOnboarding(
+            invitation_id=records[2].id,
+            server_id=server.id,
+            slot="single",
+            owner_hash="test",
+            username="Jordan",
+            email="test@example.invalid",
+            connect_email="test@example.invalid",
+            state="pending",
+        )
+    )
+    db.session.commit()
+    return invite_admin, server.id, [record.id for record in records]
+
+
+def test_status_search_details_and_copy(organized_invites):
+    page, server_id, ids = organized_invites
+    open_list(page)
+    expect(page.locator(".invite-row")).to_have_count(3)
+    expect(page.locator("#invite_status_active")).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.get_by_text("Setup pending", exact=True)).to_be_visible()
+    row = page.locator(f'.invite-row[data-invite-id="{ids[0]}"]')
+    expect(row.get_by_text("Family Emby: Family Movies", exact=True)).to_be_hidden()
+    row.locator("summary").click()
+    expect(row.get_by_text("Family Emby: Family Movies", exact=True)).to_be_visible()
+    expect(row.get_by_text("Let the invitee choose", exact=True)).to_be_visible()
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    row.get_by_title("Copy invite link").click()
+    expect(row.get_by_role("button", name="Copied!", exact=True)).to_be_visible()
+    assert page.evaluate("navigator.clipboard.readText()").endswith("/j/FAMILY2026")
+    page.locator("#invite_status_used").click()
+    expect(page.locator(".invite-row")).to_have_count(1)
+    page.locator("#invite_search").fill("taylor")
+    expect(page.locator(".invite-row h2")).to_have_text("ACCEPTED26")
+    page.locator("#invite_server_filter").select_option(str(server_id))
+    expect(page.locator("#invite_status")).to_have_value("used")
+    confirm_delete(page, ids[3])
+    expect(page.locator(".invite-row")).to_have_count(0)
+    expect(page.locator("#invite_search")).to_have_value("taylor")
+    expect(page.locator("#invite_server_filter")).to_have_value(str(server_id))
+    expect(page.locator("#invite_status")).to_have_value("used")
+    page.locator("#invite_search").fill("")
+    page.locator("#invite_status_expired").click()
+    expect(page.locator(".invite-row h2")).to_have_text("SUMMER26")
+    page.locator("#invite_status_all").click()
+    expect(page.locator(".invite-row")).to_have_count(4)
+
+
+def test_creation_preserves_active_filters(organized_invites):
+    page, server_id, _ids = organized_invites
+    open_list(page)
+    page.locator("#invite_status_all").click()
+    page.locator("#invite_search").fill("FAMILY")
+    expect(page.locator(".invite-row")).to_have_count(1)
+    page.locator("#invite_server_filter").select_option(str(server_id))
+    page.locator("#newInviteBtn").click()
+    expect(page.locator("#inviteModalContent")).to_be_visible()
+    with page.expect_response(lambda response: "/invite/table" in response.url):
+        page.evaluate(
+            """serverId => htmx.ajax('POST', '/invite', {
+            target: '#inviteModalContent', swap: 'innerHTML',
+            values: {server_ids: serverId, expires: 'never'}
+        })""",
+            server_id,
+        )
+    expect(page.locator("#link")).to_be_visible()
+    expect(page.locator("#invite_status")).to_have_value("all")
+    expect(page.locator("#invite_search")).to_have_value("FAMILY")
+    expect(page.locator("#invite_server_filter")).to_have_value(str(server_id))
+    expect(page.locator(".invite-row h2")).to_have_text("FAMILY2026")
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_compact_list_responsive_layout(organized_invites, width):
+    import os
+    from pathlib import Path
+
+    page, _server, _ids = organized_invites
+    page.set_viewport_size({"width": width, "height": 1000})
+    open_list(page)
+    page.locator("#invite_status_all").click()
+    expect(page.locator(".invite-row")).to_have_count(5)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    row = page.locator(".invite-row").last
+    expect(row.get_by_title("Copy invite link")).to_be_visible()
+    row.locator("summary").click()
+    expect(row.get_by_text("Family Emby: Family Movies", exact=True)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    if output := os.environ.get("WIZARR_LIST_SCREENSHOTS"):
+        Path(output).mkdir(parents=True, exist_ok=True)
+        # The admin shell scrolls #content rather than the document. Capture
+        # the top of the page, after HTMX finishes its attribute settle phase.
+        page.locator("#invite_status_active").click()
+        expect(page.locator(".invite-row")).to_have_count(3)
+        page.locator(".invite-row").last.locator("summary").click()
+        page.locator("#content").evaluate("(element) => { element.scrollTop = 0; }")
+        expect(page.locator("#invite_status_active")).to_have_css(
+            "background-color", "rgb(254, 65, 85)"
+        )
+        page.screenshot(
+            path=str(Path(output) / f"invitations-{width}.png"),
+            full_page=True,
+            animations="disabled",
+        )
+    page.evaluate("localStorage.setItem('color-theme', 'light')")
+    page.locator("#mobile-theme-toggle" if width < 768 else "#theme-toggle").click()
+    expect(page.locator(".invite-row").first).to_have_css(
+        "background-color",
+        "oklch(0.278 0.033 256.848)",
+    )
+    if output:
+        page.screenshot(
+            path=str(Path(output) / f"invitations-{width}-dark.png"),
+            full_page=True,
+            animations="disabled",
+        )

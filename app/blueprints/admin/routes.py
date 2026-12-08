@@ -22,6 +22,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.extensions import db, limiter
 from app.jinja_filters import local_to_utc
 from app.models import (
+    EmbyConnectOnboarding,
     ExpiredUser,
     Invitation,
     LDAPConfiguration,
@@ -59,7 +60,7 @@ admin_bp = Blueprint("admin", __name__)
 
 # Number of identity groups (user cards) on one page of the Users table.
 USERS_PAGE_SIZE = 50
-# Number of invitation cards on one page of the Invitations table.
+# Number of invitation rows on one page of the Invitations table.
 INVITES_PAGE_SIZE = 50
 # Number of rows that the expired-users history loads at one time.
 EXPIRED_USERS_PAGE_SIZE = 25
@@ -245,7 +246,7 @@ def invites():
 @login_required
 def invite_table():
     """
-    HTMX partial that renders the invitation cards grid.
+    HTMX partial with status counts and compact, searchable invitation rows.
 
     Accepts:
       - server filter via POST form data (preferred) or querystring (?server=ID)
@@ -256,7 +257,12 @@ def invite_table():
     # ------------------------------------------------------------------
     # 1. Handle server filter + optional delete action
     # ------------------------------------------------------------------
-    server_filter = request.form.get("server") or request.args.get("server")
+    server_filter = request.values.get("server", "")
+    status_filter = request.values.get("status", "active")
+    if status_filter not in ("active", "used", "expired", "all"):
+        status_filter = "active"
+    query_text = request.values.get("q", "").strip()[:200]
+    now = datetime.datetime.now(datetime.UTC)
 
     if raw_delete_id := request.args.get("delete_id"):
         # Delete by primary key. Deleting by code broke when a code contained a
@@ -293,6 +299,8 @@ def invite_table():
         db.selectinload(Invitation.servers).selectinload(MediaServer.libraries),
         db.selectinload(Invitation.users),
         db.selectinload(Invitation.wizard_bundle),
+        db.joinedload(Invitation.used_by),
+        db.joinedload(Invitation.server),
     ).order_by(Invitation.created.desc(), Invitation.id.desc())
 
     # NOTE: If an invitation can point to *multiple* servers,
@@ -333,9 +341,49 @@ def invite_table():
         server_type_setting = Settings.query.filter_by(key="server_type").first()
         server_type = server_type_setting.value if server_type_setting else None
 
+    if query_text:
+        # Literal substring search: SQL wildcard characters in codes/usernames
+        # must not silently broaden a search. Include legacy recipients too.
+        pattern = (
+            "%"
+            + query_text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            + "%"
+        )
+        query = query.filter(
+            db.or_(
+                Invitation.code.ilike(pattern, escape="\\"),
+                Invitation.users.any(User.username.ilike(pattern, escape="\\")),
+                Invitation.used_by.has(User.username.ilike(pattern, escape="\\")),
+                db.session.query(EmbyConnectOnboarding.id)
+                .filter(
+                    EmbyConnectOnboarding.invitation_id == Invitation.id,
+                    EmbyConnectOnboarding.username.ilike(pattern, escape="\\"),
+                )
+                .exists(),
+            )
+        )
+
+    # Match redemption rules: expiry takes precedence; unlimited links remain
+    # usable after redemption. Counts use the same server/search scope as rows.
+    expired = db.and_(Invitation.expires.is_not(None), Invitation.expires <= now)
+    not_expired = db.or_(Invitation.expires.is_(None), Invitation.expires > now)
+    consumed = db.and_(Invitation.used.is_(True), Invitation.unlimited.is_not(True))
+    filters = {
+        "active": db.and_(not_expired, ~consumed),
+        "used": db.and_(not_expired, consumed),
+        "expired": expired,
+    }
+    status_counts = {
+        key: query.filter(condition).order_by(None).count()
+        for key, condition in filters.items()
+    }
+    status_counts["all"] = sum(status_counts.values())
+    if status_filter != "all":
+        query = query.filter(filters[status_filter])
+
     # Paginate in SQL. The page number comes from the form (hx-vals) or the URL.
     page = max(request.values.get("page", default=1, type=int) or 1, 1)
-    total = query.order_by(None).count()
+    total = status_counts[status_filter]
     total_pages = max(math.ceil(total / INVITES_PAGE_SIZE), 1)
     page = min(page, total_pages)
     offset = (page - 1) * INVITES_PAGE_SIZE
@@ -354,12 +402,17 @@ def invite_table():
         ).fetchall()
         flags = {(r.invite_id, r.server_id): bool(r.used) for r in raw_flags}
 
-    # ------------------------------------------------------------------
-    # 4. Time context (timezone aware strongly recommended)
-    # ------------------------------------------------------------------
-    # Note: Currently using naive datetime. For timezone-aware implementation,
-    # consider using zoneinfo.ZoneInfo with appropriate timezone.
-    now = datetime.datetime.now(datetime.UTC)
+    # Fetch journal summaries only for this page; never expose credentials or
+    # Connect email addresses in the list. Terminal setups need no attention.
+    setup_states = defaultdict(set)
+    if invites:
+        for invite_id, state in db.session.query(
+            EmbyConnectOnboarding.invitation_id, EmbyConnectOnboarding.state
+        ).filter(
+            EmbyConnectOnboarding.invitation_id.in_([inv.id for inv in invites]),
+            EmbyConnectOnboarding.state.notin_(("complete", "local_complete")),
+        ):
+            setup_states[invite_id].add(state)
 
     # ------------------------------------------------------------------
     # 5. Annotate invitations for the template (view-model enrichment)
@@ -386,7 +439,7 @@ def invite_table():
                     if inv.expires.tzinfo
                     else inv.expires.replace(tzinfo=datetime.UTC)
                 )
-                inv.expired = expires_aware < now
+                inv.expired = expires_aware <= now
                 inv.rel_expiry = _rel_string(expires_aware, now)  # NEW
             else:
                 inv.expired = False
@@ -411,43 +464,20 @@ def invite_table():
             {lib.name for lib in inv.libraries if lib.server}
         )
 
-        # ---- annotate child servers & compute rollups ----
-        any_used = False
-        all_used = True
-        for srv in inv.servers:
-            used = flags.get((inv.id, srv.id), False)
-            srv.used_flag = used  # keep legacy
-            srv.used = used  # NEW: normalised for template
-            if used:
-                any_used = True
-            else:
-                all_used = False
-
-            # Don't modify the shared server object - store on invitation instead
-            # The template will use inv.server_library_map[srv.id]
-            libs = server_libs.get(srv.id, [])
-
-            # Count libraries for display
-            if libs:
-                srv.library_count = len(libs)
-            else:
-                # Count all enabled libraries on this server for default library invitations
-                srv.library_count = len([lib for lib in srv.libraries if lib.enabled])
-
-            # normalise type attr (template looks at srv.type)
-            srv.type = srv.server_type
-
-            # Optional: if you track per-server user redemption, attach here.
-            # setattr(srv, "used_by", <User or None>)
-
-        inv.used = any_used
-        inv.all_used = all_used
-
-        # ---- top-level status dot ----
-        if inv.expired or inv.all_used:
-            inv.top_status = "expired"
-        else:
-            inv.top_status = "ok"
+        inv.display_servers = inv.servers or ([inv.server] if inv.server else [])
+        inv.display_users = inv.users or ([inv.used_by] if inv.used_by else [])
+        inv.has_usage = inv.used or any(
+            flags.get((inv.id, srv.id), False) for srv in inv.display_servers
+        )
+        inv.list_status = (
+            "expired"
+            if inv.expired
+            else "used"
+            if inv.used and not inv.unlimited
+            else "active"
+        )
+        inv.setup_pending = bool(setup_states[inv.id])
+        inv.setup_support = "support" in setup_states[inv.id]
 
     # ------------------------------------------------------------------
     # 6. Render partial
@@ -457,6 +487,10 @@ def invite_table():
         server_type=server_type,
         invitations=invites,
         rightnow=now,
+        server_filter=server_filter,
+        status_filter=status_filter,
+        status_counts=status_counts,
+        query_text=query_text,
         page=page,
         total=total,
         total_pages=total_pages,

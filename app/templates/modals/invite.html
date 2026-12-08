@@ -119,7 +119,10 @@
                       target: '#invite_table',
                       swap: 'outerHTML',
                       values: {
-                          server: document.getElementById('invite_server_filter')?.value || ''
+                          server: document.getElementById('invite_server_filter')?.value || '',
+                          status: document.getElementById('invite_status')?.value || 'active',
+                          q: document.getElementById('invite_search')?.value || '',
+                          page: document.getElementById('invite_page')?.value || '1'
                       }
                   });
               }
