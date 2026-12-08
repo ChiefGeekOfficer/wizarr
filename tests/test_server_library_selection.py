@@ -185,3 +185,52 @@ def test_plex_empty_defaults_never_grant_all_access(session, selected_explicitly
             get_client.assert_not_called()
             client.invite_friend.assert_not_called()
             client.update_user_libraries.assert_not_called()
+
+
+@pytest.mark.parametrize("server_type", ["plex", "jellyfin", "komga"])
+def test_empty_scan_can_add_server(admin_client, server_type):
+    data = {**SERVER_DATA, "server_type": server_type}
+    with patch("app.blueprints.settings.routes.scan_media", return_value={}):
+        scan = admin_client.post("/settings/scan-libraries", data=data)
+    form = LibraryForm(scan.text, []).data
+    assert "libraries_present" in form
+    assert not form.getlist("available_libraries")
+    form.update(data)
+    with (
+        patch(
+            "app.blueprints.media_servers.routes._check_connection",
+            return_value=(True, ""),
+        ),
+        patch("app.blueprints.media_servers.routes.list_users_for_server"),
+    ):
+        response = admin_client.post("/settings/servers/create", data=form)
+    assert response.status_code == 302
+    server = MediaServer.query.one()
+    assert server.server_type == server_type
+    assert not server.libraries
+
+
+def test_edit_empty_scan_preserves_saved_library_selection(admin_client, session):
+    server = MediaServer(name="Plex", server_type="plex", url="http://plex.local")
+    session.add(server)
+    session.flush()
+    session.add_all(
+        [
+            Library(
+                server_id=server.id, external_id="101", name="Movies", enabled=True
+            ),
+            Library(
+                server_id=server.id, external_id="303", name="Private", enabled=False
+            ),
+        ]
+    )
+    session.commit()
+    with patch(
+        "app.blueprints.media_servers.routes._check_connection", return_value=(True, "")
+    ):
+        response = admin_client.post(
+            f"/settings/servers/{server.id}/edit",
+            data={**SERVER_DATA, "libraries_present": "1"},
+        )
+    assert response.status_code == 302
+    assert enabled(server) == {"101": ("Movies", True), "303": ("Private", False)}

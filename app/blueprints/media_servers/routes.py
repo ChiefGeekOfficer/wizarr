@@ -114,7 +114,7 @@ def create_server():
                     f"{username}:{password}".encode()
                 ).decode()
 
-        if "libraries_present" in request.form and not request.form.getlist(
+        if request.form.getlist("available_libraries") and not request.form.getlist(
             "libraries"
         ):
             ok, error_msg = False, "Select at least one library after scanning."
@@ -216,7 +216,7 @@ def edit_server(server_id):
                     f"{username}:{password}".encode()
                 ).decode()
 
-        if "libraries_present" in request.form and not request.form.getlist(
+        if request.form.getlist("available_libraries") and not request.form.getlist(
             "libraries"
         ):
             ok, error_msg = False, "Select at least one library after scanning."
@@ -246,7 +246,7 @@ def edit_server(server_id):
         server.hide_users_from_login = bool(data.get("hide_users_from_login"))
         # update libraries
         chosen = request.form.getlist("libraries")
-        if chosen or "libraries_present" in request.form:
+        if chosen or request.form.getlist("available_libraries"):
             for lib in Library.query.filter_by(server_id=server.id):
                 lib.enabled = lib.external_id in chosen
         db.session.commit()
