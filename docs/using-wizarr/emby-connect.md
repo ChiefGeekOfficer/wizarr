@@ -54,13 +54,18 @@ remains editable and requires separate confirmation before Connect linking.
    applies the invitation's library permissions before offering Connect. No
    Connect API call happens at this step. The password protects direct server
    access and provides a fallback, as Emby recommends.
-3. Read **Make TV sign-in easier**: Connect lets the phone enter each TV's PIN,
-   finds the server without typing its address, and uses one Connect account
-   across Emby servers. Choose **Yes, set up Emby Connect** or **Skip Connect —
-   use local sign-in**. The explainer notes separate signup/email confirmation.
-4. Only after choosing Yes does Wizarr ask for the Connect email. It prefills
-   the contact email, permits correction, and requires explicit confirmation.
-   Wizarr never asks for the Connect password. Complete signup on Emby's site.
+3. Read the short **Make TV sign-in easier** explainer: use a phone and TV PIN
+   instead of typing the server address. Choose **Yes, set up Emby Connect** or
+   **Skip Connect — use local sign-in**.
+4. Follow three numbered steps: **Create your free Connect account**, **Confirm
+   your email**, then **Return here and link your account**. The prominent
+   signup button opens [Emby's registration page](https://emby.media/community/register/)
+   in a new tab; keep the invitation open. Existing account holders can use the
+   sign-in link and continue. Enter the Connect email (prefilled but editable),
+   check that the separate account exists and its email is confirmed, then press
+   **Link my Emby Connect account**. Wizarr never asks for the Connect password.
+   The checkbox is the invitee's acknowledgment; actual linking is still verified
+   through Emby. Opening signup never submits the invitation or starts linking.
 5. Link the saved local ID. New-account invitations and pending confirmations
    remain incomplete until verified. Checks are manual; buttons show a busy
    message while contacting Emby. Waiting does not poll or resend email.
@@ -84,6 +89,12 @@ and links its exact ID. `IsNewUserInvitation` asks the invitee to finish signup 
 retry; `IsPending` asks them to accept the account-link email and press **I've
 confirmed the email — check link**. Neither is shown as ready until verified.
 There is no Skip button in this mode.
+
+Signup and unverified states repeat the numbered steps so recipients can recover
+without creating another local account. Pending-link confirmation instead asks
+them to accept Emby's link email. API failures explicitly say the linking request
+failed; a missing Connect account is not assumed from a generic error. This UI
+update needs no database migration and does not reset unfinished invitations.
 
 Both paths retain the local password. Checks are manual, with visible in-flight
 feedback and disabled submit buttons. Continue in the same browser: its session

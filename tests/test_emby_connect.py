@@ -183,7 +183,7 @@ def test_new_connect_signup_then_link_same_local_user(client, setup_connect):
     fake.result.update(IsNewUserInvitation=True, IsPending=True)
     response = submit(client)
     assert "Finish your Emby Connect signup" in response.text
-    assert "does not mean your server is linked" in response.text
+    assert "Your Connect link is not verified yet" in response.text
     assert not inv.used
     fake.result.update(IsNewUserInvitation=False, IsPending=False)
     response = client.post(PATH, data={}, follow_redirects=True)

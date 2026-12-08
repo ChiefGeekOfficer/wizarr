@@ -95,7 +95,7 @@ def test_pending_check_is_manual_and_shows_busy_feedback(page, connect_server):
     page.request.post(f"{url}{PATH}", form=PAYLOAD)
     page.reload()
     expect(
-        page.get_by_text("Checks are manual, not automatic.", exact=False)
+        page.get_by_text("This page does not check automatically.", exact=False)
     ).to_be_visible()
     before = len(fake.calls)
     page.clock.install()
@@ -243,3 +243,139 @@ def test_optional_form_button_fits_and_reaches_connect_choice(
     expect(page.get_by_role("button", name="Yes, set up Emby Connect")).to_be_visible()
     assert fake.count("/Users/New") == 1
     assert fake.count(f"/Users/{UID}/Connect/Link") == 0
+
+
+@pytest.mark.parametrize("new_connect_account", [False, True], ids=["existing", "new"])
+def test_optional_signup_is_separate_and_link_reuses_local_account(
+    page, connect_server, new_connect_account
+):
+    from app.models import EmbyConnectOnboarding, User
+
+    url, (inv, fake) = connect_server
+    inv.emby_account_mode = "optional"
+    db.session.commit()
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{url}{PATH}")
+    page.request.post(f"{url}{PATH}", form=PAYLOAD)
+    page.reload()
+    expect(page.get_by_role("button", name="Yes, set up Emby Connect")).to_be_visible()
+    _screenshot(page, "connect-choice-phone")
+    page.get_by_role("button", name="Yes, set up Emby Connect").click()
+    expect(page.get_by_label("Emby Connect email", exact=True)).to_have_value(
+        PAYLOAD["email"]
+    )
+    account_id = EmbyConnectOnboarding.query.one().id
+    assert fake.count("/Users/New") == 1
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 0
+    assert User.query.count() == 1
+
+    signup = page.get_by_role("link", name="Create Emby Connect account", exact=True)
+    expect(signup).to_have_attribute("href", "https://emby.media/community/register/")
+    expect(signup).to_have_attribute("target", "_blank")
+    expect(page.get_by_text("Confirm your email", exact=True)).to_be_visible()
+    expect(
+        page.get_by_text("Return here and link your account", exact=True)
+    ).to_be_visible()
+    confirm = page.get_by_role(
+        "checkbox",
+        name="I have an Emby Connect account and have confirmed its email.",
+        exact=True,
+    )
+    expect(confirm).not_to_be_checked()
+    link = page.get_by_role("button", name="Link my Emby Connect account", exact=True)
+    page.get_by_label("Emby Connect email", exact=True).fill(PAYLOAD["connect_email"])
+    before = len(fake.calls)
+    link.click()
+    # Browser validation and server validation both reject missing confirmation.
+    expect(confirm).not_to_be_checked()
+    assert len(fake.calls) == before
+    response = page.request.post(
+        f"{url}{PATH}",
+        form={"action": "link", "connect_email": PAYLOAD["connect_email"]},
+    )
+    assert response.status == 200
+    assert len(fake.calls) == before
+
+    # Keep the separate account provider fully local; following signup must not
+    # provision another local user or link an unconfirmed Connect account.
+    page.context.route(
+        "https://emby.media/community/register/",
+        lambda route: route.fulfill(
+            content_type="text/html", body="<h1>Separate Emby signup</h1>"
+        ),
+    )
+    signup.scroll_into_view_if_needed()
+    with page.expect_popup() as popup_info:
+        signup.click()
+    popup = popup_info.value
+    expect(popup.get_by_role("heading", name="Separate Emby signup")).to_be_visible()
+    assert popup.url == "https://emby.media/community/register/"
+    assert page.url == f"{url}{PATH}"
+    assert len(fake.calls) == before
+    popup.close()
+    _screenshot(page, "connect-signup-steps-phone")
+
+    confirm.check()
+    link.scroll_into_view_if_needed()
+    assert link.evaluate("""button => {
+        const rect = button.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= window.innerHeight &&
+            button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.bottom - 4));
+    }""")
+    if new_connect_account:
+        fake.result.update(IsNewUserInvitation=True, IsPending=True)
+    link.click()
+    if new_connect_account:
+        expect(
+            page.get_by_role("heading", name="Finish your Emby Connect signup")
+        ).to_be_visible()
+        expect(signup).to_be_visible()
+        _screenshot(page, "connect-signup-needed-phone")
+        assert fake.count(f"/Users/{UID}/Connect/Link") == 1
+        fake.result.update(IsNewUserInvitation=False, IsPending=False)
+        page.get_by_role(
+            "button", name="My Connect account is ready — link it", exact=True
+        ).click()
+    expect(page.get_by_role("heading", name="Connect link verified")).to_be_visible()
+    _screenshot(page, "connect-verified-phone")
+    db.session.expire_all()
+    attempt = EmbyConnectOnboarding.query.one()
+    assert attempt.id == account_id
+    assert attempt.external_user_id == UID
+    assert attempt.state == "complete"
+    assert fake.count("/Users/New") == 1
+    assert fake.count(f"/Users/{UID}/Connect/Link") == (2 if new_connect_account else 1)
+    assert User.query.count() == 1
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_unverified_phone_keeps_signup_steps_and_no_tv_ready_claim(
+    page, connect_server
+):
+    url, (_inv, fake) = connect_server
+    fake.result = []  # An incomplete API response cannot verify a Connect link.
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{url}{PATH}")
+    page.request.post(f"{url}{PATH}", form=PAYLOAD)
+    page.reload()
+    expect(page.get_by_role("heading", name="Finish Connect setup")).to_be_visible()
+    signup = page.get_by_role("link", name="Create Emby Connect account", exact=True)
+    expect(signup).to_be_visible()
+    expect(signup).to_have_attribute("href", "https://emby.media/community/register/")
+    expect(page.get_by_text("Confirm your email", exact=True)).to_be_visible()
+    expect(
+        page.get_by_text("Return here and link your account", exact=True)
+    ).to_be_visible()
+    expect(page.get_by_role("heading", name="Connect link verified")).to_have_count(0)
+    expect(
+        page.get_by_role(
+            "button", name="My Connect account is ready — link it", exact=True
+        )
+    ).to_be_visible()
+    _screenshot(page, "connect-unverified-phone")
+    before = len(fake.calls)
+    page.clock.install()
+    page.clock.fast_forward(120_000)
+    assert len(fake.calls) == before
+    assert fake.count("/Users/New") == 1
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

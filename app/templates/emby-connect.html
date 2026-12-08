@@ -4,7 +4,7 @@
   <main class="min-h-screen bg-gradient-to-br from-gray-100 via-emerald-100 to-white px-5 py-10 text-gray-900 dark:from-slate-900 dark:via-green-950 dark:to-slate-900 dark:text-white">
     <div class="mx-auto max-w-lg">
       <p class="mb-3 text-sm font-semibold uppercase tracking-wider text-green-700 dark:text-green-400">{{ server.name }} · Emby Connect</p>
-      <h1 class="mb-5 bg-gradient-to-r from-green-800 to-emerald-500 bg-clip-text text-3xl font-extrabold text-transparent dark:from-green-300 dark:to-emerald-400">{{ _("Your movies, on every TV") }}</h1>
+      <h1 class="mb-5 bg-gradient-to-r from-green-800 to-emerald-500 bg-clip-text text-3xl font-extrabold text-transparent dark:from-green-300 dark:to-emerald-400">{{ _("Set up TV sign-in") }}</h1>
       <div class="rounded-2xl border border-gray-200 bg-white/90 p-6 shadow-xl backdrop-blur-xl dark:border-gray-700 dark:bg-gray-800/80">
         {% if error %}<p role="alert" class="mb-4 rounded-lg bg-red-50 p-3 text-red-800">{{ error }}</p>{% endif %}
         {% for field in form %}
@@ -46,13 +46,9 @@
           {% endif %}
         {% elif optional_connect and attempt.state == "local_ready" and not attempt.connect_email %}
           <h2 class="mb-3 text-2xl font-bold">{{ _("Make TV sign-in easier") }}</h2>
-          <p class="mb-5">{{ _("Your local account is ready. Would you like to add Emby Connect?") }}</p>
-          <ul class="mb-5 list-disc space-y-3 pl-5 text-sm">
-            <li>{{ _("Sign in on each TV with a PIN using your phone.") }}</li>
-            <li>{{ _("Find this server without typing its address on the TV.") }}</li>
-            <li>{{ _("Use one Connect account across your Emby servers.") }}</li>
-          </ul>
-          <p class="mb-5 text-sm text-gray-600 dark:text-gray-300">{{ _("Connect is free and optional. It is a separate Emby account and may need signup and email confirmation. Keep your local password as a backup; we never ask for your Connect password.") }}</p>
+          <p class="mb-5">{{ _("Your server account is ready. Add free Emby Connect for easier TV sign-in?") }}</p>
+          <p class="mb-5 text-sm">{{ _("Use your phone to enter a TV PIN. No server address to type.") }}</p>
+          <p class="mb-5 text-sm text-gray-600 dark:text-gray-300">{{ _("Connect needs a separate account. We’ll show you how to create one next.") }}</p>
           <form method="post" data-connect-submit>
             {{ form.hidden_tag() }}
             <input type="hidden" name="action" value="choose">
@@ -63,7 +59,7 @@
           </form>
         {% elif optional_connect and attempt.state == "connect_details" %}
           <h2 class="mb-3 text-2xl font-bold">{{ _("Add Emby Connect") }}</h2>
-          <p class="mb-5 text-sm">{{ _("Your local account is already created. Confirm which separate Emby Connect account to link to it.") }}</p>
+          <p class="mb-5 text-sm">{{ _("Your server account is ready. Now set up your separate Connect account.") }}</p>
           <form method="post" class="space-y-4" data-connect-submit>
             {{ form.hidden_tag() }}
             <input type="hidden" name="action" value="link">
@@ -102,38 +98,46 @@
         {% else %}
           {% if attempt.state == "signup" %}
             <h2 class="mb-3 text-xl font-semibold">{{ _("Finish your Emby Connect signup") }}</h2>
-            <p>{{ _("Emby reports that it sent a signup invitation. This does not mean your server is linked. Open that email, finish signup, confirm your email, then return here and retry linking.") }}</p>
+            <p class="mb-4 text-sm">{{ _("Emby reports that it sent an invitation email. Your Connect link is not verified yet.") }}</p>
           {% elif attempt.state == "pending" %}
             <h2 class="mb-3 text-xl font-semibold">{{ _("Check your email") }}</h2>
-            <p>{{ _("The Connect link is not yet verified. Accept Emby's account-link confirmation email, check spam if necessary, then check again here. TV sign-in is not ready yet.") }}</p>
+            <p>{{ _("Open Emby’s link-confirmation email and accept it. Check spam too. Then return here.") }}</p>
           {% elif attempt.state == "email_unavailable" %}
-            <h2 class="mb-3 text-xl font-semibold">{{ _("Emby could not use that email") }}</h2>
-            <p>{{ _("Make sure your separate Emby Connect account exists and its email is confirmed. Then retry. If you used the wrong email or it is already linked elsewhere, ask the server administrator for help.") }}</p>
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Check your Connect account") }}</h2>
+            <p class="mb-4 text-sm">{{ _("Emby could not use this email. Create or confirm your Connect account, then try again. Wrong email? Ask your administrator for help.") }}</p>
           {% elif attempt.state in ["support", "creating"] %}
             <h2 class="mb-3 text-xl font-semibold">{{ _("Your administrator needs to check this setup") }}</h2>
-            <p>{{ _("An interrupted request or existing account link needs review. We will not create another account or replace a Connect link. Share the setup reference below with the person who invited you.") }}</p>
+            <p>{{ _("Contact the person who invited you and share the setup reference below. Keep this account and invitation in place.") }}</p>
+          {% elif attempt.state == "link_error" %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Couldn’t finish linking") }}</h2>
+            <p class="mb-4 text-sm">{{ _("Emby could not complete the request. If your Connect account is ready, try again. Otherwise complete the steps below first.") }}</p>
+          {% elif attempt.state == "unverified" %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Finish Connect setup") }}</h2>
+            <p class="mb-4 text-sm">{{ _("Your server account is ready. Your Connect link is not verified yet.") }}</p>
           {% else %}
-            <h2 class="mb-3 text-xl font-semibold">{{ _("Setup is not complete yet") }}</h2>
-            <p>{{ _("Your progress is saved, but the Connect link has not been verified. If you are new to Connect, finish signup and email confirmation first. Otherwise retry, or ask the server administrator for help.") }}</p>
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Finish server setup") }}</h2>
+            <p>{{ _("Your progress is saved. Retry below. If it still fails, contact the person who invited you.") }}</p>
           {% endif %}
-          <p class="mt-4 text-sm">{{ _("Connect email:") }} <strong>{{ attempt.connect_email }}</strong></p>
-          <p class="mt-3 text-sm"><a class="underline"
-   href="https://emby.media/connect"
-   target="_blank"
-   rel="noopener noreferrer">{{ _("Open Emby Connect signup / sign-in") }}</a></p>
+          {% if attempt.state in ["signup", "email_unavailable", "link_error", "unverified"] %}
+            {% include "partials/emby_connect_signup_steps.html" %}
+          {% endif %}
+          {% if attempt.connect_email %}<p class="mt-4 break-words text-sm">{{ _("Connect email:") }} <strong>{{ attempt.connect_email }}</strong></p>{% endif %}
           {% if attempt.state not in ["support", "creating"] %}
-            <p class="mt-5 text-sm text-gray-600 dark:text-gray-300">{{ _("Checks are manual, not automatic. After finishing signup or email confirmation with Emby, return here and press the button below. Waiting on this page will not check or resend an email.") }}</p>
+            <p class="mt-5 text-sm text-gray-600 dark:text-gray-300">{{ _("Press the button below when ready. This page does not check automatically.") }}</p>
             <form method="post" class="mt-6" data-connect-submit>
               {{ form.hidden_tag() }}
               <button type="submit"
                       data-busy-label="{{ _('Checking your link…') if attempt.state == 'pending' else _('Retrying setup…') }}"
                       class="w-full rounded-lg bg-green-700 px-4 py-3 font-semibold text-white">
-                {% if attempt.state == "pending" %}{{ _("I've confirmed the email — check link") }}{% else %}{{ _("Retry setup / linking") }}{% endif %}
+                {% if attempt.state == "pending" %}{{ _("I've confirmed the email — check link") }}{% elif attempt.state in ["signup", "email_unavailable", "link_error", "unverified"] %}{{ _("My Connect account is ready — link it") }}{% else %}{{ _("Retry server setup") }}{% endif %}
               </button>
-              <p hidden data-submit-status role="status" class="mt-3 text-sm">{{ _("Contacting Emby. Please keep this page open; the result will appear when the request finishes.") }}</p>
+              <p hidden
+                 data-submit-status
+                 role="status"
+                 class="mt-3 text-sm">{{ _("Checking with Emby… Keep this page open.") }}</p>
             </form>
           {% endif %}
-          <p class="mt-5 text-sm text-gray-500 dark:text-gray-400">{{ _("Keep this invitation open in the same browser. Need help? Contact the person who invited you. Setup reference:") }} EC-{{ attempt.id }}</p>
+          <p class="mt-5 text-sm text-gray-500 dark:text-gray-400">{{ _("Need help? Contact your inviter. Setup reference:") }} EC-{{ attempt.id }}</p>
         {% endif %}
         {% if optional_connect and attempt.state in ["local_ready", "connect_details", "signup", "pending", "email_unavailable", "link_error", "unverified"] %}
           <form method="post"
@@ -144,7 +148,7 @@
             <button type="submit"
                     data-busy-label="{{ _('Finishing local setup…') }}"
                     class="w-full rounded-xl border border-gray-300 px-4 py-3 font-semibold hover:bg-gray-100 dark:hover:bg-gray-700">{{ _("Skip Connect — use local sign-in") }}</button>
-            <p class="mt-2 text-center text-sm text-gray-600 dark:text-gray-300">{{ _("TV apps may ask for the server address. You can ask your administrator to add Connect later.") }}</p>
+            <p class="mt-2 text-center text-sm text-gray-600 dark:text-gray-300">{{ _("Local sign-in may need the server address.") }}</p>
             <p hidden
                data-submit-status
                role="status"

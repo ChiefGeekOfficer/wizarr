@@ -13,8 +13,12 @@ class EmbyConnectEmailForm(FlaskForm):
         validators=[DataRequired(), Email(), Length(max=320)],
     )
     confirm_connect_email = BooleanField(
-        "This is the email I use (or will use) for my separate Emby Connect account.",
-        validators=[DataRequired(message="Please confirm your Emby Connect email.")],
+        "I have an Emby Connect account and have confirmed its email.",
+        validators=[
+            DataRequired(
+                message="Create your Emby Connect account and confirm its email first."
+            )
+        ],
     )
 
 
