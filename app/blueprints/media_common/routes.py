@@ -4,7 +4,16 @@ This module provides factory functions to create standardized routes for
 different media server types, eliminating code duplication.
 """
 
-from flask import Blueprint, abort, jsonify, redirect, render_template, request
+from flask import (
+    Blueprint,
+    abort,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from flask_login import login_required
 
 from app.extensions import limiter
@@ -99,6 +108,11 @@ def create_media_blueprint(server_type: str, url_prefix: str) -> Blueprint:
         """Public join endpoint called from the wizard form."""
         form = JoinForm()
         error = None
+
+        invitation = Invitation.query.filter_by(code=form.code.data).first()
+        if invitation and invitation.emby_account_mode == "connect":
+            session["emby_prefill_email"] = (form.email.data or "")[:320]
+            return redirect(url_for("emby.connect_onboarding", code=invitation.code))
 
         if form.validate_on_submit():
             success, redirect_code, errors = InvitationManager.process_invitation(

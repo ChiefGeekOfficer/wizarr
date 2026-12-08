@@ -93,6 +93,9 @@
                 </svg>
               </button>
               <h2 class="text-xl md:text-2xl font-bold text-gray-900 dark:text-white mb-1">{{ _("Create Account") }}</h2>
+              {% if server_type == "emby" %}
+                <p class="text-sm text-gray-600 dark:text-gray-300">{{ _("Local only — create a username and password for this Emby server.") }}</p>
+              {% endif %}
               <p class="text-gray-600 dark:text-gray-400 text-xs md:text-sm">{{ _("Set up your magical account") }}</p>
             </div>
             <!-- Form container with error and form content -->

@@ -4,6 +4,7 @@ import secrets
 import string
 from typing import Any
 
+from flask import current_app
 from sqlalchemy import and_, or_  # type: ignore
 
 from app.extensions import db
@@ -100,6 +101,21 @@ def create_invite(form: Any) -> Invitation:
     other_servers = [s for s in servers if s.server_type != "plex"]
     servers = plex_servers + other_servers
 
+    emby_servers = [s for s in servers if s.server_type == "emby"]
+    mode = "local"
+    if emby_servers:
+        mode = form.get("emby_account_mode") or current_app.config.get(
+            "EMBY_ACCOUNT_MODE_DEFAULT", "local"
+        )
+        if mode not in ("local", "connect"):
+            raise ValueError(
+                "Invalid Emby account mode; choose Local only or Emby Connect."
+            )
+        if mode == "connect" and (len(servers) != 1 or form.get("create_ldap_user")):
+            raise ValueError(
+                "Emby Connect requires a dedicated invitation for one Emby server, without LDAP. Use a separate invitation for other servers."
+            )
+
     # Validate the library selection before creating anything. The invite picker
     # (server_library_picker.html) emits a hidden `library_picker_used` marker; if
     # it is present but no box is checked, the admin opened the picker and cleared
@@ -138,6 +154,7 @@ def create_invite(form: Any) -> Invitation:
 
     invite = Invitation(
         code=code,
+        emby_account_mode=mode,
         used=False,
         used_at=None,
         created=now,

@@ -245,7 +245,9 @@ def scan_libraries():
     db.session.commit()
 
     # 4) render checkboxes off our Library.enabled
-    all_libs = Library.query.order_by(Library.name).all()
+    # This unsaved-server scan owns only the unbound preview rows. Including
+    # saved servers here mixes their libraries into the add-server dialog.
+    all_libs = Library.query.filter_by(server_id=None).order_by(Library.name).all()
     return render_template("partials/library_checkboxes.html", libs=all_libs)
 
 

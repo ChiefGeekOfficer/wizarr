@@ -104,7 +104,18 @@ def favicon():
 @public_bp.route("/j/<code>")
 @limiter.limit("50 per minute")
 def invite(code):
+    from app.services.emby_connect import owned_attempt
     from app.services.invitation_flow import InvitationFlowManager
+
+    invitation = Invitation.query.filter(
+        db.func.lower(Invitation.code) == code.lower()
+    ).first()
+    if (
+        invitation
+        and invitation.emby_account_mode == "connect"
+        and owned_attempt(invitation)
+    ):
+        return redirect(url_for("emby.connect_onboarding", code=invitation.code))
 
     manager = InvitationFlowManager()
     result = manager.process_invitation_display(code)

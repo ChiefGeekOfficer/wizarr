@@ -114,6 +114,9 @@ invitation_model = api.model(
     {
         "id": fields.Integer(description="Invitation ID"),
         "code": fields.String(description="Invitation code"),
+        "emby_account_mode": fields.String(
+            description="Emby account mode", enum=["local", "connect"]
+        ),
         "url": fields.String(description="Ready-to-use invitation URL"),
         "status": fields.String(
             description="Invitation status", enum=["pending", "used", "expired"]
@@ -183,6 +186,10 @@ plex_restrictions_model = api.model(
 invitation_create_request = api.model(
     "InvitationCreateRequest",
     {
+        "emby_account_mode": fields.String(
+            description="Emby account mode; omitted uses EMBY_ACCOUNT_MODE_DEFAULT for new invitations",
+            enum=["local", "connect"],
+        ),
         "server_ids": fields.List(
             fields.Integer,
             required=False,

@@ -236,6 +236,34 @@ def test_legacy_settings_scan_does_not_delete_other_servers_libraries(
     # the unbound staging rows are still replaced, which is this route's job
     unbound = {lib.external_id for lib in Library.query.filter_by(server_id=None).all()}
     assert unbound == {"9"}
+    assert b"Fresh" in resp.data
+    assert b"Movies" not in resp.data
+    assert b"Home Video" not in resp.data
+    assert b"Stale" not in resp.data
+
+
+def test_add_server_scan_does_not_mix_identical_ids_from_saved_servers(
+    admin_client, session
+):
+    server = _server(session, name="Existing")
+    _libs(session, server, {"1": ("Existing Movies", True)})
+    with patch(
+        "app.blueprints.settings.routes.scan_media",
+        return_value={"1": "New Movies", "2": "New Music"},
+    ):
+        resp = admin_client.post(
+            "/settings/scan-libraries",
+            data={
+                "server_type": "emby",
+                "server_url": "http://new-emby.local",
+                "api_key": "new-token",
+            },
+        )
+    assert resp.status_code == 200
+    assert b"New Movies" in resp.data and b"New Music" in resp.data
+    assert b"Existing Movies" not in resp.data
+    assert resp.text.count('value="1"') == 1
+    assert Library.query.filter_by(server_id=server.id).one().name == "Existing Movies"
 
 
 # --- startup scan -----------------------------------------------------------

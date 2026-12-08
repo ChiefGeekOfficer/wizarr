@@ -155,6 +155,9 @@ class _Lenient(ChainableUndefined):
 class _FormStub:
     """Stands in for each FlaskForm: hidden_tag() gives the real token."""
 
+    def __iter__(self):
+        return iter(())
+
     def hidden_tag(self, *args, **kwargs):
         return Markup(
             '<input id="csrf_token" name="csrf_token" type="hidden" value="{}">'

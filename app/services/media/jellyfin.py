@@ -583,6 +583,59 @@ class JellyfinClient(RestApiMixin):
         current.update(policy_patch)
         self.set_policy(user_id, current)
 
+    def configure_invited_user(self, user_id: str, inv: Invitation) -> None:
+        """Apply the normal invitation library and permission policy by exact ID."""
+        server_id = self.server_id
+        if inv and inv.libraries:
+            sections = [
+                lib.external_id for lib in inv.libraries if lib.server_id == server_id
+            ]
+            logging.info(
+                f"JELLYFIN: Using invitation libraries for user {user_id}: {sections}"
+            )
+        else:
+            sections = [
+                lib.external_id
+                for lib in Library.query.filter_by(
+                    enabled=True, server_id=server_id
+                ).all()
+            ]
+            logging.info(
+                f"JELLYFIN: No specific libraries, using all enabled: {sections}"
+            )
+
+        self._set_specific_folders(user_id, sections)
+
+        # Use universal columns
+        allow_downloads = bool(getattr(inv, "allow_downloads", False))
+        allow_live_tv = bool(getattr(inv, "allow_live_tv", False))
+
+        if server_id:
+            from app.models import MediaServer
+
+            current_server = db.session.get(MediaServer, server_id)
+            if current_server:
+                if not allow_downloads:
+                    allow_downloads = bool(
+                        getattr(current_server, "allow_downloads", False)
+                    )
+                if not allow_live_tv:
+                    allow_live_tv = bool(
+                        getattr(current_server, "allow_live_tv", False)
+                    )
+
+        current_policy = self.get(f"/Users/{user_id}").json().get("Policy", {})
+        current_policy["EnableContentDownloading"] = allow_downloads
+        current_policy["EnableLiveTvAccess"] = allow_live_tv
+        current_policy.update(login_screen_policy(getattr(self, "server_row", None)))
+
+        # Apply Jellyfin max active sessions setting
+        max_sessions = getattr(inv, "max_active_sessions", None)
+        if max_sessions is not None:
+            current_policy["MaxActiveSessions"] = max_sessions
+
+        self.set_policy(user_id, current_policy)
+
     # --- public sign-up ---------------------------------------------
 
     def _do_join(
@@ -616,59 +669,7 @@ class JellyfinClient(RestApiMixin):
             user_id = self.create_user(username, password)
             inv = Invitation.query.filter_by(code=code).first()
 
-            if inv and inv.libraries:
-                sections = [
-                    lib.external_id
-                    for lib in inv.libraries
-                    if lib.server_id == server_id
-                ]
-                logging.info(
-                    f"JELLYFIN: Using invitation libraries for user {username}: {sections}"
-                )
-            else:
-                sections = [
-                    lib.external_id
-                    for lib in Library.query.filter_by(
-                        enabled=True, server_id=server_id
-                    ).all()
-                ]
-                logging.info(
-                    f"JELLYFIN: No specific libraries, using all enabled: {sections}"
-                )
-
-            self._set_specific_folders(user_id, sections)
-
-            # Use universal columns
-            allow_downloads = bool(getattr(inv, "allow_downloads", False))
-            allow_live_tv = bool(getattr(inv, "allow_live_tv", False))
-
-            if server_id:
-                from app.models import MediaServer
-
-                current_server = db.session.get(MediaServer, server_id)
-                if current_server:
-                    if not allow_downloads:
-                        allow_downloads = bool(
-                            getattr(current_server, "allow_downloads", False)
-                        )
-                    if not allow_live_tv:
-                        allow_live_tv = bool(
-                            getattr(current_server, "allow_live_tv", False)
-                        )
-
-            current_policy = self.get(f"/Users/{user_id}").json().get("Policy", {})
-            current_policy["EnableContentDownloading"] = allow_downloads
-            current_policy["EnableLiveTvAccess"] = allow_live_tv
-            current_policy.update(
-                login_screen_policy(getattr(self, "server_row", None))
-            )
-
-            # Apply Jellyfin max active sessions setting
-            max_sessions = getattr(inv, "max_active_sessions", None)
-            if max_sessions is not None:
-                current_policy["MaxActiveSessions"] = max_sessions
-
-            self.set_policy(user_id, current_policy)
+            self.configure_invited_user(user_id, inv)
 
             from app.services.expiry import calculate_user_expiry
 

@@ -82,6 +82,8 @@ class Invitation(db.Model):
     __tablename__ = "invitation"
     id = db.Column(db.Integer, primary_key=True)
     code = db.Column(db.String, nullable=False, index=True)
+    # Snapshot at creation: NULL/old invitations always mean local-only.
+    emby_account_mode = db.Column(db.String(16), nullable=True, default="local")
     used = db.Column(db.Boolean, default=False, nullable=False)
     used_at = db.Column(db.DateTime, nullable=True)
     created = db.Column(db.DateTime, default=lambda: datetime.now(UTC), nullable=False)
@@ -160,6 +162,39 @@ class Invitation(db.Model):
     def get_all_users(self):
         """Get all users who have used this invitation."""
         return list(self.users)  # type: ignore
+
+
+class EmbyConnectOnboarding(db.Model):
+    """Durable journal; never stores local or Connect passwords/API responses."""
+
+    __tablename__ = "emby_connect_onboarding"
+    id = db.Column(db.Integer, primary_key=True)
+    invitation_id = db.Column(
+        db.Integer, db.ForeignKey("invitation.id", ondelete="CASCADE"), nullable=False
+    )
+    server_id = db.Column(
+        db.Integer, db.ForeignKey("media_server.id", ondelete="CASCADE"), nullable=False
+    )
+    # 'single' reserves a limited invite; unlimited invites use the browser's nonce.
+    slot = db.Column(db.String(64), nullable=False)
+    owner_hash = db.Column(db.String(64), nullable=False)
+    username = db.Column(db.String(255), nullable=False)
+    email = db.Column(db.String(320), nullable=False)
+    connect_email = db.Column(db.String(320), nullable=False)
+    external_user_id = db.Column(db.String(64), nullable=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    state = db.Column(db.String(32), nullable=False, default="new")
+    connect_name = db.Column(db.String(255), nullable=True)
+    locked_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
+    __table_args__ = (
+        db.UniqueConstraint("invitation_id", "slot"),
+        db.UniqueConstraint("server_id", "username"),
+    )
 
 
 class Settings(db.Model):

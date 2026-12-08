@@ -50,6 +50,77 @@ def test_migrated_schema_rejects_duplicate_bundle_position(session):
     session.rollback()
 
 
+def test_emby_connect_upgrade_and_downgrade_preserve_existing_invites(
+    migration_app, temp_db
+):
+    """Run on a pre-feature database, including live FK associations."""
+    with migration_app.app_context():
+        upgrade(revision="20261201_admin_session_token")
+        engine = create_engine(temp_db)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO media_server (id, name, server_type, url, api_key, verified, created_at, allow_downloads, allow_live_tv, allow_mobile_uploads, hide_users_from_login) VALUES (51, 'Emby', 'emby', 'http://emby.invalid', 'test', 1, '2026-12-01', 0, 0, 0, 1)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invitation (id, code, used, created) VALUES (51, 'OLD12345', 0, '2026-12-01')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO library (id, name, external_id, enabled, server_id) VALUES (51, 'Movies', 'movie-guid', 1, 51)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invitation_server (invite_id, server_id, used) VALUES (51, 51, 0)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invite_library (invite_id, library_id) VALUES (51, 51)"
+                )
+            )
+        upgrade(revision="20261207_emby_connect")
+        with engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text("SELECT emby_account_mode FROM invitation WHERE id=51")
+                ).scalar_one()
+                is None
+            )
+            assert (
+                conn.execute(
+                    text("SELECT count(*) FROM emby_connect_onboarding")
+                ).scalar_one()
+                == 0
+            )
+        downgrade(revision="20261201_admin_session_token")
+        with engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text("SELECT code FROM invitation WHERE id=51")
+                ).scalar_one()
+                == "OLD12345"
+            )
+            assert (
+                conn.execute(
+                    text("SELECT library_id FROM invite_library WHERE invite_id=51")
+                ).scalar_one()
+                == 51
+            )
+            assert (
+                conn.execute(
+                    text("SELECT server_id FROM invitation_server WHERE invite_id=51")
+                ).scalar_one()
+                == 51
+            )
+        upgrade(revision="20261207_emby_connect")
+        engine.dispose()
+
+
 def test_expired_user_event_migration_repairs_existing_data(migration_app, temp_db):
     """Test duplicate removal, disabled-state repair, and the unique index."""
     with migration_app.app_context():

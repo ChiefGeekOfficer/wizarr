@@ -85,6 +85,17 @@ def test_explicit_server_selection(client, session, api_key):
     assert [server.id for server in invitation.servers] == [server2.id]
 
 
+@pytest.mark.parametrize("mode", ["local", "connect"])
+def test_api_emby_account_mode_is_saved_and_returned(client, session, api_key, mode):
+    server = _add_servers(session, ("Emby", True))[0]
+    server.server_type = "emby"
+    session.commit()
+    response = _create(client, api_key, server_ids=[server.id], emby_account_mode=mode)
+    assert response.status_code == 201
+    assert response.get_json()["invitation"]["emby_account_mode"] == mode
+    assert Invitation.query.one().emby_account_mode == mode
+
+
 def test_invalid_server_ids(client, session, api_key):
     _add_servers(session, ("Valid Server", True))
 

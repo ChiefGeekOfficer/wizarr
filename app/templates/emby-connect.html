@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Emby Connect setup{% endblock title %}
+{% block main %}
+  <main class="min-h-screen bg-gray-50 px-5 py-10 text-gray-900 dark:bg-gray-900 dark:text-white">
+    <div class="mx-auto max-w-lg">
+      <p class="mb-3 text-sm font-semibold uppercase tracking-wider text-green-700 dark:text-green-400">{{ server.name }} · Emby Connect</p>
+      <h1 class="mb-4 text-3xl font-bold">{{ _("Your movies, on every TV") }}</h1>
+      <div class="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+        {% if error %}<p role="alert" class="mb-4 rounded-lg bg-red-50 p-3 text-red-800">{{ error }}</p>{% endif %}
+        {% for field in form %}
+          {% for message in field.errors %}<p role="alert"
+   class="mb-2 text-red-700 dark:text-red-300">{{ field.label.text }}: {{ message }}</p>{% endfor %}
+        {% endfor %}
+        {% if needs_details %}
+          <h2 class="mb-3 text-xl font-semibold">{{ _("Set up your accounts") }}</h2>
+          <p class="mb-5 text-sm text-gray-600 dark:text-gray-300">{{ _("First, choose a local username and password for this server. Keep this local password even when using Emby Connect.") }}</p>
+          <form method="post" class="space-y-4">
+            {{ form.hidden_tag() }}
+            {{ form.code(type="hidden") }}
+            {% for field in [form.username, form.email, form.password, form.confirm_password] %}
+              <div>
+                <label for="{{ field.id }}" class="mb-1 block text-sm font-medium">
+                  {% if field.name == "password" %}{{ _("Local server password") }}{% elif field.name == "confirm_password" %}{{ _("Confirm local password") }}{% else %}{{ _(field.label.text) }}{% endif %}
+                </label>
+                {{ field(class="block w-full rounded-lg border border-gray-300 bg-gray-50 p-3 text-base text-gray-900", autocomplete="new-password" if 'password' in field.name else 'email' if field.name == 'email' else 'username', readonly=attempt is not none and field.name in ['username', 'email']) }}
+              </div>
+            {% endfor %}
+            <div class="rounded-lg bg-green-50 p-4 text-gray-900">
+              <label for="connect_email" class="mb-2 block font-semibold">{{ _("Emby Connect email") }}</label>
+              {{ form.connect_email(type="email", class="block w-full rounded-lg border border-gray-300 bg-white p-3 text-base text-gray-900", autocomplete="email", readonly=attempt is not none, aria_describedby="connect-email-help") }}
+              <p id="connect-email-help" class="mt-3 text-sm">{{ _("Emby Connect is a separate account. Enter its email, which may differ from the email above. We never ask for your Connect password.") }}</p>
+              <p class="mt-3 text-sm">{{ _("New to Connect?") }} <a class="font-semibold underline"
+    href="https://emby.media/connect"
+    target="_blank"
+    rel="noopener noreferrer">{{ _("Sign up with Emby") }}</a>. {{ _("Complete signup and any email confirmation, then return here. An invitation email alone may not finish signup or linking.") }}</p>
+            </div>
+            <label class="flex items-start gap-3 text-sm">
+              {{ form.confirm_connect_email(class="mt-1 h-5 w-5 shrink-0") }}
+              <span>{{ _(form.confirm_connect_email.label.text) }}</span>
+            </label>
+            <button class="w-full rounded-lg bg-green-700 px-4 py-3 font-semibold text-white"
+                    type="submit">{{ _("Create local account and link Connect") }}</button>
+          </form>
+          {% if not attempt %}
+            <script>
+              // Copy once, without overwriting an email the invitee corrected.
+              const email = document.getElementById('email');
+              const connectEmail = document.getElementById('connect_email');
+              let connectEdited = !!connectEmail.value;
+              connectEmail.addEventListener('input', () => { connectEdited = true; });
+              email.addEventListener('input', () => { if (!connectEdited) connectEmail.value = email.value; });
+            </script>
+          {% endif %}
+        {% elif attempt.state == "complete" %}
+          <h2 class="mb-3 text-xl font-semibold">{{ _("Connect link verified") }}</h2>
+          <p class="mb-5 text-sm">{{ _("Your local account and Emby Connect link are ready. Keep your local password as a backup.") }}</p>
+          <ol class="list-decimal space-y-4 pl-5">
+            <li>{{ _("Open the Emby app on a TV and choose Emby Connect / PIN sign-in.") }}</li>
+            <li>{{ _("On your phone, open the address shown by the TV (usually emby.media/pin). Sign in to your Emby Connect account there and enter the PIN from the TV.") }}</li>
+            <li>{{ _("Choose this server. Repeat these steps on each TV; every TV has its own PIN. You do not need to type the server URL.") }}</li>
+          </ol>
+          <p class="mt-5 text-sm text-gray-600 dark:text-gray-300">{{ _("If the server is missing or unreachable, contact your server administrator. Connect finds the server; it does not relay video or fix remote access.") }}</p>
+          <a class="mt-5 block font-semibold underline"
+             href="{{ url_for('emby.connect_continue', code=invitation.code) }}">{{ _("Continue to the server guide") }}</a>
+        {% else %}
+          {% if attempt.state == "signup" %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Finish your Emby Connect signup") }}</h2>
+            <p>{{ _("Emby reports that it sent a signup invitation. This does not mean your server is linked. Open that email, finish signup, confirm your email, then return here and retry linking.") }}</p>
+          {% elif attempt.state == "pending" %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Check your email") }}</h2>
+            <p>{{ _("The Connect link is not yet verified. Accept Emby's account-link confirmation email, check spam if necessary, then check again here. TV sign-in is not ready yet.") }}</p>
+          {% elif attempt.state == "email_unavailable" %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Emby could not use that email") }}</h2>
+            <p>{{ _("Make sure your separate Emby Connect account exists and its email is confirmed. Then retry. If you used the wrong email or it is already linked elsewhere, ask the server administrator for help.") }}</p>
+          {% elif attempt.state in ["support", "creating"] %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Your administrator needs to check this setup") }}</h2>
+            <p>{{ _("An interrupted request or existing account link needs review. We will not create another account or replace a Connect link. Share the setup reference below with the person who invited you.") }}</p>
+          {% else %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Setup is not complete yet") }}</h2>
+            <p>{{ _("Your progress is saved, but the Connect link has not been verified. If you are new to Connect, finish signup and email confirmation first. Otherwise retry, or ask the server administrator for help.") }}</p>
+          {% endif %}
+          <p class="mt-4 text-sm">{{ _("Connect email:") }} <strong>{{ attempt.connect_email }}</strong></p>
+          <p class="mt-3 text-sm"><a class="underline"
+   href="https://emby.media/connect"
+   target="_blank"
+   rel="noopener noreferrer">{{ _("Open Emby Connect signup / sign-in") }}</a></p>
+          {% if attempt.state not in ["support", "creating"] %}
+            <form method="post" class="mt-6">
+              {{ form.hidden_tag() }}
+              <button type="submit"
+                      class="w-full rounded-lg bg-green-700 px-4 py-3 font-semibold text-white">
+                {% if attempt.state == "pending" %}{{ _("I've confirmed the email — check link") }}{% else %}{{ _("Retry setup / linking") }}{% endif %}
+              </button>
+            </form>
+          {% endif %}
+          <p class="mt-5 text-sm text-gray-500 dark:text-gray-400">{{ _("Keep this invitation open in the same browser. Need help? Contact the person who invited you. Setup reference:") }} EC-{{ attempt.id }}</p>
+        {% endif %}
+      </div>
+    </div>
+  </main>
+{% endblock main %}

@@ -195,6 +195,20 @@
         </div>
       </fieldset>
       <!-- Advanced Options Toggle -->
+      {% if servers|selectattr("server_type", "equalto", "emby")|list %}
+        <div>
+          <label for="emby_account_mode" class="{{ label_class }}">{{ _("Emby account mode") }}</label>
+          <select id="emby_account_mode"
+                  name="emby_account_mode"
+                  class="{{ field_class }}">
+            <option value="local"
+                    {% if config.EMBY_ACCOUNT_MODE_DEFAULT != 'connect' %}selected{% endif %}>{{ _("Local only") }}</option>
+            <option value="connect"
+                    {% if config.EMBY_ACCOUNT_MODE_DEFAULT == 'connect' %}selected{% endif %}>{{ _("Emby Connect") }}</option>
+          </select>
+          <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ _("Emby Connect uses a separate account for TV/PIN sign-in. Select one Emby server and disable LDAP. Other server types ignore this option.") }}</p>
+        </div>
+      {% endif %}
       <div class="border-t border-gray-200 pt-4 dark:border-gray-700">
         <button type="button"
                 class="group flex w-full items-center justify-between py-1 text-sm font-medium text-secondary dark:text-primary"
