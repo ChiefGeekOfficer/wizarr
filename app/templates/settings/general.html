@@ -58,6 +58,15 @@
                   </p>
                   {% for err in form.cinema_posters_source.errors %}<p class="text-red-500 text-sm mt-1">{{ err }}</p>{% endfor %}
                 </div>
+                <div class="col-span-1 md:col-span-2 flex items-start gap-3">
+                  {{ form.hide_support_banner(class="mt-1 w-4 h-4 text-primary border-gray-300 rounded focus:ring-primary") }}
+                  <div>
+                    {{ form.hide_support_banner.label(class="text-sm font-medium text-gray-900 dark:text-white") }}
+                    <p class="text-xs text-gray-600 dark:text-gray-400 mt-1">
+                      {{ _("Hide the support and sponsor banner at the bottom of admin pages.") }}
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
             {# ───── Access Control ───────────────────────────────── #}

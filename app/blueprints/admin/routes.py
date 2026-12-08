@@ -74,13 +74,18 @@ _PLACEHOLDER_CODES = ("None", "empty")
 def dashboard():
     __version__ = os.getenv("APP_VERSION", "dev")
     update_available = check_update_available(__version__)
-    sponsors = get_sponsors()
+    banner_setting = Settings.query.filter_by(key="hide_support_banner").first()
+    hide_support_banner = bool(
+        banner_setting and (banner_setting.value or "").lower() == "true"
+    )
+    sponsors = [] if hide_support_banner else get_sponsors()
     manifest_last_fetch = get_manifest_last_fetch()
 
     return render_template(
         "admin.html",
         update_available=update_available,
         sponsors=sponsors,
+        hide_support_banner=hide_support_banner,
         version=__version__,
         manifest_last_fetch=manifest_last_fetch,
     )

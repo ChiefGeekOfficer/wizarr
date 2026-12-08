@@ -229,7 +229,7 @@ def test_creation_preserves_active_filters(organized_invites):
     expect(page.locator(".invite-row h2")).to_have_text("FAMILY2026")
 
 
-@pytest.mark.parametrize("width", [390, 1440])
+@pytest.mark.parametrize("width", [390, 1440, 1920])
 def test_compact_list_responsive_layout(organized_invites, width):
     import os
     from pathlib import Path
@@ -239,6 +239,29 @@ def test_compact_list_responsive_layout(organized_invites, width):
     open_list(page)
     page.locator("#invite_status_all").click()
     expect(page.locator(".invite-row")).to_have_count(5)
+    columns = 3 if width >= 1536 else 2 if width >= 1024 else 1
+    rows = page.locator(".invite-row")
+    grid_width = rows.first.locator("..").bounding_box()["width"]
+    assert rows.first.bounding_box()["width"] <= grid_width / columns + 1
+    if columns > 1:
+        assert abs(rows.first.bounding_box()["y"] - rows.nth(1).bounding_box()["y"]) < 1
+        neighbor_height = rows.nth(1).bounding_box()["height"]
+        rows.first.locator("summary").click()
+        assert abs(rows.nth(1).bounding_box()["height"] - neighbor_height) < 1
+        rows.first.locator("summary").click()
+    # One result must keep a single column's width rather than fill the grid.
+    page.locator("#invite_search").fill("FAMILY2026")
+    expect(rows).to_have_count(1)
+    assert rows.first.bounding_box()["width"] <= grid_width / columns + 1
+    if width == 1440 and (output := os.environ.get("WIZARR_LIST_SCREENSHOTS")):
+        Path(output).mkdir(parents=True, exist_ok=True)
+        page.locator("#content").evaluate("(element) => { element.scrollTop = 0; }")
+        page.screenshot(
+            path=str(Path(output) / "invitation-single-desktop.png"),
+            animations="disabled",
+        )
+    page.locator("#invite_search").fill("")
+    expect(rows).to_have_count(5)
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     row = page.locator(".invite-row").last
     expect(row.get_by_title("Copy invite link")).to_be_visible()
@@ -273,3 +296,37 @@ def test_compact_list_responsive_layout(organized_invites, width):
             full_page=True,
             animations="disabled",
         )
+
+
+def test_support_banner_can_be_hidden_and_restored(invite_admin):
+    import os
+    from pathlib import Path
+
+    page = invite_admin
+    page.set_viewport_size({"width": 1440, "height": 1000})
+    expect(page.locator("#support-banner")).to_be_visible()
+    initial_content_height = page.locator("#content").bounding_box()["height"]
+    page.get_by_role("button", name="Settings", exact=True).click()
+    option = page.get_by_label("Hide support banner", exact=True)
+    expect(option).not_to_be_checked()
+    page.locator("#server_name").fill("Family Media")
+    option.check()
+    with page.expect_navigation():
+        page.get_by_role("button", name="Save Settings", exact=True).click()
+    expect(page.locator("#support-banner")).to_have_count(0)
+    expect(option).to_be_checked()
+    assert page.locator("#content").bounding_box()["height"] > initial_content_height
+    page.reload()
+    expect(page.locator("#support-banner")).to_have_count(0)
+    expect(option).to_be_checked()
+    if output := os.environ.get("WIZARR_LIST_SCREENSHOTS"):
+        Path(output).mkdir(parents=True, exist_ok=True)
+        page.locator("#content").evaluate("(element) => { element.scrollTop = 0; }")
+        page.screenshot(
+            path=str(Path(output) / "support-banner-hidden.png"), animations="disabled"
+        )
+    option.uncheck()
+    with page.expect_navigation():
+        page.get_by_role("button", name="Save Settings", exact=True).click()
+    expect(page.locator("#support-banner")).to_be_visible()
+    expect(option).not_to_be_checked()

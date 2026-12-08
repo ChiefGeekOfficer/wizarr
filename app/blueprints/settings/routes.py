@@ -33,7 +33,12 @@ def _load_settings() -> dict:
     settings = {s.key: s.value for s in Settings.query.all()}
 
     # Convert specific boolean fields from strings to booleans
-    boolean_fields = ["allow_downloads", "allow_live_tv", "wizard_acl_enabled"]
+    boolean_fields = [
+        "allow_downloads",
+        "allow_live_tv",
+        "wizard_acl_enabled",
+        "hide_support_banner",
+    ]
     for field in boolean_fields:
         if field in settings and settings[field] is not None:
             settings[field] = str(settings[field]).lower() == "true"
@@ -257,11 +262,15 @@ def general_settings():
     import os
 
     current = _load_settings()
+    banner_changed = False
     form = GeneralSettingsForm(
         formdata=request.form if request.method == "POST" else None, data=current
     )
     if form.validate_on_submit():
         data = form.data.copy()
+        banner_changed = bool(data["hide_support_banner"]) != bool(
+            current.get("hide_support_banner", False)
+        )
         _save_settings(data)
         flash(_("Settings saved successfully!"), "success")
         # Reload settings from database and create a fresh form to display updated values
@@ -271,9 +280,13 @@ def general_settings():
     app_version = os.getenv("APP_VERSION", "dev")
 
     if request.headers.get("HX-Request"):
-        return render_template(
-            "settings/general.html", form=form, app_version=app_version
+        response = make_response(
+            render_template("settings/general.html", form=form, app_version=app_version)
         )
+        if banner_changed:
+            # The banner belongs to the outer admin shell, not the settings tab.
+            response.headers["HX-Refresh"] = "true"
+        return response
     return redirect(url_for("settings.page"))
 
 

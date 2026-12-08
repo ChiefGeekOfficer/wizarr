@@ -152,3 +152,15 @@ Unfinished Emby setups show **Setup pending** or **Setup needs help**.
 
 This display change needs no database migration. Review it in the development
 stack before deliberately promoting its tested image to `stable`.
+
+### Layout and support banner
+
+Invitations use two columns on desktop, three on wide screens and one on phones.
+A single invitation occupies one column; expanding details does not stretch its
+neighbors. The status/search filters are unchanged.
+
+To reclaim the footer space, open **Settings → General → Display**, check
+**Hide support banner**, and choose **Save Settings**. The page refreshes to apply
+the choice, which persists in Wizarr's existing database. Uncheck it to restore
+the banner. This is a fork setting; no container variable or data migration is
+needed. Existing installations keep the banner until this option is selected.

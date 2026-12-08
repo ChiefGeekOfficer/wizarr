@@ -230,7 +230,7 @@
     <div hx-get="/home"
          hx-target="#content"
          hx-swap="innerHTML"
-         hx-trigger="load[!{{ preload_hashes | tojson }}.includes(window.location.hash)]"
+         hx-trigger="load[!{{ preload_hashes | tojson | forceescape }}.includes(window.location.hash)]"
          style="display:none"></div>
     {% for page in preload_pages %}
       <div hx-get="/{{ page }}"
@@ -239,50 +239,52 @@
            hx-trigger="load[window.location.hash === '#{{ page }}']"
            style="display:none"></div>
     {% endfor %}
-    <!-- Support Banner (Flask/Jinja) -->
-    <div id="support-banner"
-         class="hidden md:flex bg-gray-800 text-white text-center flex-col md:flex-row justify-center items-center gap-4 py-1">
-      <!-- Call-to-action -->
-      <span class="text-sm sm:text-base">
-        If you like Wizarr, please
-        <a href="https://github.com/sponsors/mtthidoteu"
-           class="underline font-semibold text-indigo-300 hover:text-indigo-200 transition">support development</a>
-        ♥️
-        or
-        <a href="https://github.com/mtthidoteu"
-           target="_blank"
-           rel="noopener"
-           class="inline-flex items-center gap-1 text-yellow-300 hover:text-yellow-200 transition underline">
-          help me find work
-        </a>
-        💼
-      </span>
-      <!-- Avatars provided by the Flask template variable `sponsors` -->
-      <div id="sponsor-carousel"
-           class="flex items-center gap-6 overflow-hidden min-h-[60px]">
-        {# sponsors come as [{"sponsorEntity": {...}}, ...] #}
-        {% for s in sponsors %}
-          {% set p = s.sponsorEntity %}
-          <a href="{{ p.url }}"
+    {% if not hide_support_banner %}
+      <!-- Support Banner (Flask/Jinja) -->
+      <div id="support-banner"
+           class="hidden md:flex bg-gray-800 text-white text-center flex-col md:flex-row justify-center items-center gap-4 py-1">
+        <!-- Call-to-action -->
+        <span class="text-sm sm:text-base">
+          If you like Wizarr, please
+          <a href="https://github.com/sponsors/mtthidoteu"
+             class="underline font-semibold text-indigo-300 hover:text-indigo-200 transition">support development</a>
+          ♥️
+          or
+          <a href="https://github.com/mtthidoteu"
              target="_blank"
              rel="noopener"
-             class="flex items-center w-80 justify-center animate__animated
-                    {% if not loop.first %}
-                      hidden
-                    {% else %}
-                      animate__fadeIn
-                    {% endif %}">
-            <span class="text-xs mr-2 text-gray-300 truncate">Thank you,</span>
-            <img src="{{ p.avatarUrl }}"
-                 alt="{{ p.login }}"
-                 width="36"
-                 height="36"
-                 class="rounded-full shadow-lg shrink-0">
-            <span class="text-xs ml-2 text-gray-300 truncate">{{ p.login|capitalize }}</span>
+             class="inline-flex items-center gap-1 text-yellow-300 hover:text-yellow-200 transition underline">
+            help me find work
           </a>
-        {% endfor %}
+          💼
+        </span>
+        <!-- Avatars provided by the Flask template variable `sponsors` -->
+        <div id="sponsor-carousel"
+             class="flex items-center gap-6 overflow-hidden min-h-[60px]">
+          {# sponsors come as [{"sponsorEntity": {...}}, ...] #}
+          {% for s in sponsors %}
+            {% set p = s.sponsorEntity %}
+            <a href="{{ p.url }}"
+               target="_blank"
+               rel="noopener"
+               class="flex items-center w-80 justify-center animate__animated
+                      {% if not loop.first %}
+                        hidden
+                      {% else %}
+                        animate__fadeIn
+                      {% endif %}">
+              <span class="text-xs mr-2 text-gray-300 truncate">Thank you,</span>
+              <img src="{{ p.avatarUrl }}"
+                   alt="{{ p.login }}"
+                   width="36"
+                   height="36"
+                   class="rounded-full shadow-lg shrink-0">
+              <span class="text-xs ml-2 text-gray-300 truncate">{{ p.login|capitalize }}</span>
+            </a>
+          {% endfor %}
+        </div>
       </div>
-    </div>
+    {% endif %}
   </div>
   <script>
       (function() {
