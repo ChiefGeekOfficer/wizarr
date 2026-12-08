@@ -173,7 +173,10 @@ def test_pending_requires_confirmation_and_readback_without_relink(
     assert "Connect link verified" not in response.text
     fake.pending = []
     response = client.post(PATH, data={}, follow_redirects=True)
-    assert "Connect link verified" in response.text
+    # Guest invitations are not proof that this linked user confirmed email.
+    assert "Connect link verified" not in response.text
+    assert EmbyConnectOnboarding.query.one().state == "pending"
+    assert fake.count("/Connect/Pending") == 0
     assert fake.count(f"/Users/{UID}/Connect/Link") == 1
     assert fake.count("/Users/New") == 1
 
@@ -332,7 +335,7 @@ def test_lost_link_response_does_not_relink_or_claim_verified(client, setup_conn
     submit(client)
     response = client.post(PATH, data={}, follow_redirects=True)
     assert fake.count(f"/Users/{UID}/Connect/Link") == 1
-    assert EmbyConnectOnboarding.query.one().state == "support"
+    assert EmbyConnectOnboarding.query.one().state == "unverified"
     assert "Connect link verified" not in response.text
     assert not inv.used
 
@@ -395,17 +398,23 @@ def test_active_lock_blocks_retry_and_stale_lock_can_reconcile(client, setup_con
     attempt.locked_at -= timedelta(minutes=11)
     db.session.commit()
     client.post(PATH, data={})
-    assert inv.used
+    assert not inv.used
+    assert attempt.state == "pending"
+    assert attempt.locked_at is None
+    assert len(fake.calls) > before
     assert fake.count(f"/Users/{UID}/Connect/Link") == 1
 
 
 @pytest.mark.parametrize("pending", [None, {}, {"Items": []}, [{"UserId": UID}]])
-def test_ambiguous_pending_response_never_completes(client, setup_connect, pending):
+def test_unrelated_pending_list_does_not_block_confirmed_account(
+    client, setup_connect, pending
+):
     inv, fake = setup_connect
     fake.pending = pending
     response = submit(client)
-    assert not inv.used
-    assert "Connect link verified" not in response.text
+    assert inv.used
+    assert "Connect link verified" in response.text
+    assert fake.count("/Connect/Pending") == 0
 
 
 @pytest.mark.parametrize(

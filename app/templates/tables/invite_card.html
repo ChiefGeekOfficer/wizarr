@@ -141,6 +141,15 @@
                 </dd>
               </div>
             {% endif %}
+            {% if invite.display_servers|selectattr("server_type", "equalto", "emby")|list %}
+              <div class="sm:col-span-2" id="emby-diagnostics-{{ invite.id }}">
+                <button type="button"
+                        class="text-primary underline py-1"
+                        hx-get="{{ url_for('admin.emby_diagnostics', invite_id=invite.id) }}"
+                        hx-target="#emby-diagnostics-{{ invite.id }}"
+                        hx-swap="outerHTML">{{ _("Setup diagnostics") }}</button>
+              </div>
+            {% endif %}
             {% if invite.duration %}
               <div>
                 <dt class="font-medium">{{ _("Access duration") }}</dt>

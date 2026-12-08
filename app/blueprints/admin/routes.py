@@ -1880,3 +1880,63 @@ def emby_lan_visibility(db_id: int):
         visibility_error=error,
         visibility_saved=saved,
     )
+
+
+@admin_bp.route("/invitation/<int:invite_id>/emby-diagnostics", methods=["GET", "POST"])
+@login_required
+@limiter.limit("10 per minute", methods=["POST"])
+def emby_diagnostics(invite_id: int):
+    """Inspect setup journals and optionally probe API access without retrying setup."""
+    from app.services.emby_connect import emby_server
+    from app.services.emby_diagnostics import (
+        probe_server,
+        safe_description,
+        safe_http_status,
+        stage_description,
+    )
+
+    invite = db.get_or_404(Invitation, invite_id)
+    attempts = (
+        EmbyConnectOnboarding.query.filter_by(invitation_id=invite.id)
+        .order_by(EmbyConnectOnboarding.id.desc())
+        .all()
+    )
+    target = None
+    target_error = None
+    try:
+        target = emby_server(invite)
+    except ValueError:
+        target_error = (
+            "Connection checks require an invitation for one Emby server without LDAP."
+        )
+    if target and any(attempt.server_id != target.id for attempt in attempts):
+        target_error = "A saved setup belongs to a different server. Review the invitation configuration before checking or retrying setup."
+    diagnostics = [
+        {
+            "reference": f"EC-{attempt.id}",
+            "state": attempt.state,
+            "has_local_id": bool(attempt.external_user_id),
+            "link_pending": attempt.link_is_pending,
+            "new_connect_invitation": attempt.link_is_new_user_invitation,
+            "stage": stage_description(attempt.diagnostic_stage),
+            "failure": safe_description(
+                attempt.diagnostic_code, attempt.diagnostic_http_status
+            )
+            if attempt.diagnostic_code
+            else None,
+            "http_status": safe_http_status(attempt.diagnostic_http_status),
+            "failed_at": attempt.diagnostic_at,
+            "last_checked_at": attempt.last_checked_at,
+        }
+        for attempt in attempts
+    ]
+    probe = (
+        probe_server(target) if request.method == "POST" and not target_error else None
+    )
+    return render_template(
+        "admin/emby_diagnostics.html",
+        diagnostics_invite=invite,
+        diagnostics=diagnostics,
+        diagnostics_target_error=target_error,
+        diagnostics_probe=probe,
+    )

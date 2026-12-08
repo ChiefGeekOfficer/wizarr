@@ -23,6 +23,8 @@ log = structlog.get_logger(__name__)
 class EmbyClient(JellyfinClient):
     """Wrapper around the Emby REST API using credentials from Settings."""
 
+    redact_request_logs = True
+
     def invitation_login_policy(self, inv: Invitation) -> dict[str, bool]:
         snapshot = getattr(inv, "emby_lan_visibility", None)
         if snapshot is None:

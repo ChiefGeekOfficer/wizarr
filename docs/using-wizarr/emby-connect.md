@@ -67,8 +67,13 @@ remains editable and requires separate confirmation before Connect linking.
    The checkbox is the invitee's acknowledgment; actual linking is still verified
    through Emby. Opening signup never submits the invitation or starts linking.
 5. Link the saved local ID. New-account invitations and pending confirmations
-   remain incomplete until verified. Checks are manual; buttons show a busy
-   message while contacting Emby. Waiting does not poll or resend email.
+   remain incomplete until verified. The page checks automatically every 15
+   seconds and shows a countdown, last-check time, and checking/error feedback.
+   If Emby returned a pending or ambiguous result, choose **Verify with Emby
+   Connect**, open the Emby PIN page, and sign in there with the linked account.
+   Enter the displayed PIN. Wizarr checks that this sign-in authorizes the exact
+   server and local user it created, then continues automatically. This setup
+   PIN is separate from the PIN shown by each TV.
 6. After verification, follow the **each TV** instructions: open Emby, choose
    Connect/PIN, open the address shown by that TV on the phone (usually
    `https://emby.media/pin`), sign in to Connect there, and enter the TV's PIN.
@@ -86,18 +91,18 @@ administrator to add Connect later; this invitation does not reopen linking.
 Previously saved `connect` invitations retain their behavior: enter local details
 and the separate confirmed Connect email together. Wizarr creates the local user
 and links its exact ID. `IsNewUserInvitation` asks the invitee to finish signup and
-retry; `IsPending` asks them to accept the account-link email and press **I've
-confirmed the email — check link**. Neither is shown as ready until verified.
+retry; `IsPending` asks them to accept the account-link email and verify with the
+password-free Connect PIN step. Neither is shown as ready until verified.
 There is no Skip button in this mode.
 
 Signup and unverified states repeat the numbered steps so recipients can recover
 without creating another local account. Pending-link confirmation instead asks
 them to accept Emby's link email. API failures explicitly say the linking request
-failed; a missing Connect account is not assumed from a generic error. This UI
-update needs no database migration and does not reset unfinished invitations.
+failed; a missing Connect account is not assumed from a generic error. The new
+checks migration preserves unfinished invitations and adds nullable checkpoints.
 
-Both paths retain the local password. Checks are manual, with visible in-flight
-feedback and disabled submit buttons. Continue in the same browser: its session
+Both paths retain the local password. Manual checks remain available, including
+without JavaScript, with visible in-flight feedback. Continue in the same browser: its session
 holds a random ownership nonce. A code or email alone cannot take over setup.
 The completion page links to the normal server guide. Failed provisioning or
 linking never consumes an invitation as a successful Connect completion.
@@ -117,10 +122,9 @@ Reviewed against upstream Wizarr `c683e520a9d8289e73fe8dbf1a57b2ca6f3001ad`
 - [User read-back](https://dev.emby.media/reference/RestAPI/UserService/getUsersById.html):
   `ConnectUserName` and `ConnectLinkType` on the exact local ID.
 - [Pending API](https://dev.emby.media/reference/RestAPI/ConnectService/getConnectPending.html):
-  the response schema is explicitly unspecified. This implementation accepts only
-  an empty JSON list as unambiguous evidence of no outstanding invitations. Any
-  nonempty or unfamiliar response remains pending; unrelated pending invitations
-  may therefore hold up verification. No undocumented pending-entry IDs are guessed.
+  the response schema is unspecified. Historical Emby source uses it for guest
+  invitations, not linked-user confirmation. It is **not used as verification**;
+  another person's invitation cannot block this user's completion.
 - [Emby team's multi-step explanation](https://emby.media/community/topic/70281-trying-to-sign-in-to-emby-connect/):
   historical signup invitations did not finish server linking; a second invitation
   after signup was necessary. This is historical evidence, not a current guarantee.
@@ -129,16 +133,59 @@ Reviewed against upstream Wizarr `c683e520a9d8289e73fe8dbf1a57b2ca6f3001ad`
   cannot reliably be promised a signup email. A 500 stays a generic retry/signup/
   support state, never an assertion that the email is invalid or that mail was sent.
 
-Verification requires a successful link result, an exact-ID read-back with a stable
-Connect account name and `LinkedUser` type, and an empty pending list. A pending
-result never completes immediately. Subsequent checks are read-only once a link
-exists. A lost link response without an established account-name checkpoint needs
-administrator review; Wizarr cannot safely infer which email owns an existing link.
-An account linked out of band is never overwritten or silently accepted.
+Verification requires either a saved link response with both `IsPending=false`
+and `IsNewUserInvitation=false`, plus an exact-user read-back with the saved
+Connect name and `LinkedUser` type; or successful account-specific PIN proof.
+`LinkedUser` and a name alone are insufficient: Emby can set those before email
+confirmation. Existing incomplete journals with unknown response flags need PIN
+proof. Previously completed invitations are not reopened by the migration.
+
+For PIN proof, Wizarr uses Emby's hosted sign-in; the Connect password never
+passes through Wizarr. A confirmed PIN provides an in-memory Connect token. Wizarr
+selects the configured server's exact system ID, exchanges that server's access
+key for a local token, and checks the exact provisioned local ID and `/Users/Me`.
+The saved Connect-name checkpoint must match. If the original response checkpoint
+was lost, the authenticated Connect profile must match that local account's
+Connect name before a new checkpoint is recorded. The local token is logged out
+best-effort. No token is saved, logged, or returned to the browser. The server's
+administrator key is never used as evidence that the recipient has access.
+An existing link is never overwritten and no other local user is adopted.
+
+## Automatic checks
+
+The countdown starts at 15 seconds. Checks pause while the tab is hidden or the
+browser is offline, resume when it returns, and back off after errors. After ten
+minutes they pause with a **Resume automatic checks** button. A shared database
+throttle and operation lease prevent multiple tabs/workers from overlapping checks
+or racing manual setup. Session ownership and CSRF protection also apply to polls.
+
+Polling never creates users, changes policy, links accounts, or resends email.
+After explicit PIN sign-in, polling performs the one-time token exchange and
+best-effort logout described above. Signup still happens at Emby; detecting a
+missing link shows an explicit linking action rather than repeatedly emailing
+Emby. A pending link without PIN proof remains pending, even if all guest
+invitations disappear. Automatic checks therefore close the manual-only gap,
+without claiming that waiting alone can create or confirm a Connect account.
+
+## Administrator diagnostics
+
+Open **Invitations → invitation details → Setup diagnostics**. Each setup shows
+its `EC-N` reference, saved phase, whether an exact Emby user ID was saved, last
+check, original pending/signup flags, and last failure category/time/HTTP status.
+Messages distinguish connection failures, TLS, timeouts, permission failures,
+malformed responses, account mismatches, and PIN verification failures. They omit
+API keys, tokens, passwords, raw responses and exception text.
+
+**Check Emby connection** performs one authenticated, read-only users request
+against that invitation's configured server. It can identify a stale address or
+port and API access problems; it does not prove a Connect link or retry setup.
+A successful probe does not erase the historical failure. Opening the panel alone
+makes no remote request. Diagnostic probes and setup details require an admin
+session; they are not available through a public support-reference lookup.
 
 No live Emby requests were made while developing this change. The existing pilot
 proves the link endpoint works on that installation, but does **not** validate new
-Connect signup, pending confirmation, or its pending-list response. These remain
+Connect signup, pending confirmation, or the new PIN proof on that server. These remain
 required staging/pilot checks before production rollout. TV PIN support and app
 licensing vary by Emby app/device; a verified link does not prove playback works.
 
@@ -146,7 +193,13 @@ licensing vary by Emby app/device; a verified link does not prove playback works
 
 The `emby_connect_onboarding` table journals ownership, invitation/server IDs,
 contact/Connect emails, exact Emby ID, local Wizarr user ID, operation state and a
-short-lived lock. It does not store passwords, API tokens, or full API responses.
+short-lived lock. It also stores sanitized diagnostics and verification checkpoints.
+It does not store passwords, API tokens, or full API responses. An active PIN and
+its random device ID are encrypted using the installation's persistent secret,
+bound to the journal/server/user, and usable for at most ten minutes. The challenge
+is consumed before authentication exchange and cleared on completion, expiry
+checks, or replacement. Inactive expired rows may retain encrypted material until
+revisited; the ten-minute limit is a validity limit, not a background deletion job.
 Treat it and backups as personal data. Emails are fixed after the first submission;
 an incorrect confirmed email needs administrator review so a retry cannot replace
 an outstanding link. Existing users are never adopted by searching their names or
@@ -177,8 +230,8 @@ worker timeouts beyond the lease.
 The journal lease uses SQL `UPDATE … RETURNING`; SQLite installations need
 SQLite 3.35 or newer (also required for native column rollback).
 
-For support reference **EC-N**, inspect journal row `id=N` in an administrator-only
-database session. Never expose this table as a public lookup. Verify the exact
+For support reference **EC-N**, use Setup diagnostics first. If necessary, inspect
+journal row `id=N` in an administrator-only database session. Never expose this table as a public lookup. Verify the exact
 saved Emby ID in the Emby dashboard and inspect pending confirmation there. If
 `external_user_id` is missing, do not attach a user found by name/email: reconcile
 the original creation from trusted server audit evidence, or abandon the invitation
@@ -203,8 +256,8 @@ failure. Verify passwords, permissions, expiry and any existing link first.
 5. Test an existing Connect account, a completely new email, pending confirmation,
    an invalid email, an unavailable Connect service, and an interrupted request.
    Verify the exact Emby ID, local password, restricted library policy and each TV.
-   Check your server's `/Connect/Pending` response before treating pending-flow
-   verification as supported. Do not paste API responses/tokens into tickets.
+   Verify a pending link using the Connect PIN step and test a wrong-account PIN.
+   Do not paste API responses/tokens into tickets.
 6. Only after an approved rollout, deploy the reviewed image and migrate the
    backed-up production volume. Existing invites keep their mode. Optionally set
    the default to `connect` for future invitations. No live rollout is included here.
@@ -235,7 +288,7 @@ servers' libraries with the new server. Rendering now uses only the unbound rows
 owned by that scan. Existing server rows, enabled flags and invitation associations
 are preserved. Regression tests include overlapping external library IDs.
 
-## Review evidence
+## Original implementation review evidence
 
 Local validation on macOS, Python 3.14 and Chromium, with temporary databases and
 mock Emby HTTP responses (no live server changes):
@@ -264,7 +317,7 @@ Automated API fixtures cover both response flags; they cannot establish how a
 particular Emby release sends or confirms real emails. Run the staging journey
 above before approving deployment.
 
-## Updating the optional flow
+## Earlier optional-flow update
 
 This update reuses the existing journal and mode column; no additional database
 migration is needed. Back up the stopped test instance's appdata as usual, pull
@@ -286,3 +339,36 @@ Updated mobile screens:
 - [Connect benefits and choice](../../screenshots/emby-connect/emby-optional-choice-mobile.png)
 - [Separate Connect email](../../screenshots/emby-connect/emby-optional-email-mobile.png)
 - [Local completion](../../screenshots/emby-connect/emby-optional-local-complete-mobile.png)
+
+
+## Updating automatic checks and diagnostics
+
+Revision `20261208_connect_checks` follows `20261208_emby_lan_visibility` and adds
+ten nullable journal columns: diagnostics, last-check time, the two response
+flags, encrypted PIN challenge/time, and verified-at time. The normal container
+entrypoint applies it. Back up the stopped container's entire appdata, including
+`secrets.json`, before updating. Keep production and dev appdata separate.
+Existing local-only invitations and completed setups keep their behavior. An
+unfinished older Connect setup has unknown response flags and must use PIN proof;
+no bulk relinking or user creation occurs during migration.
+
+To roll back just this update, stop invitation traffic and restore the matching
+previous image and database backup. Alternatively, after backup and a staging
+test, downgrade to `20261208_emby_lan_visibility` before starting the older image;
+this removes only these ten columns. Retain the onboarding journal and reconcile
+remote users by saved ID. Reverting restores the previous manual-only checks and
+weaker pending-list verification, so keep incomplete Connect onboarding paused
+until a corrected image is installed. Remote accounts/links are not undone by a
+database rollback. No live server update is performed by this coding task.
+
+Current review captures:
+
+- [Automatic countdown on phone](../../screenshots/emby-connect-polling/connect-automatic-countdown-phone.png)
+- [Account-specific PIN verification](../../screenshots/emby-connect-polling/connect-pin-verification-phone.png)
+- [Administrator setup diagnostics](../../screenshots/emby-connect-polling/admin-setup-diagnostics.png)
+
+Validation for the automatic-checks update: **1,981 tests passed locally**,
+including 24 Connect/diagnostics browser cases, 46 PIN protocol tests, 19 PIN
+route/ownership/lease cases, and the migration round trip. Ruff, template
+formatting, and the frontend asset build passed. Browser screenshots use fake
+Emby transport; real new-account signup and PIN confirmation remain pilot checks.

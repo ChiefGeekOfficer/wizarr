@@ -1,5 +1,6 @@
 from flask import (
     abort,
+    jsonify,
     make_response,
     redirect,
     render_template,
@@ -20,11 +21,33 @@ from app.forms.emby_connect import (
     EmbyLocalJoinForm,
 )
 from app.models import Invitation
-from app.services.emby_connect import advance, emby_server, owned_attempt, reserve
+from app.services.emby_connect import (
+    advance,
+    check_status,
+    emby_server,
+    owned_attempt,
+    reserve,
+    start_pin,
+)
 from app.services.invites import is_invite_valid
 
 # Create the emby blueprint using the common factory
 emby_bp = create_media_blueprint("emby", "/emby")
+
+
+def _pin_code(attempt):
+    if attempt is None:
+        return None
+    from app.services.emby_connect_pin import display_pin
+
+    return display_pin(attempt)
+
+
+def _pin_notice():
+    return {
+        "busy": "A check is already running. Please try Verify with Emby Connect again shortly.",
+        "unavailable": "PIN verification could not start. Try again or share your setup reference with the administrator.",
+    }.get(request.args.get("pin_notice"))
 
 
 def _prefill_email(invitation):
@@ -56,7 +79,7 @@ def connect_onboarding(code):
         return _optional_onboarding(invitation, server, attempt)
     needs_details = attempt is None or attempt.state in ("new", "password")
     form = EmbyConnectJoinForm() if needs_details else EmbyConnectRetryForm()
-    error = None
+    error = _pin_notice()
     if isinstance(form, EmbyConnectJoinForm):
         form.code.data = invitation.code
         if attempt:
@@ -98,6 +121,54 @@ def connect_onboarding(code):
             form=form,
             needs_details=needs_details,
             error=error,
+            connect_pin=_pin_code(attempt),
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@emby_bp.route("/connect/<code>/status", methods=["POST"])
+@limiter.limit("10 per minute")
+def connect_status(code):
+    invitation = Invitation.query.filter(
+        db.func.lower(Invitation.code) == code.lower()
+    ).first_or_404()
+    if invitation.emby_account_mode not in ("connect", "optional"):
+        abort(404)
+    try:
+        emby_server(invitation)
+    except ValueError:
+        abort(400)
+    attempt = owned_attempt(invitation)
+    if attempt is None:
+        abort(403)
+    result = check_status(invitation, attempt)
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Retry-After"] = str(result["retry_after"])
+    return response
+
+
+@emby_bp.route("/connect/<code>/pin", methods=["POST"])
+@limiter.limit("3 per minute")
+def connect_pin_start(code):
+    invitation = Invitation.query.filter(
+        db.func.lower(Invitation.code) == code.lower()
+    ).first_or_404()
+    if invitation.emby_account_mode not in ("connect", "optional"):
+        abort(404)
+    attempt = owned_attempt(invitation)
+    if attempt is None:
+        abort(403)
+    notice = start_pin(invitation, attempt)
+    response = redirect(
+        url_for(
+            "emby.connect_onboarding",
+            code=invitation.code,
+            **({"pin_notice": notice} if notice else {}),
         )
     )
     response.headers["Cache-Control"] = "no-store"
@@ -136,7 +207,7 @@ def _optional_onboarding(invitation, server, attempt):
             form.connect_email.data = attempt.email
     else:
         form = EmbyConnectRetryForm()
-    error = None
+    error = _pin_notice()
     if request.method == "POST" and form.validate_on_submit():
         if not attempt:
             try:
@@ -184,6 +255,7 @@ def _optional_onboarding(invitation, server, attempt):
                 needs_details=False,
                 error=error,
                 optional_connect=True,
+                connect_pin=_pin_code(attempt),
             )
         )
     response.headers["Cache-Control"] = "no-store"

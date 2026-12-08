@@ -940,3 +940,129 @@ def test_emby_lan_visibility_migration_preserves_existing_invites_users_and_gran
                 is None
             )
         engine.dispose()
+
+
+def test_connect_diagnostics_migration_preserves_existing_setup_journal(
+    migration_app, temp_db
+):
+    """Diagnostics are nullable additions; rollback keeps all provisioning evidence."""
+    with migration_app.app_context():
+        upgrade(revision="20261208_emby_lan_visibility")
+        engine = create_engine(temp_db)
+        with engine.begin() as conn:
+            conn.execute(
+                text("""
+                INSERT INTO media_server
+                    (id, name, server_type, url, api_key, verified, created_at,
+                     allow_downloads, allow_live_tv, allow_mobile_uploads, hide_users_from_login)
+                VALUES (101, 'Emby', 'emby', 'http://unused.invalid', 'test', 1,
+                        '2026-12-08', 0, 0, 0, 0)
+            """)
+            )
+            conn.execute(
+                text("""
+                INSERT INTO invitation (id, code, used, created, server_id, emby_account_mode, emby_lan_visibility)
+                VALUES (101, 'CHECK101', 0, '2026-12-08', 101, 'connect', :visibility)
+            """),
+                {"visibility": '{"101":true}'},
+            )
+            conn.execute(
+                text("""
+                INSERT INTO "user" (id, token, username, code, server_id, is_disabled, is_ldap_user)
+                VALUES (101, 'exact-remote-id', 'family', 'CHECK101', 101, 0, 0)
+            """)
+            )
+            conn.execute(
+                text("""
+                INSERT INTO emby_connect_onboarding
+                    (id, invitation_id, server_id, slot, owner_hash, username, email,
+                     connect_email, external_user_id, user_id, state, connect_name, locked_at, created_at)
+                VALUES (101, 101, 101, 'single', 'browser-owner', 'family', 'family@example.com',
+                        'connect@example.com', 'exact-remote-id', 101, 'pending', 'family-connect',
+                        '2026-12-08 10:00:00', '2026-12-08 09:00:00')
+            """)
+            )
+            journal_query = text(
+                "SELECT id, invitation_id, server_id, slot, owner_hash, username, email, "
+                "connect_email, external_user_id, user_id, state, connect_name, locked_at, created_at "
+                "FROM emby_connect_onboarding"
+            )
+            queries = [
+                journal_query,
+                text("SELECT * FROM invitation"),
+                text('SELECT * FROM "user"'),
+                text("SELECT * FROM media_server"),
+            ]
+            expected = [conn.execute(query).all() for query in queries]
+
+        fields = {
+            "diagnostic_stage",
+            "diagnostic_code",
+            "diagnostic_http_status",
+            "diagnostic_at",
+            "last_checked_at",
+            "link_is_pending",
+            "link_is_new_user_invitation",
+            "connect_pin_secret",
+            "connect_pin_created_at",
+            "connect_verified_at",
+        }
+
+        def preserved():
+            with engine.connect() as conn:
+                for query, rows in zip(queries, expected, strict=True):
+                    assert conn.execute(query).all() == rows
+                assert not conn.execute(text("PRAGMA foreign_key_check")).all()
+
+        upgrade(revision="20261208_connect_checks")
+        preserved()
+        with engine.begin() as conn:
+            columns = {
+                row[1]
+                for row in conn.execute(
+                    text("PRAGMA table_info(emby_connect_onboarding)")
+                )
+            }
+            assert fields <= columns
+            assert (
+                conn.execute(
+                    text(
+                        "SELECT diagnostic_stage, diagnostic_code, diagnostic_http_status, diagnostic_at, last_checked_at, link_is_pending, link_is_new_user_invitation, connect_pin_secret, connect_pin_created_at, connect_verified_at FROM emby_connect_onboarding"
+                    )
+                ).one()
+                == (None,) * 10
+            )
+            conn.execute(
+                text("""
+                UPDATE emby_connect_onboarding
+                SET diagnostic_stage='verify_link', diagnostic_code='http', diagnostic_http_status=401,
+                    diagnostic_at='2026-12-08 10:01:00', last_checked_at='2026-12-08 10:02:00',
+                    link_is_pending=1, link_is_new_user_invitation=0,
+                    connect_pin_secret='encrypted-test-value', connect_pin_created_at='2026-12-08 10:03:00',
+                    connect_verified_at='2026-12-08 10:04:00'
+                WHERE id=101
+            """)
+            )
+        preserved()
+        downgrade(revision="20261208_emby_lan_visibility")
+        preserved()
+        with engine.connect() as conn:
+            columns = {
+                row[1]
+                for row in conn.execute(
+                    text("PRAGMA table_info(emby_connect_onboarding)")
+                )
+            }
+            assert fields.isdisjoint(columns)
+        upgrade(revision="20261208_connect_checks")
+        preserved()
+        with engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text(
+                        "SELECT diagnostic_stage, diagnostic_code, diagnostic_http_status, diagnostic_at, last_checked_at, link_is_pending, link_is_new_user_invitation, connect_pin_secret, connect_pin_created_at, connect_verified_at FROM emby_connect_onboarding"
+                    )
+                ).one()
+                == (None,) * 10
+            )
+        engine.dispose()

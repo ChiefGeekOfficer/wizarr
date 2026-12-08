@@ -9,7 +9,7 @@ from playwright.sync_api import expect
 from werkzeug.serving import make_server
 
 from app.extensions import db
-from app.models import Invitation
+from app.models import EmbyConnectOnboarding, Invitation
 from tests.test_emby_connect import PATH, PAYLOAD, UID, setup_connect  # noqa: F401 - shared fixture
 
 
@@ -56,8 +56,11 @@ def test_phone_connect_prefill_pending_confirmation_and_each_tv(page, connect_se
     _screenshot(page, "emby-connect-pending-mobile")
     fake.pending = []
     page.get_by_role("button", name="I've confirmed the email — check link").click()
-    expect(page.get_by_role("heading", name="Connect link verified")).to_be_visible()
-    _screenshot(page, "emby-connect-verified-mobile")
+    expect(page.get_by_role("heading", name="Check your email")).to_be_visible()
+    expect(
+        page.get_by_role("button", name="Verify with Emby Connect", exact=True)
+    ).to_be_visible()
+    expect(page.get_by_role("heading", name="Connect link verified")).to_have_count(0)
     assert fake.count("/Users/New") == 1
     assert "ADMIN-SECRET" not in page.content()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -87,44 +90,61 @@ def test_phone_local_only_keeps_normal_form(page, connect_server):
     _screenshot(page, "emby-local-only-mobile")
 
 
-def test_pending_check_is_manual_and_shows_busy_feedback(page, connect_server):
+def test_pending_auto_check_is_read_only_and_manual_check_shows_busy_feedback(
+    page, connect_server
+):
     url, (_inv, fake) = connect_server
     fake.result["IsPending"] = True
     fake.pending = [{"UnknownPendingEntry": True}]
     page.goto(f"{url}{PATH}")
     page.request.post(f"{url}{PATH}", form=PAYLOAD)
-    page.reload()
-    expect(
-        page.get_by_text("This page does not check automatically.", exact=False)
-    ).to_be_visible()
-    before = len(fake.calls)
     page.clock.install()
-    page.clock.fast_forward(120_000)
-    assert len(fake.calls) == before  # Waiting does not call Emby or resend mail.
+    page.reload()
+    expect(page.locator("[data-poll-countdown]")).to_contain_text("15 seconds")
+    before = len(fake.calls)
+    with page.expect_response("**/status") as checked:
+        page.clock.fast_forward(15_000)
+    assert checked.value.json()["outcome"] == "waiting"
+    expect(page.locator("[data-poll-last-check]")).to_contain_text("Last checked")
+    assert len(fake.calls) > before
+    assert all(method == "GET" for method, _path, _kwargs in fake.calls[before:])
+    assert fake.count("/Users/New") == 1
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 1
 
     # Pause navigation after the app's submit handler so its feedback is visible.
-    page.evaluate("""document.querySelector('form').addEventListener('submit',
+    page.evaluate("""document.querySelector('[data-connect-manual-check]').addEventListener('submit',
         event => event.preventDefault(), {once: true})""")
     button = page.get_by_role("button", name="I've confirmed the email — check link")
     button.click(no_wait_after=True)
     # Inspect the feedback before allowing the real document submission.
-    assert page.evaluate("document.querySelector('button[type=submit]').disabled")
-    assert (
-        page.evaluate("document.querySelector('button[type=submit]').textContent")
-        == "Checking your link…"
-    )
-    assert (
-        page.evaluate("document.querySelector('[data-submit-status]').hidden") is False
+    assert page.evaluate(
+        "document.querySelector('[data-connect-manual-check] button[type=submit]').disabled"
     )
     assert (
         page.evaluate(
-            "document.querySelector('[data-connect-submit]').getAttribute('aria-busy')"
+            "document.querySelector('[data-connect-manual-check] button[type=submit]').textContent"
+        )
+        == "Checking your link…"
+    )
+    assert (
+        page.evaluate(
+            "document.querySelector('[data-connect-manual-check] [data-submit-status]').hidden"
+        )
+        is False
+    )
+    assert (
+        page.evaluate(
+            "document.querySelector('[data-connect-manual-check]').getAttribute('aria-busy')"
         )
         == "true"
     )
+    before_manual = len(fake.calls)
+    page.clock.fast_forward(60_000)
+    assert len(fake.calls) == before_manual  # Submission stops automatic checks.
     fake.pending = []
-    page.evaluate("document.querySelector('form').submit()")
-    expect(page.get_by_role("heading", name="Connect link verified")).to_be_visible()
+    page.evaluate("document.querySelector('[data-connect-manual-check]').submit()")
+    expect(page.get_by_role("heading", name="Check your email")).to_be_visible()
+    expect(page.get_by_role("heading", name="Connect link verified")).to_have_count(0)
     assert fake.count("/Users/New") == 1
     assert fake.count(f"/Users/{UID}/Connect/Link") == 1
 
@@ -373,9 +393,250 @@ def test_unverified_phone_keeps_signup_steps_and_no_tv_ready_claim(
         )
     ).to_be_visible()
     _screenshot(page, "connect-unverified-phone")
-    before = len(fake.calls)
-    page.clock.install()
-    page.clock.fast_forward(120_000)
-    assert len(fake.calls) == before
+    expect(page.locator("[data-poll-countdown]")).to_contain_text("15 seconds")
     assert fake.count("/Users/New") == 1
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_pending_automatic_completion_reads_existing_link(page, connect_server):
+    page.set_viewport_size({"width": 390, "height": 844})
+    url, (_inv, fake) = connect_server
+    fake.result["IsPending"] = True
+    fake.pending = [{"UnknownPendingEntry": True}]
+    page.goto(f"{url}{PATH}")
+    page.request.post(f"{url}{PATH}", form=PAYLOAD)
+    # Simulate a durable non-pending link acknowledgement whose read-back was
+    # interrupted. A later exact-user GET can finish this, unlike pending links.
+    db.session.expire_all()
+    attempt = EmbyConnectOnboarding.query.one()
+    attempt.link_is_pending = False
+    attempt.link_is_new_user_invitation = False
+    attempt.state = "unverified"
+    db.session.commit()
+    page.clock.install()
+    page.reload()
+    expect(page.locator("[data-poll-countdown]")).to_contain_text("15 seconds")
+    _screenshot(page, "connect-automatic-countdown-phone")
+    before = len(fake.calls)
+    fake.pending = []
+    page.clock.fast_forward(15_000)
+    expect(page.get_by_role("heading", name="Connect link verified")).to_be_visible()
+    assert all(method == "GET" for method, _path, _kwargs in fake.calls[before:])
+    assert fake.count("/Users/New") == 1
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 1
+
+
+def test_poll_countdown_pause_backoff_budget_and_resume(page, connect_server):
+    url, (_inv, fake) = connect_server
+    fake.result["IsPending"] = True
+    fake.pending = [{"UnknownPendingEntry": True}]
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{url}{PATH}")
+    page.request.post(f"{url}{PATH}", form=PAYLOAD)
+    calls = []
+
+    def status_reply(route):
+        calls.append(route.request)
+        route.fulfill(
+            status=503,
+            headers={"Retry-After": "60"},
+            json={
+                "state": "pending",
+                "outcome": "error",
+                "retry_after": 30,
+                "checked_at": None,
+            },
+        )
+
+    page.route("**/status", status_reply)
+    page.clock.install()
+    page.reload()
+    page.clock.fast_forward(5_000)
+    expect(page.locator("[data-poll-countdown]")).to_contain_text("10 seconds")
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    page.clock.fast_forward(20_000)
+    assert not calls
+    expect(page.locator("[data-poll-message]")).to_contain_text("background")
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', {configurable: true, get: () => false});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    expect(page.locator("[data-poll-countdown]")).to_contain_text("15 seconds")
+    page.clock.fast_forward(15_000)
+    expect(page.locator("[data-poll-message]")).to_contain_text("could not be reached")
+    expect(page.locator("[data-poll-countdown]")).to_contain_text("60 seconds")
+    assert len(calls) == 1
+    page.clock.fast_forward(59_000)
+    assert len(calls) == 1
+    page.clock.fast_forward(1_000)
+    expect(page.locator("[data-poll-countdown]")).to_contain_text("60 seconds")
+    assert len(calls) == 2
+    page.evaluate("""() => {
+        Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => false});
+        window.dispatchEvent(new Event('offline'));
+    }""")
+    expect(page.locator("[data-poll-message]")).to_contain_text("offline")
+    page.clock.fast_forward(601_000)
+    expect(page.get_by_role("button", name="Resume automatic checks")).to_be_visible()
+    assert len(calls) == 2
+    page.evaluate("""() => {
+        Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => true});
+        window.dispatchEvent(new Event('online'));
+    }""")
+    page.get_by_role("button", name="Resume automatic checks").click()
+    expect(page.locator("[data-poll-countdown]")).to_contain_text("15 seconds")
+    page.clock.fast_forward(15_000)
+    expect(page.locator("[data-poll-countdown]")).to_contain_text("120 seconds")
+    assert len(calls) == 3
+    assert all(request.method == "POST" for request in calls)
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 1
+
+
+@pytest.mark.parametrize("status", [400, 403, 404])
+def test_poll_stops_when_session_or_csrf_is_invalid(page, connect_server, status):
+    url, (_inv, fake) = connect_server
+    fake.result["IsPending"] = True
+    fake.pending = [{"UnknownPendingEntry": True}]
+    page.goto(f"{url}{PATH}")
+    page.request.post(f"{url}{PATH}", form=PAYLOAD)
+    requests = []
+
+    def invalid_session(route):
+        requests.append(route.request)
+        route.fulfill(status=status, content_type="text/html", body="Expired session")
+
+    page.route("**/status", invalid_session)
+    page.clock.install()
+    page.reload()
+    page.clock.fast_forward(15_000)
+    expect(page.locator("[data-poll-message]")).to_contain_text(
+        "refreshing" if status == 400 else "no longer available"
+    )
+    expect(page.locator("[data-poll-countdown]")).to_have_text("")
+    page.clock.fast_forward(120_000)
+    assert len(requests) == 1
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 1
+
+
+def test_poll_does_not_overlap_and_manual_submission_cancels_request(
+    page, connect_server
+):
+    url, (_inv, fake) = connect_server
+    fake.result["IsPending"] = True
+    fake.pending = [{"UnknownPendingEntry": True}]
+    page.goto(f"{url}{PATH}")
+    page.request.post(f"{url}{PATH}", form=PAYLOAD)
+    requests = []
+    page.route("**/status", lambda route: requests.append(route))
+    page.clock.install()
+    page.reload()
+    with page.expect_request("**/status"):
+        page.clock.fast_forward(15_000)
+    expect(page.locator("[data-poll-message]")).to_have_text(
+        "Checking your link with Emby…"
+    )
+    page.clock.fast_forward(10_000)
+    assert len(requests) == 1
+    page.evaluate("""document.querySelector('[data-connect-manual-check]').addEventListener('submit',
+        event => event.preventDefault(), {once: true})""")
+    page.get_by_role("button", name="I've confirmed the email — check link").click(
+        no_wait_after=True
+    )
+    requests[0].abort()
+    page.clock.fast_forward(120_000)
+    assert len(requests) == 1
+    expect(page.locator("[data-poll-countdown]")).to_have_text("")
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 1
+
+
+@pytest.mark.parametrize("outcome", ["verified", "expired", "wrong_account", "error"])
+def test_pin_sign_in_confirms_exact_user_or_offers_safe_restart(
+    page, connect_server, monkeypatch, outcome
+):
+    url, (_inv, fake) = connect_server
+    fake.result["IsPending"] = True
+    page.set_viewport_size({"width": 390, "height": 844})
+    pin_calls = []
+
+    def central(method, path, **kwargs):
+        pin_calls.append((method, path))
+        if path == "/pin" and method == "POST":
+            return {"Pin": "12345", "DeviceId": kwargs["data"]["deviceId"]}
+        if path == "/pin" and method == "GET":
+            return {"IsConfirmed": True, "IsExpired": outcome == "expired"}
+        if path == "/pin/authenticate":
+            if outcome == "error":
+                raise RuntimeError("PRIVATE-UPSTREAM-RESPONSE")
+            return {"AccessToken": "PRIVATE-CONNECT-TOKEN", "UserId": "connect-id"}
+        if path == "/servers":
+            return [{"SystemId": "family-server", "AccessKey": "PRIVATE-ACCESS-KEY"}]
+        raise AssertionError(f"Unexpected Connect call: {method} {path}")
+
+    def local(_client, path, _device, _token=None, **kwargs):
+        pin_calls.append((kwargs.get("method", "GET"), path))
+        if path == "/System/Info/Public":
+            return {"Id": "family-server"}
+        if path == "/Connect/Exchange":
+            return {
+                "AccessToken": "PRIVATE-LOCAL-TOKEN",
+                "LocalUserId": "wrong-id" if outcome == "wrong_account" else UID,
+            }
+        if path == "/Users/Me":
+            return {
+                "Id": UID,
+                "ConnectLinkType": "LinkedUser",
+                "ConnectUserName": "connectfamily",
+            }
+        if path == "/Sessions/Logout":
+            return None
+        raise AssertionError(f"Unexpected local proof call: {path}")
+
+    monkeypatch.setattr("app.services.emby_connect_pin._central", central)
+    monkeypatch.setattr("app.services.emby_connect_pin._local", local)
+    page.goto(f"{url}{PATH}")
+    page.request.post(f"{url}{PATH}", form=PAYLOAD)
+    page.reload()
+    page.clock.install()
+    page.get_by_role("button", name="Verify with Emby Connect", exact=True).click()
+    expect(page.locator("[data-connect-pin-code]")).to_have_text("12345")
+    expect(page.locator("[data-connect-pin-start]")).to_be_hidden()
+    pin_link = page.get_by_role("link", name="Open Emby PIN sign-in", exact=True)
+    expect(pin_link).to_have_attribute("href", "https://emby.media/pin")
+    expect(pin_link).to_have_attribute("target", "_blank")
+    assert pin_calls == [("POST", "/pin")]
+    assert "PRIVATE-" not in page.content()
+    if outcome == "verified":
+        _screenshot(page, "connect-pin-verification-phone")
+    page.clock.fast_forward(15_000)
+    if outcome == "verified":
+        expect(
+            page.get_by_role("heading", name="Connect link verified")
+        ).to_be_visible()
+        db.session.expire_all()
+        assert EmbyConnectOnboarding.query.one().connect_verified_at is not None
+        assert ("POST", "/Sessions/Logout") in pin_calls
+    else:
+        expected = {
+            "expired": "PIN expired",
+            "wrong_account": "different Connect account",
+            "error": "could not finish",
+        }[outcome]
+        expect(page.locator("[data-poll-message]")).to_contain_text(expected)
+        expect(page.locator("[data-connect-pin]")).to_be_hidden()
+        expect(
+            page.get_by_role("button", name="Verify with Emby Connect", exact=True)
+        ).to_be_visible()
+        expect(page.get_by_role("heading", name="Connect link verified")).to_have_count(
+            0
+        )
+        before = len(pin_calls)
+        page.clock.fast_forward(60_000)
+        assert len(pin_calls) == before
+    db.session.expire_all()
+    assert EmbyConnectOnboarding.query.one().connect_pin_secret is None
+    assert fake.count("/Users/New") == 1
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 1
+    assert "PRIVATE-" not in page.content()
