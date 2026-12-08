@@ -439,7 +439,9 @@ def test_existing_and_local_only_invites_preserve_normal_join(
 def test_new_invite_default_is_snapshot_not_retroactive(app, setup_connect):
     inv, _ = setup_connect
     server_id = inv.servers[0].id
-    old = create_invite({"code": "LOCAL123", "server_ids": [server_id]})
+    old = create_invite(
+        {"code": "LOCAL123", "server_ids": [server_id], "emby_account_mode": "local"}
+    )
     previous = app.config["EMBY_ACCOUNT_MODE_DEFAULT"]
     try:
         app.config["EMBY_ACCOUNT_MODE_DEFAULT"] = "connect"

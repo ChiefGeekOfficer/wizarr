@@ -12,7 +12,7 @@ services:
       PUID: "99"
       PGID: "100"
       DISABLE_BUILTIN_AUTH: "false"
-      EMBY_ACCOUNT_MODE_DEFAULT: local
+      EMBY_ACCOUNT_MODE_DEFAULT: optional
     volumes:
       - /mnt/user/appdata/wizarr-connect-dev:/data
     labels:

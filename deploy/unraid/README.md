@@ -14,9 +14,19 @@ It requires a successful **Emby Connect development image** workflow run first.
    `/mnt/user/appdata/wizarr-connect-dev:/data`, not your live Wizarr folder.
 4. After the GitHub build has published successfully, use **Compose Up**. Open
    `http://YOUR-UNRAID-IP:5691` and create a new administrator account.
-5. Add a test Emby server and create an invitation with **Emby Connect** selected.
-   The default remains **Local only**; change `EMBY_ACCOUNT_MODE_DEFAULT` to
-   `connect` if desired for future invitations.
+5. Add a test Emby server and create an invitation with **Let the invitee choose**
+   selected. New dedicated Emby invitations default to this mode. The invitee
+   sees the original animated acceptance screen, creates a local account, then
+   chooses Connect or local sign-in. **Local only** and required **Emby Connect**
+   remain available per invitation.
+
+For an existing test stack, change `EMBY_ACCOUNT_MODE_DEFAULT: local` to
+`EMBY_ACCOUNT_MODE_DEFAULT: optional` if you want this new default, pull the new
+image and use **Compose Up**. Saved invitations retain their modes; create a fresh
+invitation for this test. The application has no automatic Emby status polling;
+confirmation checks run when the invitee presses the button, with visible progress.
+Before rolling back to an older image, revoke all `optional` invitations because
+older code does not recognize that mode. Keep the current appdata backup.
 
 The image's entrypoint runs migrations automatically. Do not reuse or copy your
 production data for the initial test. A separate Wizarr database does not isolate

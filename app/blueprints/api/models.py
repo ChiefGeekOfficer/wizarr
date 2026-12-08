@@ -115,7 +115,7 @@ invitation_model = api.model(
         "id": fields.Integer(description="Invitation ID"),
         "code": fields.String(description="Invitation code"),
         "emby_account_mode": fields.String(
-            description="Emby account mode", enum=["local", "connect"]
+            description="Emby account mode", enum=["local", "connect", "optional"]
         ),
         "url": fields.String(description="Ready-to-use invitation URL"),
         "status": fields.String(
@@ -188,7 +188,7 @@ invitation_create_request = api.model(
     {
         "emby_account_mode": fields.String(
             description="Emby account mode; omitted uses EMBY_ACCOUNT_MODE_DEFAULT for new invitations",
-            enum=["local", "connect"],
+            enum=["local", "connect", "optional"],
         ),
         "server_ids": fields.List(
             fields.Integer,

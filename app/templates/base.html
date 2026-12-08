@@ -102,7 +102,7 @@
             // fallback must live inside it to receive focus and selection.
             const previouslyFocused = document.activeElement;
             const container = previouslyFocused?.closest('dialog[open]')
-                || document.querySelector('dialog:modal') || document.body;
+                || document.querySelector('dialog[open]') || document.body;
             container.appendChild(textarea);
 
             try {

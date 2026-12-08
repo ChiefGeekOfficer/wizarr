@@ -137,3 +137,54 @@ def test_invalid_details_do_not_disable_submit(page, connect_server):
         page.get_by_role("button", name="Create local account and link Connect")
     ).to_be_enabled()
     expect(page.locator("[data-submit-status]")).to_be_hidden()
+
+
+@pytest.mark.parametrize("use_connect", [False, True])
+def test_optional_animated_acceptance_choice_and_completion(
+    page, connect_server, use_connect
+):
+    url, (inv, fake) = connect_server
+    inv.emby_account_mode = "optional"
+    db.session.commit()
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{url}/j/CONNECT1")
+    expect(page.locator("#accept-invite-btn")).to_be_visible()
+    _screenshot(page, "emby-optional-welcome-mobile")
+    page.locator("#accept-invite-btn").click()
+    expect(page.locator("#form-screen")).to_have_css("opacity", "1")
+    for field in page.locator("#form-screen .form-field").all():
+        expect(field).to_have_css("opacity", "1")
+    assert page.locator('input[name="connect_email"]').count() == 0
+    page.locator("#username").fill(PAYLOAD["username"])
+    page.locator("#email").fill(PAYLOAD["email"])
+    page.locator("#password").fill(PAYLOAD["password"])
+    page.locator("#confirm_password").fill(PAYLOAD["password"])
+    page.locator("#submit-btn").click()
+    expect(page.get_by_role("heading", name="Make TV sign-in easier")).to_be_visible()
+    assert fake.count("/Users/New") == 1
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 0
+    _screenshot(page, "emby-optional-choice-mobile")
+    if use_connect:
+        page.get_by_role("button", name="Yes, set up Emby Connect").click()
+        expect(page.get_by_label("Emby Connect email", exact=True)).to_have_value(
+            PAYLOAD["email"]
+        )
+        page.get_by_label("Emby Connect email", exact=True).fill(
+            PAYLOAD["connect_email"]
+        )
+        page.get_by_role("checkbox").check()
+        _screenshot(page, "emby-optional-email-mobile")
+        page.get_by_role("button", name="Link my Emby Connect account").click()
+        expect(
+            page.get_by_role("heading", name="Connect link verified")
+        ).to_be_visible()
+        assert fake.count(f"/Users/{UID}/Connect/Link") == 1
+    else:
+        page.get_by_role("button", name="Skip Connect — use local sign-in").click()
+        expect(
+            page.get_by_role("heading", name="Your local account is ready")
+        ).to_be_visible()
+        assert fake.count(f"/Users/{UID}/Connect/Link") == 0
+        _screenshot(page, "emby-optional-local-complete-mobile")
+    assert fake.count("/Users/New") == 1
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

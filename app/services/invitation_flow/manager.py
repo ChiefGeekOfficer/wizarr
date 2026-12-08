@@ -131,7 +131,7 @@ class InvitationFlowManager:
 
             # Create appropriate workflow and show initial template
             # (Requirements 7.4, 7.5: Allow access if pre-wizard complete or no pre-invite steps)
-            if invitation.emby_account_mode == "connect":
+            if invitation.emby_account_mode in ("connect", "optional"):
                 return InvitationResult(
                     status=ProcessingStatus.REDIRECT_REQUIRED,
                     message="Continue Emby Connect setup",
@@ -186,7 +186,7 @@ class InvitationFlowManager:
             servers = self._get_invitation_servers(invitation)
             server_ids = [server.id for server in servers]
 
-            if invitation.emby_account_mode == "connect":
+            if invitation.emby_account_mode in ("connect", "optional"):
                 session["emby_prefill_email"] = form_data.get("email", "")[:320]
                 return InvitationResult(
                     status=ProcessingStatus.REDIRECT_REQUIRED,

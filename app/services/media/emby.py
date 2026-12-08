@@ -295,7 +295,7 @@ class EmbyClient(JellyfinClient):
     ) -> tuple[bool, str]:
         """Override join method to handle universal download and live TV settings."""
         inv = Invitation.query.filter_by(code=code).first()
-        if inv and inv.emby_account_mode == "connect":
+        if inv and inv.emby_account_mode in ("connect", "optional"):
             return False, "Continue through this invitation's Emby Connect page."
         # Call the parent join method first
         success, message = super().join(username, password, confirm, email, code)

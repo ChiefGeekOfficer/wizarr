@@ -105,13 +105,22 @@ def create_invite(form: Any) -> Invitation:
     mode = "local"
     if emby_servers:
         mode = form.get("emby_account_mode") or current_app.config.get(
-            "EMBY_ACCOUNT_MODE_DEFAULT", "local"
+            "EMBY_ACCOUNT_MODE_DEFAULT", "optional"
         )
-        if mode not in ("local", "connect"):
+        # Preserve normal mixed-server/LDAP provisioning when no mode was chosen.
+        if (
+            mode == "optional"
+            and not form.get("emby_account_mode")
+            and (len(servers) != 1 or form.get("create_ldap_user"))
+        ):
+            mode = "local"
+        if mode not in ("local", "connect", "optional"):
             raise ValueError(
-                "Invalid Emby account mode; choose Local only or Emby Connect."
+                "Invalid Emby account mode; choose Local only, Emby Connect, or Let the invitee choose."
             )
-        if mode == "connect" and (len(servers) != 1 or form.get("create_ldap_user")):
+        if mode in ("connect", "optional") and (
+            len(servers) != 1 or form.get("create_ldap_user")
+        ):
             raise ValueError(
                 "Emby Connect requires a dedicated invitation for one Emby server, without LDAP. Use a separate invitation for other servers."
             )

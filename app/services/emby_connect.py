@@ -88,7 +88,7 @@ def reserve(invitation, form):
         owner_hash=owner,
         username=form.username.data,
         email=form.email.data,
-        connect_email=form.connect_email.data,
+        connect_email=form.connect_email.data if hasattr(form, "connect_email") else "",
         state="new",
     )
     db.session.add(attempt)
@@ -118,7 +118,7 @@ def _has_link(user):
     return bool(user.get("ConnectUserName") or user.get("ConnectLinkType"))
 
 
-def _finish(invitation, attempt):
+def _finish(invitation, attempt, *, state="complete"):
     user = db.session.get(User, attempt.user_id)
     if (
         not user
@@ -128,7 +128,7 @@ def _finish(invitation, attempt):
         _save(attempt, "support")
         return
     # mark_server_used commits both completion and usage in the same transaction.
-    attempt.state = "complete"
+    attempt.state = state
     mark_server_used(invitation, attempt.server_id, user)
 
 
@@ -317,9 +317,9 @@ def _provision(client, invitation, attempt, password):
     return attempt.state not in ("support", "password", "creating", "new")
 
 
-def advance(invitation, attempt, *, password=""):
+def advance(invitation, attempt, *, password="", action="", connect_email=""):
     """One worker per journal. The lease outlives the production request timeout."""
-    if attempt.state == "complete":
+    if attempt.state in ("complete", "local_complete"):
         return None
     if not is_invite_valid(invitation.code)[0]:
         return "This invitation has expired or is unavailable. Ask the administrator to extend it."
@@ -341,11 +341,39 @@ def advance(invitation, attempt, *, password=""):
         return "Setup is already running. If it was interrupted, wait ten minutes and try again."
     try:
         db.session.refresh(attempt)
-        if attempt.state in ("support", "complete"):
+        if attempt.state in ("support", "complete", "local_complete"):
             return None
         client = EmbyClient(media_server=emby_server(invitation))
         client.timeout = (3, 10)
+        if invitation.emby_account_mode == "optional":
+            # Every decision shares the provisioning lease. A stale tab cannot
+            # change a confirmed email or skip over incomplete provisioning.
+            if action == "skip":
+                if attempt.state not in (
+                    "local_ready",
+                    "connect_details",
+                    "signup",
+                    "pending",
+                    "email_unavailable",
+                    "link_error",
+                    "unverified",
+                ):
+                    return "Finish local account setup before continuing."
+                _raw_user(client, attempt)  # Exact provisioned ID must still exist.
+                _finish(invitation, attempt, state="local_complete")
+                return None
+            if attempt.state == "local_ready" and not attempt.connect_email:
+                if action == "choose":
+                    _save(attempt, "connect_details")
+                return None
+            if attempt.state == "connect_details":
+                if action != "link" or not connect_email or attempt.connect_email:
+                    return "Confirm your Emby Connect email before linking."
+                attempt.connect_email = connect_email
+                _save(attempt, "local_ready")
         if _provision(client, invitation, attempt, password):
+            if invitation.emby_account_mode == "optional" and not attempt.connect_email:
+                return None  # Local account saved; wait for the invitee's choice.
             _link(client, invitation, attempt)
     except Exception:
         # No repr/traceback: remote exceptions may carry credentials or bodies.

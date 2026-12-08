@@ -10,20 +10,28 @@ not create Connect accounts automatically.
 For a separate test installation on Unraid, use the
 [Compose Manager stack and GitHub image build](../../deploy/unraid/README.md).
 
-In **Create Invitation → Emby account mode**, choose **Local only** or **Emby
-Connect**. The mode is saved on the invitation. Existing invitations, including
-rows with a NULL mode, remain local-only regardless of later configuration.
+In **Create Invitation → Emby account mode**, choose:
 
-Set `EMBY_ACCOUNT_MODE_DEFAULT=connect` in the Wizarr environment to default **new**
-Emby invitations to Connect; omit it or use `local` for the existing behavior.
-An explicit invitation choice overrides the default. Other server types ignore
-this setting. API callers can supply `emby_account_mode` to invitation creation.
+- **Let the invitee choose** (`optional`, the default for new dedicated Emby
+  invitations): create the local account, then offer Connect with an explainer.
+- **Local only** (`local`): retain the original local-only onboarding.
+- **Emby Connect** (`connect`): require the existing Connect onboarding path.
 
-Connect currently requires a dedicated invitation to **one Emby server**, without
-LDAP creation. Both limited and unlimited invitations are supported. Use separate
-invitations for Plex, Jellyfin, or other servers. Mixed/local-only invitations keep
-their existing workflow. The create form rejects unsupported Connect combinations
-instead of silently provisioning only some servers.
+The mode is saved on each invitation. Existing invitations retain their saved
+mode; old rows with a NULL mode remain local-only. Changing a default never
+rewrites invitations or existing users.
+
+Set `EMBY_ACCOUNT_MODE_DEFAULT=optional`, `local`, or `connect` in the Wizarr
+environment. The application and example Unraid stack now default to `optional`.
+An existing stack explicitly configured with `local` keeps that default until
+its operator changes the environment value. API callers can supply the saved
+`emby_account_mode` explicitly. Other server types ignore this setting.
+
+Optional and required Connect modes need a dedicated invitation to **one Emby
+server**, without LDAP creation. Both limited and unlimited invitations work.
+For mixed-server/LDAP invitations, select Local only. API requests that omit the
+mode fall back to Local only for these combinations when the default is optional;
+explicit unsupported combinations are rejected rather than partially provisioned.
 
 The saved Emby API key must have administrator access to `/Users/{Id}/Connect/Link`.
 Keep it only in Wizarr's server configuration. Remote access to Emby must already
@@ -31,36 +39,51 @@ work; Connect discovers the server but is not a relay, tunnel, or firewall fix.
 
 ## Phone-to-TV journey
 
-1. Open the Wizarr invitation on a phone. Enter a local username, contact email,
-   and local password. Retain that local password as Emby recommends: it protects
-   direct server access and provides a fallback. TV Connect/PIN sign-in uses the
-   separate Connect account, not this local password.
-2. Confirm the **Emby Connect email**. Wizarr prefills a previously entered email,
-   but the invitee can correct it before starting. It can differ from the contact
-   email. An explicit checkbox confirms which separate account will be linked.
-3. If necessary, follow **Sign up with Emby**, complete signup and email
-   confirmation on Emby's site, then return to the same Wizarr invitation/browser.
-4. Submit. Wizarr saves the exact ID returned by `/Users/New` before setting the
-   password, applies the normal invitation policy, and calls
-   `POST /Users/{Id}/Connect/Link?ConnectUsername=<confirmed-email>` with
-   administrator authentication in headers.
-5. If Emby returns `IsNewUserInvitation`, finish signup from its email and retry
-   linking here. If it returns `IsPending`, accept the account-link confirmation
-   email and press **I've confirmed the email — check link**. These can be separate
-   emails. Check spam. Signup is never described as automatically completed.
-   **Checks are manual:** there is no background polling or countdown. The button
-   shows a busy message while contacting Emby and is disabled to prevent duplicate
-   submissions. Waiting on the page does not check status or resend an email.
-6. Only after verification does Wizarr complete the invitation and show the TV
-   instructions. On **each TV**, open Emby, choose Connect/PIN sign-in, visit the
-   address displayed by that TV on the phone (usually `https://emby.media/pin`),
-   sign in to Connect there, and enter the TV's PIN. Choose the server. Repeat for
-   every TV; no server URL entry on the TV is needed.
+### Let the invitee choose
 
-The final page links to the invitation's normal post-invite server guide.
-Pending users must return to the same browser: the session holds a random ownership
-nonce. The invitation code or an email address alone cannot take over an in-progress
-limited invitation. Lost sessions need administrator help, not a name/email lookup.
+1. Open the invitation on a phone. The original animated **Accept Invitation**
+   screen, shimmer background, expanding card and account form are preserved.
+2. Create the local account with a username, contact email and local password.
+   Wizarr journals the exact ID returned by `/Users/New`, sets the password and
+   applies the invitation's library permissions before offering Connect. No
+   Connect API call happens at this step. The password protects direct server
+   access and provides a fallback, as Emby recommends.
+3. Read **Make TV sign-in easier**: Connect lets the phone enter each TV's PIN,
+   finds the server without typing its address, and uses one Connect account
+   across Emby servers. Choose **Yes, set up Emby Connect** or **Skip Connect —
+   use local sign-in**. The explainer notes separate signup/email confirmation.
+4. Only after choosing Yes does Wizarr ask for the Connect email. It prefills
+   the contact email, permits correction, and requires explicit confirmation.
+   Wizarr never asks for the Connect password. Complete signup on Emby's site.
+5. Link the saved local ID. New-account invitations and pending confirmations
+   remain incomplete until verified. Checks are manual; buttons show a busy
+   message while contacting Emby. Waiting does not poll or resend email.
+6. After verification, follow the **each TV** instructions: open Emby, choose
+   Connect/PIN, open the address shown by that TV on the phone (usually
+   `https://emby.media/pin`), sign in to Connect there, and enter the TV's PIN.
+   Choose the server. Repeat on every TV; no server URL entry is needed.
+
+Skipping is also available during signup, pending confirmation and recoverable
+link errors. It verifies that the saved local user still exists before recording
+local-only completion. It never claims the Connect link is ready, unlinks an
+existing account or cancels a confirmation email already sent by Emby. Local TV
+sign-in may require the server address. After local-only completion, contact the
+administrator to add Connect later; this invitation does not reopen linking.
+
+### Required Connect invitations
+
+Previously saved `connect` invitations retain their behavior: enter local details
+and the separate confirmed Connect email together. Wizarr creates the local user
+and links its exact ID. `IsNewUserInvitation` asks the invitee to finish signup and
+retry; `IsPending` asks them to accept the account-link email and press **I've
+confirmed the email — check link**. Neither is shown as ready until verified.
+There is no Skip button in this mode.
+
+Both paths retain the local password. Checks are manual, with visible in-flight
+feedback and disabled submit buttons. Continue in the same browser: its session
+holds a random ownership nonce. A code or email alone cannot take over setup.
+The completion page links to the normal server guide. Failed provisioning or
+linking never consumes an invitation as a successful Connect completion.
 
 ## Honest verification and limitations
 
@@ -118,6 +141,9 @@ emails. Libraries, expiry and identity records reuse Wizarr's provisioning helpe
 | `creating` | Create may have succeeded but its ID was lost. Never create again. Administrator recovery required. |
 | `password` | Exact ID is saved; account is held disabled while password setup retries. Re-enter the local password; no stored password. |
 | `configuring` | Reapply normal libraries/permissions to that exact ID; never duplicate the user. |
+| `local_ready` with empty Connect email | Optional mode: local account created; waiting for the invitee's choice. |
+| `connect_details` | Optional mode: Yes selected, editable prefilled email not yet confirmed. |
+| `local_complete` | Optional mode: explicitly skipped Connect after local provisioning; no Connect readiness claim. |
 | `signup` | Emby reported a signup invitation. Finish signup, then retry the link for the same ID/email. |
 | `pending` | Read-only verification after confirmation; do not resend mail over an existing link. |
 | `email_unavailable`, `link_error` | Signup/confirmation/retry guidance. A retry checks the exact user before any POST. |
@@ -220,3 +246,26 @@ Set `EMBY_SCREENSHOTS` to an output directory when running
 Automated API fixtures cover both response flags; they cannot establish how a
 particular Emby release sends or confirms real emails. Run the staging journey
 above before approving deployment.
+
+## Updating the optional flow
+
+This update reuses the existing journal and mode column; no additional database
+migration is needed. Back up the stopped test instance's appdata as usual, pull
+the successful GitHub-built image, and recreate the test container. Set the
+stack's `EMBY_ACCOUNT_MODE_DEFAULT` to `optional` to opt into the new default if
+it currently says `local`. Existing invitations and completed accounts are not
+changed. Create a fresh invitation to test the new flow.
+
+Rollback to an earlier feature image requires revoking every invitation saved
+with `optional` first (including unused, pending and unlimited invitations).
+Older images do not understand this mode and may route it through ordinary
+provisioning. Keep appdata backups and restore the matching prior image/database
+if needed; restoring a database does not undo Emby users or links. No update or
+rollback procedure here authorizes changes to the live installation.
+
+Updated mobile screens:
+
+- [Animated acceptance](../../screenshots/emby-connect/emby-optional-welcome-mobile.png)
+- [Connect benefits and choice](../../screenshots/emby-connect/emby-optional-choice-mobile.png)
+- [Separate Connect email](../../screenshots/emby-connect/emby-optional-email-mobile.png)
+- [Local completion](../../screenshots/emby-connect/emby-optional-local-complete-mobile.png)

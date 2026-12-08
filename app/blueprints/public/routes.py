@@ -112,7 +112,7 @@ def invite(code):
     ).first()
     if (
         invitation
-        and invitation.emby_account_mode == "connect"
+        and invitation.emby_account_mode in ("connect", "optional")
         and owned_attempt(invitation)
     ):
         return redirect(url_for("emby.connect_onboarding", code=invitation.code))

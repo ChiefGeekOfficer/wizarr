@@ -201,8 +201,10 @@
           <select id="emby_account_mode"
                   name="emby_account_mode"
                   class="{{ field_class }}">
+            <option value="optional"
+                    {% if config.EMBY_ACCOUNT_MODE_DEFAULT == 'optional' %}selected{% endif %}>{{ _("Let the invitee choose") }}</option>
             <option value="local"
-                    {% if config.EMBY_ACCOUNT_MODE_DEFAULT != 'connect' %}selected{% endif %}>{{ _("Local only") }}</option>
+                    {% if config.EMBY_ACCOUNT_MODE_DEFAULT == 'local' %}selected{% endif %}>{{ _("Local only") }}</option>
             <option value="connect"
                     {% if config.EMBY_ACCOUNT_MODE_DEFAULT == 'connect' %}selected{% endif %}>{{ _("Emby Connect") }}</option>
           </select>

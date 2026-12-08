@@ -94,7 +94,7 @@
               </button>
               <h2 class="text-xl md:text-2xl font-bold text-gray-900 dark:text-white mb-1">{{ _("Create Account") }}</h2>
               {% if server_type == "emby" %}
-                <p class="text-sm text-gray-600 dark:text-gray-300">{{ _("Local only — create a username and password for this Emby server.") }}</p>
+                <p class="text-sm text-gray-600 dark:text-gray-300">{% if optional_connect %}{{ _("Create your local account first. Next, choose whether to add Emby Connect for easier TV sign-in.") }}{% else %}{{ _("Local only — create a username and password for this Emby server.") }}{% endif %}</p>
               {% endif %}
               <p class="text-gray-600 dark:text-gray-400 text-xs md:text-sm">{{ _("Set up your magical account") }}</p>
             </div>
@@ -106,7 +106,7 @@
                 </div>
               {% endif %}
               <form class="space-y-3 md:space-y-4"
-                    action="{{ url_for('public.process_invitation') }}"
+                    action="{{ form_action|default(url_for('public.process_invitation')) }}"
                     method="post">
                 {{ form.hidden_tag() }}
                 <div class="form-field" data-field="1" style="{{ form_field_style }}">
@@ -121,7 +121,7 @@
                     {{ _("Username") }}
                   </label>
                   {{ form.username(class="w-full px-3 py-2 bg-white/80 dark:bg-gray-700/50 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent backdrop-blur-sm transition-all duration-200 text-sm",
-                    placeholder=_("Enter your username")) }}
+                    placeholder=_("Enter your username"), readonly=locked_recipient|default(false)) }}
                   {% for err in form.username.errors %}<p class="text-red-400 text-xs mt-1">{{ err }}</p>{% endfor %}
                 </div>
                 <div class="form-field" data-field="2" style="{{ form_field_style }}">
@@ -136,7 +136,7 @@
                     {{ _("Email") }}
                   </label>
                   {{ form.email(class="w-full px-3 py-2 bg-white/80 dark:bg-gray-700/50 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent backdrop-blur-sm transition-all duration-200 text-sm",
-                    placeholder=_("Enter your email")) }}
+                    placeholder=_("Enter your email"), readonly=locked_recipient|default(false)) }}
                   {% for err in form.email.errors %}<p class="text-red-400 text-xs mt-1">{{ err }}</p>{% endfor %}
                 </div>
                 <div class="form-field" data-field="3" style="{{ form_field_style }}">
@@ -400,7 +400,7 @@
           const mainContainer = document.getElementById('main-container');
           const pageHeader = document.getElementById('page-header');
           const pageFooter = document.getElementById('page-footer');
-          const form = document.querySelector('form[action="{{ url_for("public.process_invitation") }}"]');
+          const form = document.querySelector('#form-screen form');
           const submitBtn = document.getElementById('submit-btn');
           const btnText = document.getElementById('btn-text');
           const btnLoading = document.getElementById('btn-loading');
