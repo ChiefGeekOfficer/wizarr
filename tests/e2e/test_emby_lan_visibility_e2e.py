@@ -127,6 +127,9 @@ def test_server_default_is_configurable_and_saved(privacy_admin):
     capture(page, "emby-server-lan-default.png")
     select.select_option("false")
     page.get_by_role("button", name="Save", exact=True).click()
+    # The grid is visible behind the modal before Save finishes. Wait for the
+    # successful response to remove the edit form before reading committed data.
+    expect(page.locator("#create-server-modal").get_by_role("dialog")).to_have_count(0)
     expect(page.locator("#servers_grid")).to_be_visible()
     db.session.expire_all()
     assert db.session.get(MediaServer, server_id).emby_hide_users_from_lan is False
@@ -199,6 +202,15 @@ def open_existing_user(page, user_id):
     return panel
 
 
+def save_visibility(page, panel):
+    # A previous success status and the locally changed select value already
+    # match the next assertion. Wait for HTMX to replace this exact panel so
+    # assertions inspect the server-confirmed response, not the submitted form.
+    submitted_panel = panel.element_handle()
+    panel.get_by_role("button", name="Save LAN visibility", exact=True).click()
+    page.wait_for_function("element => !element.isConnected", arg=submitted_panel)
+
+
 def test_existing_user_visibility_is_live_verified_and_reversible(
     privacy_admin, fake_emby
 ):
@@ -209,7 +221,7 @@ def test_existing_user_visibility_is_live_verified_and_reversible(
     select = panel.locator('select[name="hidden"]')
     expect(select).to_have_value("false")
     select.select_option("true")
-    panel.get_by_role("button", name="Save LAN visibility", exact=True).click()
+    save_visibility(page, panel)
     expect(panel.get_by_role("status")).to_have_text("Visibility confirmed by Emby.")
     expect(select).to_have_value("true")
     panel.evaluate("el => el.scrollIntoView({block: 'center', behavior: 'instant'})")
@@ -217,7 +229,7 @@ def test_existing_user_visibility_is_live_verified_and_reversible(
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     assert fake_emby.policy == {**original, "IsHidden": True}
     select.select_option("false")
-    panel.get_by_role("button", name="Save LAN visibility", exact=True).click()
+    save_visibility(page, panel)
     expect(select).to_have_value("false")
     expect(panel.get_by_role("status")).to_have_text("Visibility confirmed by Emby.")
     assert fake_emby.policy == original
@@ -241,7 +253,7 @@ def test_existing_user_visibility_failure_and_reload_are_honest(
     expect(panel.locator('select[name="hidden"]')).to_have_value("false")
     fake_emby.lose_write_reply = True
     panel.locator('select[name="hidden"]').select_option("true")
-    panel.get_by_role("button", name="Save LAN visibility", exact=True).click()
+    save_visibility(page, panel)
     expect(panel.get_by_role("alert")).to_contain_text("could not be confirmed")
     expect(panel.get_by_role("status")).to_have_count(0)
     assert "PRIVATE API" not in panel.inner_text()

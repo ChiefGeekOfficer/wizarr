@@ -13,7 +13,8 @@
       <!-- Tabs with Icons -->
       <div class="mb-6 md:border-b md:border-gray-200 md:dark:border-gray-700">
         <ul class="grid grid-cols-2 md:flex md:flex-wrap gap-2 md:gap-0 md:-mb-px text-sm font-medium text-center"
-            hx-ext="preload">
+            hx-ext="preload"
+            hx-sync="closest ul:replace">
           <li class="md:me-2">
             <button class="tab-btn w-full inline-flex items-center justify-center px-4 py-3 rounded-lg md:rounded-t-lg md:rounded-b-none bg-primary md:bg-transparent border-0 md:border-b-2 border-primary text-white hover:bg-gray-600 md:hover:bg-transparent hover:text-gray-100 md:hover:text-gray-600 md:hover:border-gray-300 md:dark:hover:text-gray-300 dark:bg-primary md:dark:bg-transparent dark:hover:bg-gray-700 md:dark:hover:bg-transparent group transition-colors"
                     hx-get="{{ url_for('settings.general_settings') }}"

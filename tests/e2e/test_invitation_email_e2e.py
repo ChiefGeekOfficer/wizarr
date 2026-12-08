@@ -51,6 +51,22 @@ def open_settings(page):
     expect(page.locator("#mail_host")).to_be_visible()
 
 
+def test_slow_general_settings_cannot_replace_selected_email_tab(email_admin):
+    page, _server_id = email_admin
+    pending = []
+    page.route("**/settings/general", lambda route: pending.append(route))
+    with page.expect_request("**/settings/general"):
+        page.get_by_role("button", name="Settings", exact=True).click()
+    page.get_by_role("button", name="Invitation email", exact=True).click()
+    expect(page.locator("#mail_host")).to_be_visible()
+    assert len(pending) == 1
+    pending[0].fulfill(status=200, body='<div id="stale-general">Old tab</div>')
+    # Let any queued HTMX response/swap work run after the late response.
+    page.wait_for_timeout(300)
+    expect(page.locator("#mail_host")).to_be_visible()
+    expect(page.locator("#stale-general")).to_have_count(0)
+
+
 def configure_mail(page):
     open_settings(page)
     page.get_by_label("Enable invitation email", exact=True).check()
