@@ -177,7 +177,9 @@ def test_status_search_details_and_copy(organized_invites):
     expect(page.locator("#invite_status_active")).to_have_attribute(
         "aria-pressed", "true"
     )
-    expect(page.get_by_text("Setup pending", exact=True)).to_be_visible()
+    expect(page.locator(f"#emby-setup-badge-{ids[2]}")).to_have_text(
+        "Awaiting Connect verification"
+    )
     row = page.locator(f'.invite-row[data-invite-id="{ids[0]}"]')
     expect(row.get_by_text("Family Emby: Family Movies", exact=True)).to_be_hidden()
     row.locator("summary").click()

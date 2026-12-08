@@ -38,10 +38,10 @@
                 {{ {'active': _("Active"), 'used': _('Used'), 'expired': _('Expired')}[invite.list_status] }}
               </span>
               {% if invite.unlimited %}<span class="text-xs text-gray-500 dark:text-gray-400">{{ _("Reusable") }}</span>{% endif %}
-              {% if invite.setup_pending %}
-                <span class="text-xs font-medium rounded-full px-2 py-1 bg-amber-100 text-amber-800 dark:bg-amber-900/20 dark:text-amber-300">
-                  {{ _("Setup needs help") if invite.setup_support else _("Setup pending") }}
-                </span>
+              {% if invite.emby_setup_status %}
+                {% with status_invite=invite, setup_status=invite.emby_setup_status %}
+                  {% include "admin/emby_setup_badge.html" %}
+                {% endwith %}
               {% endif %}
             </div>
             {% if invite.recipient_name or invite.recipient_email %}
@@ -166,10 +166,10 @@
                 </dd>
               </div>
             {% endif %}
-            {% if invite.setup_pending %}
-              <div class="sm:col-span-2 text-amber-800 dark:text-amber-300">
-                {{ _("An Emby setup is unfinished. The invitee can return to their invitation in the same browser to continue or share their setup reference for help.") }}
-              </div>
+            {% if invite.emby_setup_status %}
+              {% with status_invite=invite, setup_status=invite.emby_setup_status %}
+                {% include "admin/emby_setup_status.html" %}
+              {% endwith %}
             {% endif %}
           </dl>
         </details>

@@ -37,6 +37,7 @@ from app.models import (
     invitation_users,
 )
 from app.services import invitation_email, user_server_invites
+from app.services.emby_admin_status import invitation_status
 from app.services.expiry import get_expiring_this_week_users
 from app.services.identity_linking import link_user_accounts, primary_account
 from app.services.invites import create_invite
@@ -559,17 +560,13 @@ def invite_table():
         ).fetchall()
         flags = {(r.invite_id, r.server_id): bool(r.used) for r in raw_flags}
 
-    # Fetch journal summaries only for this page; never expose credentials or
-    # Connect email addresses in the list. Terminal setups need no attention.
-    setup_states = defaultdict(set)
+    # Batch saved journals for the visible page; no Emby API calls here.
+    setup_attempts = defaultdict(list)
     if invites:
-        for invite_id, state in db.session.query(
-            EmbyConnectOnboarding.invitation_id, EmbyConnectOnboarding.state
-        ).filter(
-            EmbyConnectOnboarding.invitation_id.in_([inv.id for inv in invites]),
-            EmbyConnectOnboarding.state.notin_(("complete", "local_complete")),
-        ):
-            setup_states[invite_id].add(state)
+        for attempt in EmbyConnectOnboarding.query.filter(
+            EmbyConnectOnboarding.invitation_id.in_([inv.id for inv in invites])
+        ).order_by(EmbyConnectOnboarding.id):
+            setup_attempts[attempt.invitation_id].append(attempt)
 
     # ------------------------------------------------------------------
     # 5. Annotate invitations for the template (view-model enrichment)
@@ -639,8 +636,7 @@ def invite_table():
             if inv.used and not inv.unlimited
             else "active"
         )
-        inv.setup_pending = bool(setup_states[inv.id])
-        inv.setup_support = "support" in setup_states[inv.id]
+        inv.emby_setup_status = invitation_status(inv, setup_attempts[inv.id])
         inv.delivery_state = invitation_email.delivery_state(inv)
         inv.delivery_details = invitation_email.delivery_details(inv)
         inv.delivery_token = (
@@ -1940,3 +1936,28 @@ def emby_diagnostics(invite_id: int):
         diagnostics_target_error=target_error,
         diagnostics_probe=probe,
     )
+
+
+@admin_bp.get("/invitation/<int:invite_id>/emby-status")
+@login_required
+def emby_setup_status(invite_id: int):
+    """Refresh saved invitation progress without contacting a media server."""
+    invite = db.get_or_404(Invitation, invite_id)
+    attempts = (
+        EmbyConnectOnboarding.query.filter_by(invitation_id=invite.id)
+        .order_by(EmbyConnectOnboarding.id)
+        .all()
+    )
+    status = invitation_status(invite, attempts)
+    if status is None:
+        abort(404)
+    response = Response(
+        render_template(
+            "admin/emby_setup_status.html",
+            status_invite=invite,
+            setup_status=status,
+            status_refresh=True,
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response

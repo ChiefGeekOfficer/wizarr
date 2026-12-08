@@ -132,12 +132,13 @@ def test_pending_journal_search_and_terminal_states(
     session.commit()
     html = table(admin_client, status="all", q="setup")
     assert codes(html) == {"READY", "REUSABLE", "USED"}
-    assert "Setup pending" in html
-    assert "Setup needs help" in html
+    assert "Awaiting Connect verification" in html
+    assert "Administrator review" in html
     used = re.search(
         r'data-invite-id="' + str(invites[2].id) + r'">(.*?)</article>', html, re.S
     ).group(1)
-    assert "Setup pending" not in used
+    assert "Awaiting Connect verification" not in used
+    assert ("Connect verified" if terminal == "complete" else "Local only") in used
     assert "private@example.invalid" not in str(html)
     # Rendering must not overwrite persisted legacy usage or shared server data.
     session.expire_all()

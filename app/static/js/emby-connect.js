@@ -1,5 +1,91 @@
 // Automatic checks read link status only. Account creation/linking stays explicit.
 (() => {
+    // Only an explicit signup handoff arms return handling. Browser restoration
+    // or focus alone never starts a link request; the server consumes the attempt.
+    const handoff = document.querySelector('[data-connect-handoff], [data-connect-return]');
+    if (handoff) {
+        const waiting = document.querySelector('[data-connect-return]');
+        const markerKey = `emby-connect-return:${location.pathname}:${handoff.dataset.attemptId}`;
+        const readMarker = () => {
+            try {
+                const marker = JSON.parse(sessionStorage.getItem(markerKey));
+                const age = marker && Date.now() - marker.created;
+                return marker && Number.isFinite(marker.created) && age >= 0 && age < 30 * 60 * 1000
+                    ? marker : null;
+            } catch (_) { return null; }
+        };
+        const saveMarker = marker => {
+            try { sessionStorage.setItem(markerKey, JSON.stringify(marker)); return true; }
+            catch (_) { return false; }
+        };
+        const arm = () => saveMarker({created: Date.now(), hidden: false, consumed: false});
+        let leavingPage = false;
+        let observedHiddenHere = false;
+        const rememberHidden = () => {
+            const marker = readMarker();
+            if (waiting && !leavingPage && marker && !marker.consumed && document.hidden) {
+                observedHiddenHere = true;
+                marker.hidden = true;
+                saveMarker(marker);
+            }
+        };
+        let resuming = false;
+        const resumeOnce = async () => {
+            rememberHidden();
+            const marker = readMarker();
+            if (!waiting || resuming || document.hidden || !navigator.onLine ||
+                !marker?.hidden || marker.consumed) return;
+            marker.consumed = true;
+            if (!saveMarker(marker)) return;
+            resuming = true;
+            const message = waiting.querySelector('[data-return-message]');
+            const buttons = document.querySelectorAll('[data-connect-finish] button');
+            buttons.forEach(button => { button.disabled = true; });
+            message.textContent = 'Finishing setup… Linking your account and checking access.';
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 20000);
+            try {
+                const response = await fetch(waiting.dataset.resumeUrl, {
+                    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+                    headers: {'Accept': 'application/json',
+                        'X-CSRFToken': document.querySelector('input[name="csrf_token"]')?.value || ''},
+                    signal: controller.signal
+                });
+                if (!response.ok) throw new Error('Setup unavailable');
+                await response.json();
+                location.reload();
+            } catch (_) {
+                message.textContent = 'We could not finish automatically. When your Connect account is ready, choose Finish setup below.';
+                buttons.forEach(button => { button.disabled = false; });
+            } finally {
+                clearTimeout(timeout);
+            }
+        };
+        document.querySelector('[data-connect-handoff]')?.addEventListener('submit', event => {
+            if (event.defaultPrevented || event.currentTarget.getAttribute('aria-busy') === 'true' ||
+                !event.submitter?.hasAttribute('data-connect-signup-submit')) return;
+            arm();
+            // Keep native POST/PRG; open only in the user's submit gesture.
+            // No popup handle is needed (noopener can legitimately return null).
+            try { window.open('https://emby.media/community/register/', '_blank', 'noopener,noreferrer'); }
+            catch (_) { /* The waiting page always offers a native signup link. */ }
+        });
+        document.querySelector('[data-connect-signup-link]')?.addEventListener('click', arm);
+        document.addEventListener('visibilitychange', resumeOnce);
+        // Navigation itself may emit hidden. Do not treat native POST, reload,
+        // or BFCache departure as returning from external signup.
+        window.addEventListener('pagehide', () => {
+            leavingPage = true;
+            const marker = readMarker();
+            if (observedHiddenHere && marker && !marker.consumed) {
+                marker.hidden = false;
+                saveMarker(marker);
+            }
+        });
+        window.addEventListener('pageshow', () => { leavingPage = false; resumeOnce(); });
+        window.addEventListener('online', resumeOnce);
+        resumeOnce();
+    }
     const panel = document.querySelector('[data-connect-poll]');
     let cancelPolling = () => {};
     let restorePolling = () => {};
@@ -97,12 +183,18 @@
                     const manual = document.querySelector('[data-connect-manual-check]');
                     if (pin) pin.hidden = true;
                     if (start) start.hidden = false;
-                    if (manual) manual.hidden = true;
+                    if (manual) {
+                        manual.hidden = !!start;
+                        if (!start && manual.dataset.restartLabel) {
+                            manual.querySelector('button[type="submit"]').textContent = manual.dataset.restartLabel;
+                        }
+                    }
+                    const restart = panel.dataset.restartLabel || 'Verify with Emby Connect';
                     stop(data.outcome === 'pin_error'
-                        ? 'PIN verification could not finish. Choose Verify with Emby Connect to try a new code.'
+                        ? `PIN verification could not finish. Choose ${restart} to try a new code.`
                         : data.outcome === 'pin_expired'
-                        ? 'This PIN expired. Choose Verify with Emby Connect to get a new code.'
-                        : 'That is a different Connect account. Choose Verify with Emby Connect again and sign in with the account linked to this invitation.');
+                        ? `This PIN expired. Choose ${restart} to get a new code.`
+                        : `This sign-in could not access your invited server account. Accept any Emby server-access email, then choose ${restart} and try again with the linked Connect account.`);
                     return;
                 }
                 if (data.outcome === 'expired') {
@@ -118,7 +210,7 @@
                 }
                 failures = data.outcome === 'error' ? failures + 1 : 0;
                 if (data.outcome === 'retry_required') {
-                    statusText = 'Finish signup and confirm your email, then press the link button below. Automatic checks cannot create or link your Connect account.';
+                    statusText = 'Finish signup and confirm your email, then continue with the setup button below.';
                 } else if (data.outcome === 'error') {
                     statusText = 'Emby could not be reached. We’ll try checking again shortly.';
                 } else if (data.outcome === 'busy') {
@@ -172,28 +264,47 @@
         tick();
     }
     document.querySelectorAll('[data-connect-submit]').forEach(form => {
-        const button = form.querySelector('button[type="submit"]');
+        const buttons = [...form.querySelectorAll('button[type="submit"]')];
         const status = form.querySelector('[data-submit-status]');
-        const idleLabel = button.textContent;
+        const labels = new Map(buttons.map(button => [button, button.textContent]));
+        let submitting = false;
         const reset = event => {
-            button.disabled = false;
-            button.textContent = idleLabel;
+            submitting = false;
+            buttons.forEach(button => {
+                button.disabled = false;
+                button.textContent = labels.get(button);
+            });
             form.removeAttribute('aria-busy');
             status.hidden = true;
             if (event.persisted) restorePolling();
         };
         form.addEventListener('submit', event => {
             if (event.defaultPrevented) return;
-            if (button.disabled) {
-                event.preventDefault();
-                return;
-            }
+            if (submitting) { event.preventDefault(); return; }
+            submitting = true;
             cancelPolling();
-            button.disabled = true;
+            const button = event.submitter || buttons[0];
+            const action = button.name === 'action' ? button.value
+                : form.querySelector('input[name="action"]')?.value;
+            if (action === 'finish') {
+                try { sessionStorage.removeItem(`emby-connect-poll:${location.pathname}`); } catch (_) {}
+            }
+            // Disabling a named submitter would omit its action from native POST.
+            // Preserve the value in a hidden field before disabling the controls.
+            if (button.name) {
+                const submittedAction = document.createElement('input');
+                submittedAction.type = 'hidden'; submittedAction.name = button.name; submittedAction.value = button.value;
+                submittedAction.dataset.submittedAction = '';
+                form.appendChild(submittedAction);
+            }
+            buttons.forEach(control => { control.disabled = true; });
             button.textContent = button.dataset.busyLabel;
             form.setAttribute('aria-busy', 'true');
             status.hidden = false;
         });
-        window.addEventListener('pageshow', reset);
+        window.addEventListener('pageshow', event => {
+            form.querySelectorAll('[data-submitted-action]').forEach(input => input.remove());
+            reset(event);
+        });
     });
 })();

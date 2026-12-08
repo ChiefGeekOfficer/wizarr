@@ -18,6 +18,7 @@ from app.forms.emby_connect import (
     EmbyConnectEmailForm,
     EmbyConnectJoinForm,
     EmbyConnectRetryForm,
+    EmbyConnectStartForm,
     EmbyLocalJoinForm,
 )
 from app.models import Invitation
@@ -28,6 +29,7 @@ from app.services.emby_connect import (
     owned_attempt,
     reserve,
     start_pin,
+    status_snapshot,
 )
 from app.services.invites import is_invite_valid
 
@@ -152,6 +154,31 @@ def connect_status(code):
     return response
 
 
+@emby_bp.route("/connect/<code>/resume", methods=["POST"])
+@limiter.limit("10 per minute")
+def connect_resume(code):
+    invitation = Invitation.query.filter(
+        db.func.lower(Invitation.code) == code.lower()
+    ).first_or_404()
+    if invitation.emby_account_mode != "optional":
+        abort(404)
+    try:
+        emby_server(invitation)
+    except ValueError:
+        abort(400)
+    attempt = owned_attempt(invitation)
+    if attempt is None:
+        abort(403)
+    error = advance(invitation, attempt, action="resume")
+    result = status_snapshot(attempt, "error" if error else None)
+    if error:
+        result["message"] = error
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 @emby_bp.route("/connect/<code>/pin", methods=["POST"])
 @limiter.limit("3 per minute")
 def connect_pin_start(code):
@@ -191,9 +218,11 @@ def connect_continue(code):
 def _optional_onboarding(invitation, server, attempt):
     needs_details = attempt is None or attempt.state in ("new", "password")
     action = request.form.get("action", "")
-    if action not in ("", "choose", "link", "skip"):
+    if action not in ("", "choose", "link", "skip", "prepare_signup", "finish"):
         abort(400)
     if needs_details:
+        if action:
+            abort(400)
         form = EmbyLocalJoinForm()
         form.code.data = invitation.code
         if attempt:
@@ -202,7 +231,8 @@ def _optional_onboarding(invitation, server, attempt):
         elif request.method == "GET":
             form.email.data = _prefill_email(invitation) or ""
     elif attempt.state == "connect_details" and action != "skip":
-        form = EmbyConnectEmailForm()
+        # Older open tabs can still submit their original acknowledged form.
+        form = EmbyConnectEmailForm() if action == "link" else EmbyConnectStartForm()
         if request.method == "GET":
             form.connect_email.data = attempt.email
     else:
@@ -221,7 +251,7 @@ def _optional_onboarding(invitation, server, attempt):
                 password=form.password.data if needs_details else "",
                 action=action,
                 connect_email=form.connect_email.data
-                if isinstance(form, EmbyConnectEmailForm)
+                if isinstance(form, EmbyConnectStartForm)
                 else "",
             )
             if not error:
@@ -231,7 +261,7 @@ def _optional_onboarding(invitation, server, attempt):
             needs_details = attempt.state in ("new", "password")
             if not needs_details:
                 if attempt.state == "connect_details":
-                    form = EmbyConnectEmailForm()
+                    form = EmbyConnectStartForm()
                     form.connect_email.data = attempt.email
                 else:
                     form = EmbyConnectRetryForm()

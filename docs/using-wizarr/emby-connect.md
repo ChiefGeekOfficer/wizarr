@@ -57,23 +57,26 @@ remains editable and requires separate confirmation before Connect linking.
 3. Read the short **Make TV sign-in easier** explainer: use a phone and TV PIN
    instead of typing the server address. Choose **Yes, set up Emby Connect** or
    **Skip Connect — use local sign-in**.
-4. Follow three numbered steps: **Create your free Connect account**, **Confirm
-   your email**, then **Return here and link your account**. The prominent
-   signup button opens [Emby's registration page](https://emby.media/community/register/)
-   in a new tab; keep the invitation open. Existing account holders can use the
-   sign-in link and continue. Enter the Connect email (prefilled but editable),
-   check that the separate account exists and its email is confirmed, then press
-   **Link my Emby Connect account**. Wizarr never asks for the Connect password.
-   The checkbox is the invitee's acknowledgment; actual linking is still verified
-   through Emby. Opening signup never submits the invitation or starts linking.
-5. Link the saved local ID. New-account invitations and pending confirmations
-   remain incomplete until verified. The page checks automatically every 15
-   seconds and shows a countdown, last-check time, and checking/error feedback.
-   If Emby returned a pending or ambiguous result, choose **Verify with Emby
-   Connect**, open the Emby PIN page, and sign in there with the linked account.
-   Enter the displayed PIN. Wizarr checks that this sign-in authorizes the exact
-   server and local user it created, then continues automatically. This setup
-   PIN is separate from the PIN shown by each TV.
+4. Confirm the editable **Emby Connect email**, then choose **Create Emby
+   Connect account**. Wizarr saves that address and opens Emby's signup in a new
+   tab. The page explains that it will attempt linking when you return. Create
+   the separate Connect account using that same address and confirm its email.
+   Existing account holders can choose **Finish setup** directly; no readiness
+   checkbox is needed in this optional flow. The older required-Connect form
+   retains its existing acknowledgment for compatibility.
+5. Return to the invitation. After an explicitly started signup handoff and an
+   observed switch away from the tab, Wizarr makes **one automatic attempt** to
+   link the exact local user and verify access. A return event cannot prove that
+   signup finished; coming back early can therefore produce a not-ready/retry
+   screen. It never loops link requests or resends email on every tab switch.
+   If Emby requires account proof, Wizarr prepares the PIN automatically. Enter
+   it on Emby's hosted PIN page and return; 15-second checks finish verification.
+   If Emby sends a separate server-access confirmation email, accept that too;
+   signup confirmation and permission to access this server are distinct steps.
+   There is no separate Link or start-Verify button in the normal new flow.
+   If the popup is blocked, JavaScript/storage is unavailable, or you use another
+   browser for signup, the page keeps an **Open Emby signup** link and a manual
+   **Finish setup** fallback. Keep the original invitation/browser session.
 6. After verification, follow the **each TV** instructions: open Emby, choose
    Connect/PIN, open the address shown by that TV on the phone (usually
    `https://emby.media/pin`), sign in to Connect there, and enter the TV's PIN.
@@ -159,13 +162,31 @@ minutes they pause with a **Resume automatic checks** button. A shared database
 throttle and operation lease prevent multiple tabs/workers from overlapping checks
 or racing manual setup. Session ownership and CSRF protection also apply to polls.
 
-Polling never creates users, changes policy, links accounts, or resends email.
+Status polling never creates users, changes policy, links accounts, or resends email.
+The separate one-shot return request is authorized by the explicit signup action;
+it consumes the saved waiting state before making the link request. Reloads,
+multiple tabs and interrupted responses cannot replay that automatic attempt.
 After explicit PIN sign-in, polling performs the one-time token exchange and
 best-effort logout described above. Signup still happens at Emby; detecting a
 missing link shows an explicit linking action rather than repeatedly emailing
 Emby. A pending link without PIN proof remains pending, even if all guest
 invitations disappear. Automatic checks therefore close the manual-only gap,
 without claiming that waiting alone can create or confirm a Connect account.
+
+## Administrator progress
+
+Invitation cards show saved Connect progress: not started, choosing an account,
+waiting for signup, finishing setup, awaiting PIN verification, verified, local
+only, retry needed, or administrator review. **Details → Connect progress** shows
+per-recipient status and EC reference; reusable invitations summarize verified,
+local-only and unfinished counts. Completed invitations remain visible under
+Used/All. **Refresh status** updates progress and the badge from Wizarr's database
+only. It makes no Emby call and does not retry onboarding.
+
+The signup label describes Wizarr's last saved step, not Emby's central account
+state. It never claims that a recipient has completed signup or confirmed email.
+PIN waiting/expired labels reflect the stored challenge; only successful proof or
+the known confirmed link response marks the exact account verified.
 
 ## Administrator diagnostics
 
@@ -372,3 +393,42 @@ including 24 Connect/diagnostics browser cases, 46 PIN protocol tests, 19 PIN
 route/ownership/lease cases, and the migration round trip. Ruff, template
 formatting, and the frontend asset build passed. Browser screenshots use fake
 Emby transport; real new-account signup and PIN confirmation remain pilot checks.
+
+
+## Updating the simpler signup return flow
+
+This update needs no schema migration. It adds the saved `connect_waiting` state
+between confirming the Connect email and starting the link. Existing invitations
+and completed users are preserved. Previously open forms with the original `link`
+action and acknowledgment remain supported. Existing account holders and
+recoverable setup states use one Finish setup action; when needed, it also
+prepares PIN verification under the same operation lease.
+
+Automatic return handling is scoped to this invitation/attempt and expires after
+30 minutes. It requires an explicit signup click followed by a hidden-to-visible
+tab transition. Opening the invitation initially never starts linking. Server-side
+state consumption makes the operation one-shot even if the browser repeats the
+request. An interrupted automatic attempt needs an explicit retry; the existing
+journal still prevents duplicate users and link replacement. Emby may still need
+email confirmation or PIN sign-in; neither step is claimed to be automatic.
+
+Back up appdata before updating the container. No live deployment is performed by
+this coding task. Older images do not present the new waiting state correctly;
+if reverting, pause unfinished invitations and retain the current image for their
+completion, or restore the matching image/database backup and reconcile saved
+remote user IDs. A rollback never undoes an Emby user or link automatically.
+
+
+Updated review captures:
+
+- [Simplified Connect choice and email](../../screenshots/emby-connect-simple/connect-simple-email-phone.png)
+- [Signup return and fallback](../../screenshots/emby-connect-simple/connect-signup-return-phone.png)
+- [Automatically prepared PIN](../../screenshots/emby-connect-simple/connect-pin-verification-phone.png)
+- [Administrator progress](../../screenshots/emby-connect-simple/admin-connect-progress.png)
+
+Focused validation covers 39 return/replay/backend cases, 49 administrator
+progress/list regressions, and 32 public/admin browser cases. Browsers exercise
+native submit actions, blocked popup and no-JavaScript fallback, real signup tab
+handoff, no linking on initial load/reload, one-shot return, PIN outcomes and
+read-only admin refresh. Screenshots and automated Emby tests use fake transport;
+the real signup/email/PIN flow still needs a pilot on the configured server.

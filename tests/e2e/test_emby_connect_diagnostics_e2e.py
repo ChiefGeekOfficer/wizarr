@@ -97,3 +97,59 @@ def test_saved_failure_and_connection_probe_keep_journal_unchanged(
         page.screenshot(
             path=str(folder / "admin-setup-diagnostics.png"), animations="disabled"
         )
+
+
+def test_invitation_progress_refresh_updates_saved_state_without_remote_calls(
+    invite_admin,  # noqa: F811
+    monkeypatch,
+):
+    page = invite_admin
+    page.set_viewport_size({"width": 1440, "height": 1100})
+    server = MediaServer(
+        name="Family Emby",
+        server_type="emby",
+        url="https://unused.invalid",
+        api_key="PRIVATE-KEY",
+    )
+    invite = Invitation(
+        code="FAMILYSIGNUP", servers=[server], emby_account_mode="optional"
+    )
+    db.session.add(invite)
+    db.session.flush()
+    attempt = EmbyConnectOnboarding(
+        invitation_id=invite.id,
+        server_id=server.id,
+        slot="single",
+        owner_hash="private-owner",
+        username="Family member",
+        email="family@example.com",
+        connect_email="family@example.com",
+        state="connect_waiting",
+    )
+    db.session.add(attempt)
+    db.session.commit()
+
+    def no_remote(*args, **kwargs):
+        raise AssertionError("Refreshing saved status must not call Emby")
+
+    monkeypatch.setattr("app.services.emby_diagnostics.connect_request", no_remote)
+    monkeypatch.setattr("app.services.emby_connect.connect_request", no_remote)
+    page.get_by_role("button", name="Invitations", exact=True).click()
+    row = page.locator(f'.invite-row[data-invite-id="{invite.id}"]')
+    badge = page.locator(f"#emby-setup-badge-{invite.id}")
+    expect(badge).to_contain_text("Waiting for Connect signup")
+    row.locator("summary").click()
+    status = page.locator(f"#emby-setup-status-{invite.id}")
+    expect(status).to_contain_text("cannot see whether central signup")
+    if output := os.getenv("EMBY_SCREENSHOTS"):
+        folder = Path(output)
+        folder.mkdir(parents=True, exist_ok=True)
+        page.screenshot(
+            path=str(folder / "admin-connect-progress.png"), animations="disabled"
+        )
+    attempt.state = "complete"
+    db.session.commit()
+    status.get_by_role("button", name="Refresh status", exact=True).click()
+    expect(status).to_contain_text("Connect verified")
+    expect(badge).to_contain_text("Connect verified")
+    assert User.query.count() == 0

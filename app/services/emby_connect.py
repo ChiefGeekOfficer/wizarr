@@ -438,6 +438,17 @@ def advance(invitation, attempt, *, password="", action="", connect_email=""):
         db.session.refresh(attempt)
         if attempt.state in ("support", "complete", "local_complete"):
             return None
+        # A return event is a durable one-shot, never a generic retry.
+        if action == "resume" and (
+            invitation.emby_account_mode != "optional"
+            or attempt.state != "connect_waiting"
+        ):
+            return None
+        if action == "prepare_signup" and (
+            invitation.emby_account_mode != "optional"
+            or attempt.state != "connect_details"
+        ):
+            return None
         server = emby_server(invitation)
         if server.id != attempt.server_id:
             _save(attempt, "support")
@@ -451,6 +462,7 @@ def advance(invitation, attempt, *, password="", action="", connect_email=""):
                 if attempt.state not in (
                     "local_ready",
                     "connect_details",
+                    "connect_waiting",
                     "signup",
                     "pending",
                     "email_unavailable",
@@ -466,18 +478,49 @@ def advance(invitation, attempt, *, password="", action="", connect_email=""):
                     _save(attempt, "connect_details")
                 return None
             if attempt.state == "connect_details":
-                if action != "link" or not connect_email or attempt.connect_email:
+                if (
+                    action not in ("link", "finish", "prepare_signup")
+                    or not connect_email
+                    or attempt.connect_email
+                ):
                     return "Confirm your Emby Connect email before linking."
                 attempt.connect_email = connect_email
+                if action == "prepare_signup":
+                    _save(attempt, "connect_waiting")
+                    return None
+                _save(attempt, "local_ready")
+            if attempt.state == "connect_waiting":
+                if action not in ("resume", "finish", "link"):
+                    return None
+                # Consume before any remote request. An interrupted request needs
+                # an explicit retry; tab focus/reloads cannot send another link.
                 _save(attempt, "local_ready")
         if _provision(client, invitation, attempt, password):
             if invitation.emby_account_mode == "optional" and not attempt.connect_email:
                 return None  # Local account saved; wait for the invitee's choice.
             pin_outcome = _link(client, invitation, attempt)
             if pin_outcome == "wrong_account":
-                return "That Connect account does not have access to this server account. Verify again with the linked Connect account."
-            if pin_outcome in ("pin_expired", "pin_error"):
+                return "This sign-in could not access your invited server account. Accept any Emby server-access confirmation email, then try again with the linked Connect account."
+            if pin_outcome in ("pin_expired", "pin_error") and not (
+                invitation.emby_account_mode == "optional"
+                and action in ("finish", "resume")
+            ):
                 return "PIN verification could not finish. Choose Verify with Emby Connect to get a new code."
+            if (
+                invitation.emby_account_mode == "optional"
+                and action in ("finish", "resume")
+                and attempt.state in ("pending", "unverified")
+                and not attempt.connect_pin_secret
+                and _has_link(_raw_user(client, attempt))
+            ):
+                from app.services.emby_connect_pin import create_pin
+
+                attempt._operation_stage = "verify_link"
+                try:
+                    create_pin(attempt, client)
+                except Exception:
+                    _record_failure(attempt, ConnectAPIError(code="pin_verification"))
+                    return "Your link is saved, but verification could not start. Try Finish setup again."
     except Exception as exc:
         _record_failure(attempt, exc)
         if attempt.diagnostic_code in ("connection", "timeout", "tls"):
