@@ -7,6 +7,9 @@ not create Connect accounts automatically.
 
 ## Administrator configuration
 
+For a separate test installation on Unraid, use the
+[Compose Manager stack and GitHub image build](../../deploy/unraid/README.md).
+
 In **Create Invitation → Emby account mode**, choose **Local only** or **Emby
 Connect**. The mode is saved on the invitation. Existing invitations, including
 rows with a NULL mode, remain local-only regardless of later configuration.

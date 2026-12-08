@@ -1,0 +1,75 @@
+# Unraid Compose Manager: Emby Connect development
+
+GitHub Actions builds the image; Unraid only downloads and runs it. This stack
+uses its own container, port and persistent data folder alongside existing Wizarr.
+It requires a successful **Emby Connect development image** workflow run first.
+
+## Install with the Compose Manager UI
+
+1. In Unraid's Docker tab, choose **Add New Stack**, enter `wizarr-connect-dev`,
+   and click **OK**. Leave the advanced project location at its default.
+2. Open the new stack's **Edit Stack** / Compose-file editor. Paste the contents of
+   [`compose.yaml`](compose.yaml), replacing any placeholder example, and save.
+3. Confirm port `5691` is unused. The only data mapping must be
+   `/mnt/user/appdata/wizarr-connect-dev:/data`, not your live Wizarr folder.
+4. After the GitHub build has published successfully, use **Compose Up**. Open
+   `http://YOUR-UNRAID-IP:5691` and create a new administrator account.
+5. Add a test Emby server and create an invitation with **Emby Connect** selected.
+   The default remains **Local only**; change `EMBY_ACCOUNT_MODE_DEFAULT` to
+   `connect` if desired for future invitations.
+
+The image's entrypoint runs migrations automatically. Do not reuse or copy your
+production data for the initial test. A separate Wizarr database does not isolate
+Emby: redeeming invitations against production Emby still creates real users there.
+
+The stack does not need an API key or GitHub token in its YAML. Enter the test
+Emby administrator API key through Wizarr's server configuration. There is no
+Docker socket mount, privileged mode, local build, or connection to live services
+until you configure one.
+
+## GitHub build and package setup
+
+Workflow: [Emby Connect development image](https://github.com/ChiefGeekOfficer/wizarr/actions/workflows/emby-connect-image.yml)
+
+- Runs on pushes to `codex/emby-connect-onboarding`; restricted to this fork and
+  branch. Does not publish `latest`, upstream releases or deploy to Unraid.
+- Runs the full regression/browser suite, lint and Compose validation, builds
+  `linux/amd64`, and tests the real image's first boot, migration and restart with
+  a temporary volume before publishing.
+- Uses GitHub's automatically supplied `GITHUB_TOKEN` with `packages: write`.
+  No personal token or Unraid credentials are needed for the build.
+- Publishes `ghcr.io/chiefgeekofficer/wizarr:emby-connect-dev` and a full-commit tag.
+  Each successful run provides an **unraid-stack** artifact with the exact image
+  digest in `compose.yaml`; use that file when you want a fixed pilot version.
+- New forks start with Actions disabled. Enabling Actions is a separate repository
+  setting that also enables inherited workflows; review that choice first.
+  If enabling after this commit, push a subsequent change to the feature branch to
+  trigger its build. The manual Run workflow UI requires the workflow on the
+  default branch; no merge to main is necessary for push-triggered builds.
+- New GHCR packages may initially be private even when the repository is public.
+  For a token-free pull, make the **wizarr** container package public in its package
+  settings, then verify an anonymous pull. The image contains public source code,
+  not your Wizarr data. If keeping it private, configure registry authentication
+  on Unraid separately; never paste a token into a public stack or repository.
+
+## Update and roll back the test stack
+
+After a successful new build, use the stack's pull/update action, then Compose Up.
+From the stack directory the equivalent commands are:
+
+```sh
+docker compose pull
+docker compose up -d
+docker compose logs --tail=100 wizarr
+```
+
+Restart alone does not replace an image. A digest-pinned stack stays on that exact
+build until its `image:` is changed. Record the current digest and back up the
+test appdata before updating. To roll back, restore the previous image reference
+and use Compose Up, subject to the database compatibility rules in the
+[migration/rollback guide](https://github.com/ChiefGeekOfficer/wizarr/blob/codex/emby-connect-onboarding/docs/using-wizarr/emby-connect.md#rollback).
+Do not automatically downgrade a migrated database or revert Connect invitations
+to older code. Stopping this separate test stack leaves existing Wizarr running.
+
+Source references: [GitHub container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry),
+[Compose Manager](https://github.com/mstrhakr/compose_plugin).
