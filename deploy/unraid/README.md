@@ -1,4 +1,48 @@
-# Unraid Compose Manager: Emby Connect development
+# Unraid: production and Emby Connect development
+
+## Existing production container
+
+Use this short **Repository** value in the existing Unraid container template:
+
+```text
+ghcr.io/chiefgeekofficer/wizarr:stable
+```
+
+`stable` points to a deliberately selected, already tested image. Normal development
+pushes update only `emby-connect-dev` and the corresponding commit tag. Production
+promotion requires changing [`../production/image.json`](../production/image.json)
+to select a successful development workflow run, its source commit and image digest.
+The promotion workflow checks that run and the image revision, then tags the same
+image without rebuilding it. It never connects to or updates Unraid.
+
+For an existing **v2026.12.0** installation:
+
+1. Stop Wizarr and back up `/mnt/user/appdata/wizarr`, including the database,
+   secrets and any custom files. Save the current container settings and image
+   reference for rollback.
+2. Change only **Repository** to the value above. Keep the existing mappings:
+   `/mnt/user/appdata/wizarr/database:/data/database`, the optional wizard-config
+   mapping, port `5690:5690`, `PUID=99`, `PGID=100`, and your authentication settings.
+3. Apply the container update. Startup runs the additive migration automatically.
+   Check administrator sign-in, server/library settings and existing invitations.
+   Existing invitations retain their saved behavior. New dedicated Emby invitations
+   default to invitee choice; `EMBY_ACCOUNT_MODE_DEFAULT` can be `optional`, `local`
+   or `connect`.
+
+The upgrade/downgrade regression test covers the v2026.12.0 database head and
+preserves existing invitation/server/library associations. It does not replace a
+backup or validation against your own production data.
+
+For rollback, stop the fork, restore the pre-upgrade appdata backup, restore the
+original image reference and start Wizarr. Do not run the old image against the
+migrated database. A backup restore loses subsequent Wizarr changes and does not
+undo users or links already created in Emby; reconcile those separately. See the
+[detailed rollback guide](../../docs/using-wizarr/emby-connect.md#rollback).
+
+Keep the development stack below on its own data directory and port. Pulling a new
+`stable` image is a deliberate production update; restarting alone does not pull it.
+
+## Separate development stack
 
 GitHub Actions builds the image; Unraid only downloads and runs it. This stack
 uses its own container, port and persistent data folder alongside existing Wizarr.

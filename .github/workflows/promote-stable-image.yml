@@ -1,0 +1,93 @@
+name: Promote tested Wizarr image to stable
+
+on:
+  push:
+    branches: [codex/emby-connect-onboarding]
+    paths: [deploy/production/image.json]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wizarr-stable-promotion
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.repository == 'ChiefGeekOfficer/wizarr' && github.ref == 'refs/heads/codex/emby-connect-onboarding'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the deliberate production selection
+        id: selection
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+
+          with open("deploy/production/image.json") as source:
+              selection = json.load(source)
+          assert re.fullmatch(r"[0-9a-f]{40}", selection["source_commit"])
+          assert re.fullmatch(r"sha256:[0-9a-f]{64}", selection["digest"])
+          assert type(selection["workflow_run_id"]) is int and selection["workflow_run_id"] > 0
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              for key in ("source_commit", "digest", "workflow_run_id"):
+                  print(f"{key}={selection[key]}", file=output)
+          PY
+      - name: Require the successful source build and image smoke tests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_COMMIT: ${{ steps.selection.outputs.source_commit }}
+          SOURCE_RUN: ${{ steps.selection.outputs.workflow_run_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" \
+            --jq '{head_sha, conclusion, event, path}' > source-run.json
+          python3 - <<'PY'
+          import json
+          import os
+
+          with open("source-run.json") as source:
+              run = json.load(source)
+          assert run["head_sha"] == os.environ["SOURCE_COMMIT"]
+          assert run["conclusion"] == "success"
+          assert run["event"] == "push"
+          assert run["path"] == ".github/workflows/emby-connect-image.yml"
+          print("Source build passed regression tests and container smoke tests.")
+          PY
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Alias the existing tested image without rebuilding
+        env:
+          SOURCE_COMMIT: ${{ steps.selection.outputs.source_commit }}
+          SOURCE_DIGEST: ${{ steps.selection.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/chiefgeekofficer/wizarr"
+          source="$image@$SOURCE_DIGEST"
+          docker pull "$source"
+          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$source")
+          test "$revision" = "$SOURCE_COMMIT"
+          docker tag "$source" "$image:stable"
+          docker push "$image:stable"
+          docker manifest inspect "$image:stable" > stable-manifest.json
+          docker manifest inspect "$source" > source-manifest.json
+          cmp source-manifest.json stable-manifest.json
+          {
+            echo '## Production image alias published'
+            echo
+            echo "Repository: \`$image:stable\`"
+            echo "Source commit: \`$SOURCE_COMMIT\`"
+            echo "Source digest: \`$SOURCE_DIGEST\`"
+            echo
+            echo 'The tested image was retagged, not rebuilt. No Unraid deployment was performed.'
+          } >> "$GITHUB_STEP_SUMMARY"
