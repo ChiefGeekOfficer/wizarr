@@ -41,8 +41,8 @@
                     hx-post="/invite/table?delete_id={{ invitation.id }}"
                     hx-include="#invite_server_filter,#invite_page"
                     hx-target="#invite_table"
-                    hx-swap="outerHTML swap:0.5s"
-                    hx-on::after-request="closeInviteModal()"
+                    hx-swap="outerHTML"
+                    hx-on::after-request="if (event.detail.successful) closeInviteModal()"
                     class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg">
               {{ _("Delete") }}
             </button>

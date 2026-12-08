@@ -261,13 +261,5 @@
                 updateInviteCardSelection();
             }
         });
-
-        // Fade out on delete before htmx swap
-        document.addEventListener("htmx:beforeRequest", function(evt) {
-            if (evt.target.hasAttribute('hx-post') && evt.target.getAttribute('hx-post').includes('delete_id=')) {
-                const card = evt.target.closest(".animate__animated");
-                if (card) card.classList.add("animate__fadeOut");
-            }
-        });
     }
 </script>
