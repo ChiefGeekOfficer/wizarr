@@ -13,8 +13,8 @@
         {% endfor %}
         {% if needs_details %}
           <h2 class="mb-3 text-xl font-semibold">{{ _("Set up your accounts") }}</h2>
-          <p class="mb-5 text-sm text-gray-600 dark:text-gray-300">{{ _("First, choose a local username and password for this server. Keep this local password even when using Emby Connect.") }}</p>
-          <form method="post" class="space-y-4">
+          <p class="mb-5 text-sm text-gray-600 dark:text-gray-300">{{ _("Choose a local username and password to protect direct access to this server. Emby recommends keeping this password as a backup. You will use your separate Emby Connect account for TV sign-in.") }}</p>
+          <form method="post" class="space-y-4" data-connect-submit>
             {{ form.hidden_tag() }}
             {{ form.code(type="hidden") }}
             {% for field in [form.username, form.email, form.password, form.confirm_password] %}
@@ -39,7 +39,12 @@
               <span>{{ _(form.confirm_connect_email.label.text) }}</span>
             </label>
             <button class="w-full rounded-lg bg-green-700 px-4 py-3 font-semibold text-white"
-                    type="submit">{{ _("Create local account and link Connect") }}</button>
+                    type="submit"
+                    data-busy-label="{{ _('Setting up your account…') }}">{{ _("Create local account and link Connect") }}</button>
+            <p hidden
+               data-submit-status
+               role="status"
+               class="text-sm">{{ _("Contacting Emby. Please keep this page open while setup finishes.") }}</p>
           </form>
           {% if not attempt %}
             <script>
@@ -85,12 +90,15 @@
    target="_blank"
    rel="noopener noreferrer">{{ _("Open Emby Connect signup / sign-in") }}</a></p>
           {% if attempt.state not in ["support", "creating"] %}
-            <form method="post" class="mt-6">
+            <p class="mt-5 text-sm text-gray-600 dark:text-gray-300">{{ _("Checks are manual, not automatic. After finishing signup or email confirmation with Emby, return here and press the button below. Waiting on this page will not check or resend an email.") }}</p>
+            <form method="post" class="mt-6" data-connect-submit>
               {{ form.hidden_tag() }}
               <button type="submit"
+                      data-busy-label="{{ _('Checking your link…') if attempt.state == 'pending' else _('Retrying setup…') }}"
                       class="w-full rounded-lg bg-green-700 px-4 py-3 font-semibold text-white">
                 {% if attempt.state == "pending" %}{{ _("I've confirmed the email — check link") }}{% else %}{{ _("Retry setup / linking") }}{% endif %}
               </button>
+              <p hidden data-submit-status role="status" class="mt-3 text-sm">{{ _("Contacting Emby. Please keep this page open; the result will appear when the request finishes.") }}</p>
             </form>
           {% endif %}
           <p class="mt-5 text-sm text-gray-500 dark:text-gray-400">{{ _("Keep this invitation open in the same browser. Need help? Contact the person who invited you. Setup reference:") }} EC-{{ attempt.id }}</p>
@@ -98,4 +106,5 @@
       </div>
     </div>
   </main>
+  <script src="{{ url_for('static', filename='js/emby-connect.js', v=app_version) }}"></script>
 {% endblock main %}

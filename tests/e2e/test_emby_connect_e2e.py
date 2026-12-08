@@ -10,7 +10,7 @@ from werkzeug.serving import make_server
 
 from app.extensions import db
 from app.models import Invitation
-from tests.test_emby_connect import setup_connect  # noqa: F401 - shared fixture
+from tests.test_emby_connect import PATH, PAYLOAD, UID, setup_connect  # noqa: F401 - shared fixture
 
 
 @pytest.fixture
@@ -85,3 +85,55 @@ def test_phone_local_only_keeps_normal_form(page, connect_server):
     ).to_be_visible()
     assert page.locator('input[name="connect_email"]').count() == 0
     _screenshot(page, "emby-local-only-mobile")
+
+
+def test_pending_check_is_manual_and_shows_busy_feedback(page, connect_server):
+    url, (_inv, fake) = connect_server
+    fake.result["IsPending"] = True
+    fake.pending = [{"UnknownPendingEntry": True}]
+    page.goto(f"{url}{PATH}")
+    page.request.post(f"{url}{PATH}", form=PAYLOAD)
+    page.reload()
+    expect(
+        page.get_by_text("Checks are manual, not automatic.", exact=False)
+    ).to_be_visible()
+    before = len(fake.calls)
+    page.clock.install()
+    page.clock.fast_forward(120_000)
+    assert len(fake.calls) == before  # Waiting does not call Emby or resend mail.
+
+    # Pause navigation after the app's submit handler so its feedback is visible.
+    page.evaluate("""document.querySelector('form').addEventListener('submit',
+        event => event.preventDefault(), {once: true})""")
+    button = page.get_by_role("button", name="I've confirmed the email — check link")
+    button.click(no_wait_after=True)
+    # Inspect the feedback before allowing the real document submission.
+    assert page.evaluate("document.querySelector('button[type=submit]').disabled")
+    assert (
+        page.evaluate("document.querySelector('button[type=submit]').textContent")
+        == "Checking your link…"
+    )
+    assert (
+        page.evaluate("document.querySelector('[data-submit-status]').hidden") is False
+    )
+    assert (
+        page.evaluate(
+            "document.querySelector('[data-connect-submit]').getAttribute('aria-busy')"
+        )
+        == "true"
+    )
+    fake.pending = []
+    page.evaluate("document.querySelector('form').submit()")
+    expect(page.get_by_role("heading", name="Connect link verified")).to_be_visible()
+    assert fake.count("/Users/New") == 1
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 1
+
+
+def test_invalid_details_do_not_disable_submit(page, connect_server):
+    url, _ = connect_server
+    page.goto(f"{url}{PATH}")
+    page.get_by_role("button", name="Create local account and link Connect").click()
+    expect(
+        page.get_by_role("button", name="Create local account and link Connect")
+    ).to_be_enabled()
+    expect(page.locator("[data-submit-status]")).to_be_hidden()

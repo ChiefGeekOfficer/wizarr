@@ -32,7 +32,9 @@ work; Connect discovers the server but is not a relay, tunnel, or firewall fix.
 ## Phone-to-TV journey
 
 1. Open the Wizarr invitation on a phone. Enter a local username, contact email,
-   and local password. Retain that local password as Emby recommends.
+   and local password. Retain that local password as Emby recommends: it protects
+   direct server access and provides a fallback. TV Connect/PIN sign-in uses the
+   separate Connect account, not this local password.
 2. Confirm the **Emby Connect email**. Wizarr prefills a previously entered email,
    but the invitee can correct it before starting. It can differ from the contact
    email. An explicit checkbox confirms which separate account will be linked.
@@ -46,6 +48,9 @@ work; Connect discovers the server but is not a relay, tunnel, or firewall fix.
    linking here. If it returns `IsPending`, accept the account-link confirmation
    email and press **I've confirmed the email — check link**. These can be separate
    emails. Check spam. Signup is never described as automatically completed.
+   **Checks are manual:** there is no background polling or countdown. The button
+   shows a busy message while contacting Emby and is disabled to prevent duplicate
+   submissions. Waiting on the page does not check status or resend an email.
 6. Only after verification does Wizarr complete the invitation and show the TV
    instructions. On **each TV**, open Emby, choose Connect/PIN sign-in, visit the
    address displayed by that TV on the phone (usually `https://emby.media/pin`),

@@ -98,10 +98,16 @@
             textarea.style.position = 'fixed';
             textarea.style.opacity = '0';
             textarea.style.left = '-9999px';
-            document.body.appendChild(textarea);
+            // showModal() makes everything outside the dialog inert. The
+            // fallback must live inside it to receive focus and selection.
+            const previouslyFocused = document.activeElement;
+            const container = previouslyFocused?.closest('dialog[open]')
+                || document.querySelector('dialog:modal') || document.body;
+            container.appendChild(textarea);
 
             try {
                 // Select and copy the text
+                textarea.focus({preventScroll: true});
                 textarea.select();
                 textarea.setSelectionRange(0, 99999); // For mobile devices
 
@@ -119,7 +125,8 @@
                 // Last resort: show alert with text to copy manually
                 alert('Please copy this link manually:\n\n' + text);
             } finally {
-                document.body.removeChild(textarea);
+                textarea.remove();
+                previouslyFocused?.focus({preventScroll: true});
             }
         }
     </script>
