@@ -99,6 +99,8 @@ class Invitation(db.Model):
     email_error = db.Column(db.String(255), nullable=True)
     # Snapshot at creation: NULL/old invitations always mean local-only.
     emby_account_mode = db.Column(db.String(16), nullable=True, default="local")
+    # Per-server snapshot for new invitations. NULL keeps legacy Emby policy.
+    emby_lan_visibility = db.Column(db.JSON, nullable=True)
     used = db.Column(db.Boolean, default=False, nullable=False)
     used_at = db.Column(db.DateTime, nullable=True)
     created = db.Column(db.DateTime, default=lambda: datetime.now(UTC), nullable=False)
@@ -580,6 +582,9 @@ class MediaServer(db.Model):
     # Jellyfin only: hide the users that Wizarr creates from the login screens.
     # Jellyfin hides new users by default, so True keeps that behaviour.
     hide_users_from_login = db.Column(db.Boolean, default=True, nullable=False)
+    emby_hide_users_from_lan = db.Column(
+        db.Boolean, default=True, server_default=db.true(), nullable=False
+    )
 
     # Whether the connection credentials were validated successfully
     verified = db.Column(db.Boolean, default=False, nullable=False)

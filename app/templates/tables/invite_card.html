@@ -129,7 +129,13 @@
             </div>
             {% if invite.display_servers|selectattr("server_type", "equalto", "emby")|list %}
               <div>
-                <dt class="font-medium">{{ _("Emby account mode") }}</dt>
+                <dt class="font-medium">{{ _("Emby LAN login visibility") }}</dt>
+                <dd class="mt-1">
+                  {% for emby_server in invite.display_servers|selectattr("server_type", "equalto", "emby") %}
+                    <div>{{ emby_server.name }}: {% if invite.emby_lan_visibility is none %}{{ _("Legacy — Emby defaults unchanged") }}{% elif invite.emby_lan_visibility.get(emby_server.id|string) is sameas true %}{{ _("Hidden") }}{% elif invite.emby_lan_visibility.get(emby_server.id|string) is sameas false %}{{ _("Visible") }}{% else %}{{ _("Needs review") }}{% endif %}</div>
+                  {% endfor %}
+                </dd>
+                <dt class="font-medium mt-2">{{ _("Emby account mode") }}</dt>
                 <dd class="mt-1">
                   {{ {'optional': _("Let the invitee choose"), 'connect': _('Emby Connect')}.get(invite.emby_account_mode, _('Local only')) }}
                 </dd>

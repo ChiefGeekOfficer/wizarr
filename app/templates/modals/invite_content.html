@@ -255,6 +255,21 @@
                     {% if config.EMBY_ACCOUNT_MODE_DEFAULT == 'connect' %}selected{% endif %}>{{ _("Emby Connect") }}</option>
           </select>
           <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ _("Emby Connect uses a separate account for TV/PIN sign-in. Select one Emby server and disable LDAP. Other server types ignore this option.") }}</p>
+          <label for="emby_hide_from_lan" class="{{ label_class }} mt-4">{{ _("Emby LAN login visibility") }}</label>
+          <select id="emby_hide_from_lan"
+                  name="emby_hide_from_lan"
+                  class="{{ field_class }}">
+            <option value="default">{{ _("Use each Emby server's default") }}</option>
+            <option value="hide">{{ _("Hidden on the LAN") }}</option>
+            <option value="show">{{ _("Visible on the LAN — household user") }}</option>
+          </select>
+          <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">{{ _("Hides the account from local login lists without disabling sign-in or Emby Connect. Remote visibility is unchanged. This choice is saved with the invitation.") }}</p>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            {{ _("Server defaults") }}:
+            {% for emby_server in servers|selectattr("server_type", "equalto", "emby") %}
+              {{ emby_server.name }} — {{ _("Hidden") if emby_server.emby_hide_users_from_lan else _("Visible") }}{% if not loop.last %};{% endif %}
+            {% endfor %}
+          </p>
         </div>
       {% endif %}
       <div class="border-t border-gray-200 pt-4 dark:border-gray-700">

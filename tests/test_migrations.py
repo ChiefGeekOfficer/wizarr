@@ -828,3 +828,115 @@ def test_user_server_invite_migration_preserves_existing_data(migration_app, tem
             ).all() == [("action-81", None, 81)]
             assert not conn.execute(text("PRAGMA foreign_key_check")).all()
         engine.dispose()
+
+
+def test_emby_lan_visibility_migration_preserves_existing_invites_users_and_grants(
+    migration_app, temp_db
+):
+    """Only future invitations adopt the hidden default; old grants survive rollback."""
+    with migration_app.app_context():
+        upgrade(revision="20261208_user_server_invites")
+        engine = create_engine(temp_db)
+        with engine.begin() as conn:
+            conn.execute(
+                text("""
+                INSERT INTO media_server
+                    (id, name, server_type, url, api_key, verified, created_at,
+                     allow_downloads, allow_live_tv, allow_mobile_uploads, hide_users_from_login)
+                VALUES (91, 'Existing Emby', 'emby', 'http://emby.invalid', 'test', 1,
+                        '2026-12-08', 0, 0, 0, 0),
+                       (92, 'Existing Jellyfin', 'jellyfin', 'http://jf.invalid', 'test', 1,
+                        '2026-12-08', 0, 0, 0, 0)
+            """)
+            )
+            conn.execute(
+                text("""
+                INSERT INTO "user" (id, token, username, code, server_id, is_disabled, is_ldap_user)
+                VALUES (91, 'exact-remote-id', 'household', 'LEGACY91', 91, 0, 0)
+            """)
+            )
+            conn.execute(
+                text("""
+                INSERT INTO invitation (id, code, used, created, emby_account_mode, source_user_id, source_invite_key)
+                VALUES (91, 'LEGACY91', 0, '2026-12-08', 'optional', 91, '91:91')
+            """)
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invitation_server (invite_id, server_id, used) VALUES (91, 91, 0)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO library (id, name, external_id, enabled, server_id) VALUES (91, 'Movies', 'movies-91', 1, 91)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invite_library (invite_id, library_id) VALUES (91, 91)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invitation_source_action (request_key, invitation_id, source_user_id) VALUES ('action-91', 91, 91)"
+                )
+            )
+            queries = [
+                text(
+                    "SELECT id, code, used, created, emby_account_mode, source_user_id, source_invite_key FROM invitation"
+                ),
+                text("SELECT id, server_type, hide_users_from_login FROM media_server"),
+                text('SELECT * FROM "user"'),
+                text("SELECT * FROM invitation_server"),
+                text("SELECT * FROM invite_library"),
+                text("SELECT * FROM invitation_source_action"),
+            ]
+            expected = [conn.execute(query).all() for query in queries]
+
+        def preserved():
+            with engine.connect() as conn:
+                for query, rows in zip(queries, expected, strict=True):
+                    assert conn.execute(query).all() == rows
+                assert not conn.execute(text("PRAGMA foreign_key_check")).all()
+
+        upgrade(revision="20261208_emby_lan_visibility")
+        preserved()
+        with engine.begin() as conn:
+            assert conn.execute(
+                text("SELECT emby_hide_users_from_lan FROM media_server ORDER BY id")
+            ).all() == [(1,), (1,)]
+            assert (
+                conn.execute(
+                    text("SELECT emby_lan_visibility FROM invitation")
+                ).scalar_one()
+                is None
+            )
+            conn.execute(
+                text("UPDATE media_server SET emby_hide_users_from_lan=0 WHERE id=91")
+            )
+            conn.execute(
+                text("UPDATE invitation SET emby_lan_visibility=:snapshot WHERE id=91"),
+                {"snapshot": '{"91":false}'},
+            )
+        preserved()
+        downgrade(revision="20261208_user_server_invites")
+        preserved()
+        with engine.connect() as conn:
+            server_columns = {
+                row[1] for row in conn.execute(text("PRAGMA table_info(media_server)"))
+            }
+            invite_columns = {
+                row[1] for row in conn.execute(text("PRAGMA table_info(invitation)"))
+            }
+            assert "emby_hide_users_from_lan" not in server_columns
+            assert "emby_lan_visibility" not in invite_columns
+        upgrade(revision="20261208_emby_lan_visibility")
+        preserved()
+        with engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text("SELECT emby_lan_visibility FROM invitation")
+                ).scalar_one()
+                is None
+            )
+        engine.dispose()

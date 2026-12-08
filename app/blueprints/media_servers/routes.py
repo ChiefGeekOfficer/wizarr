@@ -104,6 +104,10 @@ def list_servers():
 def create_server():
     if request.method == "POST":
         data = request.form.to_dict()
+        if data.get("server_type") == "emby" and data.get(
+            "emby_hide_users_from_lan", "true"
+        ) not in ("true", "false"):
+            return "Choose a valid Emby LAN visibility default.", 400
 
         # --- RomM: derive API key from credentials ------------------
         if data.get("server_type") == "romm":
@@ -143,6 +147,10 @@ def create_server():
         server.allow_downloads = bool(data.get("allow_downloads"))
         server.allow_live_tv = bool(data.get("allow_live_tv"))
         server.hide_users_from_login = bool(data.get("hide_users_from_login"))
+        if server.server_type == "emby":
+            server.emby_hide_users_from_lan = (
+                data.get("emby_hide_users_from_lan", "true") == "true"
+            )
         server.verified = True
         db.session.add(server)
         db.session.flush()
@@ -207,6 +215,10 @@ def edit_server(server_id):
     server = MediaServer.query.get_or_404(server_id)
     if request.method == "POST":
         data = request.form.to_dict()
+        if data.get("server_type") == "emby" and data.get(
+            "emby_hide_users_from_lan", "true"
+        ) not in ("true", "false"):
+            return "Choose a valid Emby LAN visibility default.", 400
 
         if data.get("server_type") == "romm":
             username = data.get("server_username", "").strip()
@@ -244,6 +256,8 @@ def edit_server(server_id):
         server.allow_downloads = bool(data.get("allow_downloads"))
         server.allow_live_tv = bool(data.get("allow_live_tv"))
         server.hide_users_from_login = bool(data.get("hide_users_from_login"))
+        if server.server_type == "emby" and "emby_hide_users_from_lan" in data:
+            server.emby_hide_users_from_lan = data["emby_hide_users_from_lan"] == "true"
         # update libraries
         chosen = request.form.getlist("libraries")
         if chosen or request.form.getlist("available_libraries"):

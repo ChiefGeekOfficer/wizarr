@@ -116,6 +116,7 @@
                   <span class="ms-3 text-sm font-medium text-gray-900 dark:text-gray-300">Allow Mobile Uploads</span>
                 </label>
               </div>
+              {% include "partials/emby_server_visibility.html" %}
               <div id="hide-users-from-login-option" class="mt-2">
                 <label class="inline-flex items-center cursor-pointer">
                   <input id="hide_users_from_login"
@@ -223,6 +224,10 @@
             allowMobileUploadsOption.style.display = ['plex', 'emby'].includes(type) ? 'block' : 'none';
         }
 
+        const embyLanOption = document.getElementById('emby-lan-visibility-option');
+        if (embyLanOption) {
+            embyLanOption.style.display = type === 'emby' ? 'block' : 'none';
+        }
         // Show "Hide new users from login screens" for Jellyfin only
         const hideUsersOption = document.getElementById('hide-users-from-login-option');
         if (hideUsersOption) {

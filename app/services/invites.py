@@ -126,6 +126,19 @@ def create_invite(
 
     emby_servers = [s for s in servers if s.server_type == "emby"]
     mode = "local"
+    emby_lan_visibility = None
+    if emby_servers:
+        visibility = form.get("emby_hide_from_lan") or "default"
+        if visibility not in ("default", "hide", "show"):
+            raise ValueError("Choose a valid Emby LAN visibility option.")
+        emby_lan_visibility = {
+            str(server.id): (
+                bool(server.emby_hide_users_from_lan)
+                if visibility == "default"
+                else visibility == "hide"
+            )
+            for server in emby_servers
+        }
     if emby_servers:
         mode = form.get("emby_account_mode") or current_app.config.get(
             "EMBY_ACCOUNT_MODE_DEFAULT", "optional"
@@ -187,6 +200,7 @@ def create_invite(
     invite = Invitation(
         code=code,
         emby_account_mode=mode,
+        emby_lan_visibility=emby_lan_visibility,
         recipient_name=recipient_name or None,
         recipient_email=recipient_email or None,
         private_note=private_note or None,

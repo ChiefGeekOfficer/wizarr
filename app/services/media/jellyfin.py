@@ -38,7 +38,7 @@ def login_screen_policy(server: MediaServer | None) -> dict[str, bool]:
     Only Jellyfin servers use the option. Jellyfin hides new users by default,
     and the option keeps that unless the admin turns it off. Emby has three
     flags (IsHidden, IsHiddenRemotely and IsHiddenFromUnusedDevices) with other
-    defaults, so Wizarr keeps the Emby defaults.
+    defaults; its client applies its separate invitation visibility snapshot.
     """
     if server is None or server.server_type != "jellyfin":
         return {}
@@ -583,6 +583,9 @@ class JellyfinClient(RestApiMixin):
         current.update(policy_patch)
         self.set_policy(user_id, current)
 
+    def invitation_login_policy(self, inv: Invitation) -> dict[str, bool]:  # noqa: ARG002
+        return login_screen_policy(getattr(self, "server_row", None))
+
     def configure_invited_user(self, user_id: str, inv: Invitation) -> None:
         """Apply the normal invitation library and permission policy by exact ID."""
         server_id = self.server_id
@@ -627,7 +630,7 @@ class JellyfinClient(RestApiMixin):
         current_policy = self.get(f"/Users/{user_id}").json().get("Policy", {})
         current_policy["EnableContentDownloading"] = allow_downloads
         current_policy["EnableLiveTvAccess"] = allow_live_tv
-        current_policy.update(login_screen_policy(getattr(self, "server_row", None)))
+        current_policy.update(self.invitation_login_policy(inv))
 
         # Apply Jellyfin max active sessions setting
         max_sessions = getattr(inv, "max_active_sessions", None)

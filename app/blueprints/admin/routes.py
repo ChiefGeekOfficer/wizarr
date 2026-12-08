@@ -1847,3 +1847,36 @@ def sync_users():
 @login_required
 def activity():
     return redirect(url_for("activity.activity_dashboard"))
+
+
+@admin_bp.route("/user/<int:db_id>/emby-lan-visibility", methods=["GET", "POST"])
+@login_required
+@limiter.limit("30 per minute", methods=["POST"])
+def emby_lan_visibility(db_id: int):
+    """Read back the exact Emby account before claiming a visibility change."""
+    from app.services.emby_visibility import EmbyVisibilityError, visibility
+
+    user = db.get_or_404(User, db_id)
+    if not user.server or user.server.server_type != "emby":
+        abort(400)
+    hidden = None
+    error = None
+    saved = False
+    try:
+        desired = None
+        if request.method == "POST":
+            value = request.form.get("hidden")
+            if value not in ("true", "false"):
+                raise EmbyVisibilityError("Choose Hidden or Visible before saving.")
+            desired = value == "true"
+        hidden = visibility(user, desired)
+        saved = request.method == "POST"
+    except EmbyVisibilityError as exc:
+        error = str(exc)
+    return render_template(
+        "admin/emby_lan_visibility.html",
+        visibility_user=user,
+        hidden=hidden,
+        visibility_error=error,
+        visibility_saved=saved,
+    )

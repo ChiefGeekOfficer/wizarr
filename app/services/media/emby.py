@@ -23,6 +23,38 @@ log = structlog.get_logger(__name__)
 class EmbyClient(JellyfinClient):
     """Wrapper around the Emby REST API using credentials from Settings."""
 
+    def invitation_login_policy(self, inv: Invitation) -> dict[str, bool]:
+        snapshot = getattr(inv, "emby_lan_visibility", None)
+        if snapshot is None:
+            return {}  # Existing invitations keep Emby's original policy.
+        hidden = (
+            snapshot.get(str(self.server_id)) if isinstance(snapshot, dict) else None
+        )
+        if type(hidden) is not bool:
+            raise ValueError(
+                "The invitation's Emby LAN visibility needs administrator review."
+            )
+        return {"IsHidden": hidden}
+
+    def configure_invited_user(self, user_id: str, inv: Invitation) -> None:
+        visibility = self.invitation_login_policy(inv)
+        super().configure_invited_user(user_id, inv)
+        if visibility:
+            try:
+                user = self.get(f"/Users/{user_id}").json()
+                confirmed = (
+                    isinstance(user, dict)
+                    and str(user.get("Id", "")) == str(user_id)
+                    and isinstance(user.get("Policy"), dict)
+                    and user["Policy"].get("IsHidden") is visibility["IsHidden"]
+                )
+            except Exception:
+                confirmed = False
+            if not confirmed:
+                raise ValueError(
+                    "Emby did not confirm the new user's LAN visibility. Ask the administrator to check this account before retrying."
+                )
+
     @classmethod
     def check_connection(cls, url: str, token: str) -> tuple[bool, str]:
         from app.services.servers import check_emby
