@@ -188,3 +188,58 @@ def test_optional_animated_acceptance_choice_and_completion(
         _screenshot(page, "emby-optional-local-complete-mobile")
     assert fake.count("/Users/New") == 1
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+@pytest.mark.parametrize(
+    ("width", "font_size", "animated"),
+    [(1440, 16, True), (1024, 24, True), (390, 16, True), (1440, 16, False)],
+    ids=["desktop", "large-text", "phone", "without-animation-library"],
+)
+def test_optional_form_button_fits_and_reaches_connect_choice(
+    page, connect_server, width, font_size, animated
+):
+    url, (inv, fake) = connect_server
+    inv.emby_account_mode = "optional"
+    db.session.commit()
+    page.set_viewport_size({"width": width, "height": 740})
+    if not animated:
+        page.route("**/vendor/anime.min.js*", lambda route: route.abort())
+    page.goto(f"{url}/j/CONNECT1")
+    page.add_style_tag(content=f"html {{ font-size: {font_size}px; }}")
+    page.locator("#accept-invite-btn").click()
+    for field in page.locator("#form-screen .form-field").all():
+        expect(field).to_have_css("opacity", "1")
+
+    def assert_button_fits():
+        # Playwright's visible assertion allows partially clipped elements.
+        # Check the full button and hit-test its bottom edge after scrolling.
+        button = page.locator("#submit-btn")
+        button.scroll_into_view_if_needed()
+        assert button.evaluate("""button => {
+            const b = button.getBoundingClientRect();
+            const card = document.getElementById('card-container').getBoundingClientRect();
+            const bottom = document.elementFromPoint(b.x + b.width / 2, b.bottom - 4);
+            return b.bottom <= card.bottom - 8 && button.contains(bottom);
+        }"""), (
+            "The full Create Account button must fit inside the card and be clickable"
+        )
+        assert page.evaluate(
+            "document.documentElement.scrollWidth <= window.innerWidth"
+        )
+
+    if width == 1440 and animated:
+        _screenshot(page, "emby-optional-account-desktop")
+    assert_button_fits()
+    page.locator("#username").fill(PAYLOAD["username"])
+    page.locator("#email").fill(PAYLOAD["email"])
+    page.locator("#password").fill(PAYLOAD["password"])
+    page.locator("#confirm_password").fill("Different123")
+    page.locator("#submit-btn").click()
+    expect(page.get_by_text("Passwords must match.", exact=True)).to_be_visible()
+    assert_button_fits()  # The server-rendered error form must also grow.
+    page.locator("#password").fill(PAYLOAD["password"])
+    page.locator("#confirm_password").fill(PAYLOAD["password"])
+    page.locator("#submit-btn").click()
+    expect(page.get_by_role("button", name="Yes, set up Emby Connect")).to_be_visible()
+    assert fake.count("/Users/New") == 1
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 0

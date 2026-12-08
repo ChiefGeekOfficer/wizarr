@@ -21,7 +21,7 @@
       }
   </style>
   <section id="invite-section"
-           class="min-h-screen bg-gradient-to-br from-gray-100 via-primary/10 to-white dark:from-slate-900 dark:via-primary/20 dark:to-slate-900 relative overflow-x-hidden overflow-y-auto lg:overflow-hidden">
+           class="min-h-screen bg-gradient-to-br from-gray-100 via-primary/10 to-white dark:from-slate-900 dark:via-primary/20 dark:to-slate-900 relative overflow-x-hidden overflow-y-auto">
     <!-- Animated background elements -->
     <div class="absolute inset-0 overflow-hidden">
       <div class="absolute -top-40 -right-80 w-80 h-80 bg-primary/60 rounded-full mix-blend-multiply filter blur-xl opacity-40 animate-blob">
@@ -36,7 +36,7 @@
     </div>
     <!-- Shimmer particles background -->
     <div class="shimmer-particles" id="shimmer-container"></div>
-    <div class="relative flex flex-col items-center justify-center px-6 mx-auto min-h-screen lg:py-0">
+    <div class="relative flex flex-col items-center justify-center px-6 py-6 mx-auto min-h-screen">
       <!-- Header - always visible -->
       <div class="text-center mb-4 md:mb-8 transition-all duration-500 ease-out"
            id="page-header">
@@ -58,7 +58,7 @@
       <!-- Main Card Container -->
       <div class="w-full {{ 'max-w-lg' if show_form_on_load else 'max-w-md' }} transition-all duration-700 ease-out"
            id="main-container">
-        <div class="relative bg-white/90 dark:bg-gray-800/40 backdrop-blur-xl rounded-2xl shadow-xl dark:shadow-2xl border border-gray-200 dark:border-gray-700/50 transition-all duration-700 ease-out {{ 'h-auto min-h-[520px] md:h-[520px]' if show_form_on_load else 'h-[400px]' }}"
+        <div class="relative bg-white/90 dark:bg-gray-800/40 backdrop-blur-xl rounded-2xl shadow-xl dark:shadow-2xl border border-gray-200 dark:border-gray-700/50 transition-all duration-700 ease-out {{ 'h-auto' if show_form_on_load else 'h-[400px]' }}"
              id="card-container"
              style="overflow: {{ 'visible' if show_form_on_load else 'hidden' }}">
           <!-- Welcome Screen -->
@@ -83,7 +83,7 @@
             </button>
           </div>
           <!-- Account Creation Form (initially hidden) -->
-          <div class="h-full flex flex-col transition-all duration-500 ease-out {{ 'relative opacity-100 pointer-events-auto overflow-visible' if show_form_on_load else 'opacity-0 pointer-events-none absolute inset-0 overflow-hidden hidden' }}"
+          <div class="flex flex-col transition-all duration-500 ease-out {{ 'relative opacity-100 pointer-events-auto overflow-visible' if show_form_on_load else 'opacity-0 pointer-events-none absolute inset-0 overflow-hidden hidden' }}"
                id="form-screen">
             <div class="text-center relative py-4 px-6 flex-shrink-0">
               <button id="back-btn"
@@ -96,7 +96,7 @@
               {% if server_type == "emby" %}
                 <p class="text-sm text-gray-600 dark:text-gray-300">{% if optional_connect %}{{ _("Create your local account first. Next, choose whether to add Emby Connect for easier TV sign-in.") }}{% else %}{{ _("Local only — create a username and password for this Emby server.") }}{% endif %}</p>
               {% endif %}
-              <p class="text-gray-600 dark:text-gray-400 text-xs md:text-sm">{{ _("Set up your magical account") }}</p>
+              {% if not optional_connect %}<p class="text-gray-600 dark:text-gray-400 text-xs md:text-sm">{{ _("Set up your magical account") }}</p>{% endif %}
             </div>
             <!-- Form container with error and form content -->
             <div class="flex-1 flex flex-col justify-center px-6 pb-4">
@@ -195,7 +195,7 @@
                         class="w-full py-3 px-4 text-white font-semibold text-sm bg-gradient-to-r from-primary to-primary_hover hover:from-primary_hover hover:to-primary rounded-lg transition-all duration-200 transform hover:scale-[1.02] focus:ring-4 focus:ring-primary/30 focus:outline-none shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed form-field"
                         data-field="6"
                         style="{{ form_field_style }}">
-                  <span id="btn-text">{{ _("Create Account") }}</span>
+                  <span id="btn-text">{% if optional_connect %}{{ _("Create account → choose Connect") }}{% else %}{{ _("Create Account") }}{% endif %}</span>
                   <span id="btn-loading" class="hidden">
                     <svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-white inline"
                          xmlns="http://www.w3.org/2000/svg"
@@ -486,6 +486,17 @@
           // Initialize background shimmer particles
           createShimmerParticles();
 
+          // Once expanded, normal document flow handles wrapping, validation
+          // errors, viewport changes and larger text without clipping controls.
+          function fitExpandedForm() {
+              cardContainer.style.height = 'auto';
+              cardContainer.style.minHeight = '';
+              cardContainer.style.overflow = 'visible';
+              formScreen.style.position = 'relative';
+              formScreen.style.height = 'auto';
+              formScreen.style.overflow = 'visible';
+          }
+
           function revealFormWithoutAnimation() {
               const isMobile = window.innerWidth < 768;
               formScreen.classList.remove('hidden');
@@ -493,9 +504,7 @@
               formScreen.style.pointerEvents = 'auto';
               welcomeScreen.style.display = 'none';
               mainContainer.style.maxWidth = isMobile ? '100%' : '32rem';
-              cardContainer.style.height = isMobile ? 'auto' : '520px';
-              cardContainer.style.minHeight = isMobile ? `${formScreen.scrollHeight + 48}px` : '';
-              cardContainer.style.overflow = isMobile ? 'visible' : 'hidden';
+              fitExpandedForm();
               if (isMobile) {
                   layoutWrapper.style.justifyContent = 'flex-start';
                   layoutWrapper.style.paddingTop = '3rem';
@@ -525,7 +534,6 @@
                   }
 
                   const isMobile = window.innerWidth < 768;
-                  let mobileCardHeight = null;
 
                   // Mobile: Hide header and footer when form appears
                   if (isMobile) {
@@ -547,9 +555,7 @@
                   formScreen.style.opacity = '0';
                   formScreen.style.pointerEvents = 'none';
 
-                  if (isMobile) {
-                      mobileCardHeight = Math.max(formScreen.scrollHeight + 48, cardContainer.offsetHeight);
-                  }
+                  const expandedHeight = Math.max(formScreen.scrollHeight + 32, cardContainer.offsetHeight);
 
                   // Step 2: Create timeline animation with Anime.js
                   const timeline = anime.createTimeline({
@@ -568,7 +574,7 @@
 
                   // Container height expansion
                   timeline.add(cardContainer, {
-                      height: isMobile ? `${mobileCardHeight}px` : '520px',
+                      height: `${expandedHeight}px`,
                       duration: 800,
                       ease: 'cubicBezier(0.25, 0.46, 0.45, 0.94)'
                   }, 0);
@@ -613,14 +619,8 @@
                           if (firstInput) firstInput.focus();
                       }, formFields.length * 80 + 150);
 
+                      fitExpandedForm();
                       if (isMobile) {
-                          cardContainer.style.height = 'auto';
-                          cardContainer.style.minHeight = `${mobileCardHeight}px`;
-                          cardContainer.style.overflow = 'visible';
-                          formScreen.style.position = 'relative';
-                          formScreen.style.height = 'auto';
-                          formScreen.style.overflow = 'visible';
-
                           requestAnimationFrame(() => {
                               cardContainer.scrollIntoView({
                                   behavior: 'smooth',
