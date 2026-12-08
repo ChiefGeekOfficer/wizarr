@@ -71,7 +71,7 @@ jobs:
             ${{ steps.image.outputs.name }}:emby-connect-dev
             ${{ steps.image.outputs.commit_tag }}
           build-args: |
-            APP_VERSION=emby-connect-${{ github.sha }}
+            APP_VERSION=dev
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -108,6 +108,8 @@ jobs:
           wait_healthy
           docker exec wizarr-connect-smoke /app/.venv/bin/python -c \
             'import sqlite3; c=sqlite3.connect("/data/database/database.db"); assert c.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261207_emby_connect"; assert c.execute("SELECT COUNT(*) FROM emby_connect_onboarding").fetchone()[0] == 0'
+          docker exec -e WIZARR_IMAGE_SMOKE=true wizarr-connect-smoke \
+            /app/.venv/bin/python /app/scripts/smoke_admin_onboarding.py
           docker restart wizarr-connect-smoke
           wait_healthy
           docker exec wizarr-connect-smoke test -s /data/database/secrets.json

@@ -34,8 +34,10 @@ Workflow: [Emby Connect development image](https://github.com/ChiefGeekOfficer/w
 - Runs on pushes to `codex/emby-connect-onboarding`; restricted to this fork and
   branch. Does not publish `latest`, upstream releases or deploy to Unraid.
 - Runs the full regression/browser suite, lint and Compose validation, builds
-  `linux/amd64`, and tests the real image's first boot, migration and restart with
-  a temporary volume before publishing.
+  `linux/amd64`, and tests the real image's first boot, migration, administrator
+  signup/CSRF/dashboard redirect and restart with a temporary volume before publishing.
+- Uses Wizarr's supported `APP_VERSION=dev` label. The exact source commit remains
+  available in the image's `org.opencontainers.image.revision` label and commit tag.
 - Uses GitHub's automatically supplied `GITHUB_TOKEN` with `packages: write`.
   No personal token or Unraid credentials are needed for the build.
 - Publishes `ghcr.io/chiefgeekofficer/wizarr:emby-connect-dev` and a full-commit tag.
@@ -70,6 +72,14 @@ and use Compose Up, subject to the database compatibility rules in the
 [migration/rollback guide](https://github.com/ChiefGeekOfficer/wizarr/blob/codex/emby-connect-onboarding/docs/using-wizarr/emby-connect.md#rollback).
 Do not automatically downgrade a migrated database or revert Connect invitations
 to older code. Stopping this separate test stack leaves existing Wizarr running.
+
+If you installed the initial `d4c3d006` image and hit a 500 after creating the
+administrator, pull the updated development image and recreate the container.
+The account was saved; keep the existing appdata and sign in normally. The original
+image supplied a custom version label that the update checker could not parse.
+As a temporary workaround on that image, set `APP_VERSION: dev` under the stack's
+`environment` section and use Compose Up. No database reset or migration is needed
+for this fix.
 
 Source references: [GitHub container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry),
 [Compose Manager](https://github.com/mstrhakr/compose_plugin).
