@@ -1,0 +1,783 @@
+"""Durable orchestration, invite boundaries and honest synchronization status."""
+
+import copy
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.models import Invitation, MediaServer, Settings, User, WatchStateLink
+from app.services import watchstate as service
+from app.services.watchstate_client import WatchStateError
+from app.services.watchstate_identity import BackendAccount
+from tests.test_watchstate_identity import MemoryWatchState
+
+SUCCESS_IMPORT = (
+    "Imported 'family' play states: 8 added, 2 updated, 0 failed (movies); "
+    "11 added, 3 updated, 0 failed (episodes)."
+)
+
+
+class FakeWatchState(MemoryWatchState):
+    def __init__(self, configs=None):
+        super().__init__(configs)
+        self.jobs = []
+        self.outputs = {}
+        self.patch_calls = []
+        self.lose_submit_response = False
+
+    def check_version(self):
+        return "1.11.1"
+
+    def update_sync(self, identity, name, *, import_enabled, export_enabled):
+        self.patch_calls.append((identity, name, import_enabled, export_enabled))
+        self.configs[identity][name]["import"]["enabled"] = import_enabled
+        self.configs[identity][name]["export"]["enabled"] = export_enabled
+
+    def commands(self):
+        return copy.deepcopy(self.jobs)
+
+    def start_command(self, command):
+        token = f"{len(self.jobs) + 1:064x}"
+        self.jobs.append(
+            {
+                "token": token,
+                "command": command,
+                "status": "queued",
+                "exit_code": None,
+                "outcome": None,
+                "created_at": datetime.now(UTC).isoformat(),
+            }
+        )
+        if self.lose_submit_response:
+            raise WatchStateError(
+                "connection", "Connection lost after accepting command"
+            )
+        return {"token": token}
+
+    def complete(self, output=SUCCESS_IMPORT, exit_code=0):
+        self.jobs[-1].update(
+            status="completed",
+            exit_code=exit_code,
+            outcome="success" if exit_code == 0 else "failure",
+        )
+        self.outputs[self.jobs[-1]["token"]] = output
+
+    def command_output(self, token):
+        return self.outputs[token]
+
+    def tasks(self):
+        return [
+            {
+                "name": "import",
+                "enabled": True,
+                "command": "state:import",
+                "args": "-v",
+                "timer": "*/5 * * * *",
+                "next_run": "2030-01-01T00:00:00Z",
+            },
+            {
+                "name": "export",
+                "enabled": True,
+                "command": "state:export",
+                "args": "-v",
+                "timer": "*/5 * * * *",
+                "next_run": "2030-01-01T00:00:00Z",
+            },
+        ]
+
+    def cancel_command(self, token):
+        job = next(job for job in self.jobs if job["token"] == token)
+        job.update(status="completed", outcome="cancelled", exit_code=130)
+
+
+@pytest.fixture
+def pair(session, monkeypatch):
+    plex_server = MediaServer(
+        name="Family Plex",
+        server_type="plex",
+        url="http://plex.invalid",
+        api_key="PLEX-ADMIN",
+    )
+    emby_server = MediaServer(
+        name="Family Emby",
+        server_type="emby",
+        url="http://emby.invalid",
+        api_key="EMBY-ADMIN",
+    )
+    source = User(
+        username="Family",
+        email="family@example.com",
+        token="PLEX-TOKEN",
+        code="original",
+        server=plex_server,
+    )
+    destination = User(
+        username="FamilyEmby",
+        email="family@example.com",
+        token="exact-emby-id",
+        code="new",
+        server=emby_server,
+    )
+    session.add_all([source, destination])
+    session.commit()
+    service.save_config(
+        {
+            "url": "http://watchstate.invalid",
+            "api_key": "WATCHSTATE-SECRET",
+            "enabled": "on",
+            "default_mode": "map",
+            "auto_invites": "on",
+        }
+    )
+    plex = BackendAccount("plex", "plex-uuid", "42", plex_server.url, "PLEX-CHILD")
+    emby = BackendAccount(
+        "emby", "emby-uuid", destination.token, emby_server.url, "EMBY-ADMIN"
+    )
+    fake = FakeWatchState(
+        {"family": {"plex_source": plex.payload(), "emby_target": emby.payload()}}
+    )
+    monkeypatch.setattr(service, "client", lambda: fake)
+    monkeypatch.setattr(
+        "app.services.watchstate_identity.resolve_accounts",
+        lambda *_args, **_kwargs: (plex, emby),
+    )
+    return source, destination, fake
+
+
+def refreshed(session, link):
+    session.expire_all()
+    return session.get(WatchStateLink, link.id)
+
+
+def test_api_key_is_encrypted_and_public_configuration_omits_it(pair):
+    stored = Settings.query.filter_by(key="watchstate_key").one().value
+    assert stored != "WATCHSTATE-SECRET"
+    assert "WATCHSTATE-SECRET" not in repr(service.config())
+    assert "key" not in service.config()
+
+
+def test_queue_deduplicates_repeated_actions_for_active_pair(pair):
+    source, destination, fake = pair
+    first = service.queue_pair(source, destination, "copy")
+    second = service.queue_pair(destination, source, "copy")
+    assert first.id == second.id
+    assert WatchStateLink.query.count() == 1
+    assert first.state == "queued"
+    assert fake.jobs == []
+
+
+def test_inspect_existing_mapping_preserves_all_remote_settings(app, session, pair):
+    source, destination, fake = pair
+    before = copy.deepcopy(fake.configs)
+    link = service.queue_pair(source, destination, "inspect")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "ready"
+    assert link.identity == "family"
+    assert link.plex_remote_id == "42"
+    assert link.emby_remote_id == "exact-emby-id"
+    assert fake.configs == before
+    assert fake.jobs == []
+
+
+def test_one_time_copy_runs_import_then_scoped_export_and_restores_flags(
+    app, session, pair
+):
+    source, destination, fake = pair
+    before = copy.deepcopy(fake.configs)
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "importing", link.message
+    assert (
+        fake.jobs[0]["command"]
+        == "state:import --user family --select-backend plex_source --force-full -v"
+    )
+    assert fake.configs["family"]["emby_target"]["export"]["enabled"] is False
+    fake.complete()
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "exporting", link.message
+    assert (
+        fake.jobs[1]["command"]
+        == "state:export --user family --select-backend emby_target --force-full -v"
+    )
+    fake.complete("Export process completed for family.")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "review"
+    assert "does not verify every item" in link.message
+    assert fake.configs == before
+
+
+def test_two_way_imports_both_histories_before_enabling_exports(app, session, pair):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "two_way")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "importing", link.message
+    assert (
+        "--select-backend plex_source --select-backend emby_target"
+        in fake.jobs[0]["command"]
+    )
+    for backend in fake.configs["family"].values():
+        assert backend["import"]["enabled"] is True
+        assert backend["export"]["enabled"] is False
+    fake.complete()
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "ready", link.message
+    assert link.mode == "two_way"
+    for backend in fake.configs["family"].values():
+        assert backend["import"]["enabled"] is True
+        assert backend["export"]["enabled"] is True
+
+
+def test_two_way_with_disabled_schedule_requires_review_instead_of_claiming_ready(
+    app, session, pair, monkeypatch
+):
+    source, destination, fake = pair
+    tasks = fake.tasks()
+    tasks[1]["enabled"] = False
+    monkeypatch.setattr(fake, "tasks", lambda: tasks)
+    link = service.queue_pair(source, destination, "two_way")
+    service.process_pending(app)
+    fake.complete()
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "review"
+    assert link.mode == "two_way"
+    assert "schedule" in link.message
+    assert "could not be confirmed" in link.message
+
+
+def test_disabled_user_can_still_pause_sync(app, session, pair):
+    source, destination, fake = pair
+    source.is_disabled = True
+    for backend in fake.configs["family"].values():
+        backend["import"]["enabled"] = True
+        backend["export"]["enabled"] = True
+    session.commit()
+    link = service.queue_pair(source, destination, "pause")
+    service.process_pending(app)
+    assert refreshed(session, link).state == "ready"
+    for backend in fake.configs["family"].values():
+        assert backend["import"]["enabled"] is False
+        assert backend["export"]["enabled"] is False
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "Command state:import is already running.",
+        "Imported 'family' play states: 8 added, 2 updated, 1 failed (movies); 11 added, 3 updated, 0 failed (episodes).",
+        "ERROR failed to fetch media state",
+    ],
+)
+def test_exit_zero_with_skipped_work_or_item_errors_never_starts_export(
+    app, session, pair, output
+):
+    source, destination, fake = pair
+    before = copy.deepcopy(fake.configs)
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    assert refreshed(session, link).state == "importing"
+    fake.complete(output)
+    service.process_pending(app)
+    assert refreshed(session, link).state in ("error", "review")
+    assert len(fake.jobs) == 1
+    assert fake.configs == before
+
+
+def test_existing_running_sync_delays_submission_without_duplicate_job(
+    app, session, pair
+):
+    source, destination, fake = pair
+    fake.jobs.append(
+        {"token": "a" * 64, "command": "state:import", "status": "running"}
+    )
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    assert refreshed(session, link).state == "processing"
+    assert len(fake.jobs) == 1
+    service.process_pending(app)
+    assert len(fake.jobs) == 1
+
+
+def test_lost_submission_response_never_replays_command(app, session, pair):
+    source, destination, fake = pair
+    fake.lose_submit_response = True
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "review"
+    assert link.phase == "uncertain"
+    assert len(fake.jobs) == 1
+    service.process_pending(app)
+    assert len(fake.jobs) == 1
+    with pytest.raises(ValueError, match="previous command"):
+        service.queue_pair(source, destination, "copy")
+
+
+def test_interrupted_submission_journal_never_creates_second_job(app, session, pair):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "copy")
+    link.state = "submitting"
+    link.phase = "import"
+    session.commit()
+    service.process_pending(app)
+    assert refreshed(session, link).state == "review"
+    assert link.phase == "uncertain"
+    assert fake.jobs == []
+
+
+def test_transient_status_failure_keeps_tracking_same_job(
+    app, session, pair, monkeypatch
+):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    token = refreshed(session, link).command_token
+    original = fake.commands
+
+    def unavailable():
+        raise WatchStateError("connection", "WatchState could not be reached.")
+
+    monkeypatch.setattr(fake, "commands", unavailable)
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "importing"
+    assert link.command_token == token
+    assert len(fake.jobs) == 1
+    monkeypatch.setattr(fake, "commands", original)
+    fake.complete()
+    service.process_pending(app)
+    assert refreshed(session, link).state == "exporting"
+    assert len(fake.jobs) == 2
+
+
+def test_ambiguous_submission_can_recover_exact_job_without_resubmitting(
+    app, session, pair
+):
+    source, destination, fake = pair
+    fake.lose_submit_response = True
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    service.queue_recovery(link, "recover", fake.jobs[0]["token"])
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "importing"
+    assert link.command_token == fake.jobs[0]["token"]
+    assert len(fake.jobs) == 1
+
+
+def test_recovery_rejects_token_for_another_command(app, session, pair):
+    source, destination, fake = pair
+    fake.lose_submit_response = True
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    fake.jobs.append(
+        {
+            "token": "b" * 64,
+            "command": "state:import --user someone_else --select-backend plex --force-full",
+            "status": "running",
+        }
+    )
+    service.queue_recovery(link, "recover", "b" * 64)
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "review"
+    assert link.phase == "uncertain"
+    assert "does not match" in link.message
+    assert len(fake.jobs) == 2
+
+
+def test_recovery_rejects_old_identical_command(app, session, pair):
+    source, destination, fake = pair
+    fake.lose_submit_response = True
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    fake.jobs[0]["created_at"] = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    service.queue_recovery(link, "recover", fake.jobs[0]["token"])
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "review"
+    assert link.phase == "uncertain"
+    assert len(fake.jobs) == 1
+
+
+def test_account_mapping_changed_during_import_never_exports_to_replacement(
+    app, session, pair
+):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    assert refreshed(session, link).state == "importing"
+    fake.configs["family"]["emby_target"]["user"] = "someone-else"
+    fake.complete()
+    service.process_pending(app)
+    assert refreshed(session, link).state in ("error", "review")
+    assert len(fake.jobs) == 1
+
+
+def test_deleted_user_keeps_job_journal_and_stops_before_export(app, session, pair):
+    source, destination, fake = pair
+    before = copy.deepcopy(fake.configs)
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    link_id = link.id
+    token = refreshed(session, link).command_token
+    session.delete(destination)
+    session.commit()
+    session.expire_all()
+    saved = session.get(WatchStateLink, link_id)
+    assert saved is not None
+    assert saved.emby_user_id is None
+    assert saved.command_token == token
+    assert saved.original_flags
+    service.process_pending(app)
+    service.process_pending(app)
+    saved = refreshed(session, saved)
+    assert saved.state in ("error", "review")
+    assert len(fake.jobs) == 1
+    assert fake.configs == before
+
+
+def test_abandon_refuses_running_job_then_restores_flags_after_it_finishes(
+    app, session, pair
+):
+    source, destination, fake = pair
+    before = copy.deepcopy(fake.configs)
+    fake.lose_submit_response = True
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    service.queue_recovery(link, "abandon")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.phase == "uncertain"
+    assert "still queued or running" in link.message
+    fake.complete()
+    service.queue_recovery(link, "abandon")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.phase is None
+    assert link.command_token is None
+    assert link.original_flags is None
+    assert fake.configs == before
+    assert len(fake.jobs) == 1
+
+
+def test_overlapping_backend_prefix_never_starts_a_sync(app, session, pair):
+    source, destination, fake = pair
+    fake.configs["family"]["plex_source_extra"] = {
+        "type": "plex",
+        "uuid": "other-uuid",
+        "user": "55",
+        "import": {"enabled": False},
+        "export": {"enabled": False},
+    }
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    assert refreshed(session, link).state == "error"
+    assert fake.jobs == []
+
+
+def test_automatic_two_way_default_preserves_an_existing_mapping(app, session, pair):
+    source, destination, fake = pair
+    fake.configs["family"]["plex_source"]["import"]["enabled"] = True
+    before = copy.deepcopy(fake.configs)
+    link = service.queue_pair(source, destination, "two_way", automatic=True)
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "ready"
+    assert link.action == "inspect"
+    assert fake.configs == before
+    assert fake.jobs == []
+
+
+def test_automatic_two_way_resumes_after_its_new_mapping_was_created(
+    app, session, pair, monkeypatch
+):
+    source, destination, fake = pair
+    fake.configs = {}
+    link = service.queue_pair(source, destination, "two_way", automatic=True)
+    original = service._check_mapping
+
+    def interrupted(api, current, create=False):
+        result = original(api, current, create=create)
+        if create:
+            raise SystemExit("Simulated process restart after remote mapping commit")
+        return result
+
+    monkeypatch.setattr(service, "_check_mapping", interrupted)
+    with pytest.raises(SystemExit):
+        service.process_pending(app)
+    assert len(fake.configs) == 1
+    monkeypatch.setattr(service, "_check_mapping", original)
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "importing", link.message
+    assert link.action == "two_way"
+    assert len(fake.jobs) == 1
+
+
+def test_disabled_invitation_source_does_not_block_other_jobs(app, session, pair):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "inspect")
+    source_server, destination_server = source.server, destination.server
+    other = User(
+        username="Disabled",
+        email="disabled@example.com",
+        token="disabled",
+        code="old",
+        server=source_server,
+        is_disabled=True,
+    )
+    other_emby = User(
+        username="DisabledEmby",
+        email="disabled@example.com",
+        token="disabled-emby",
+        code="new",
+        server=destination_server,
+    )
+    session.add_all([other, other_emby])
+    session.flush()
+    invitation = Invitation(
+        code="DISABLED",
+        source_user_id=other.id,
+        watchstate_mode="map",
+        watchstate_source_email=other.email,
+        used=True,
+    )
+    invitation.servers = [destination.server]
+    invitation.users = [other_emby]
+    session.add(invitation)
+    session.commit()
+    service.process_pending(app)
+    assert refreshed(session, link).state == "ready"
+    invalid = WatchStateLink.query.filter_by(plex_user_id=other.id).one()
+    assert invalid.state == "review"
+    assert fake.jobs == []
+
+
+def test_invite_snapshot_preserves_mode_and_does_not_enable_old_invites(pair):
+    source, destination, _fake = pair
+    fields = service.snapshot_invitation(
+        {"recipient_email": "family@example.com"}, source.id, [destination.server]
+    )
+    assert fields == {
+        "watchstate_mode": "map",
+        "watchstate_source_email": "family@example.com",
+    }
+    old = Invitation(code="OLDINVITE")
+    assert old.watchstate_mode is None
+    assert (
+        service.snapshot_invitation({}, None, [destination.server])["watchstate_mode"]
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "extra", [{"recipient_email": "someoneelse@example.com"}, {"unlimited": "on"}]
+)
+def test_auto_matching_rejects_unlimited_or_changed_recipient_invites(pair, extra):
+    source, destination, _fake = pair
+    with pytest.raises(ValueError, match="single-use"):
+        service.snapshot_invitation(
+            {"recipient_email": source.email, **extra}, source.id, [destination.server]
+        )
+
+
+def test_accepted_invite_creates_one_mapping_without_blocking_account_completion(
+    session, pair
+):
+    source, destination, _fake = pair
+    invitation = Invitation(
+        code="MIGRATION",
+        source_user_id=source.id,
+        watchstate_mode="map",
+        watchstate_source_email=source.email,
+        used=True,
+    )
+    invitation.servers = [destination.server]
+    invitation.users = [destination]
+    session.add(invitation)
+    session.commit()
+    service.discover_invites()
+    service.discover_invites()
+    link = WatchStateLink.query.one()
+    assert link.action == "create"
+    assert link.state == "queued"
+    assert link.plex_user_id == source.id
+    assert link.emby_user_id == destination.id
+    assert invitation.used is True
+
+
+def test_forwarded_invite_or_changed_email_requires_manual_pair_review(session, pair):
+    source, destination, fake = pair
+    destination.email = "other-person@example.com"
+    invitation = Invitation(
+        code="FORWARDED",
+        source_user_id=source.id,
+        watchstate_mode="two_way",
+        watchstate_source_email=source.email,
+        used=True,
+    )
+    invitation.servers = [destination.server]
+    invitation.users = [destination]
+    session.add(invitation)
+    session.commit()
+    service.discover_invites()
+    link = WatchStateLink.query.one()
+    assert link.state == "review"
+    assert fake.jobs == []
+    assert fake.writes == []
+
+
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_watchstate_routes_require_administrator(client, pair, method):
+    source, _destination, fake = pair
+    for path in ("/settings/watchstate", f"/users/{source.id}/watchstate"):
+        response = getattr(client, method)(path)
+        assert response.status_code in (302, 401)
+    assert fake.jobs == []
+    assert fake.writes == []
+
+
+def test_admin_user_page_renders_actions_without_exposing_credentials(
+    admin_client, pair
+):
+    source, destination, fake = pair
+    response = admin_client.get(f"/users/{source.id}/watchstate")
+    assert response.status_code == 200
+    assert "Check identity" in response.text
+    assert destination.username in response.text
+    assert "Select an account" in response.text
+    for secret in (
+        "WATCHSTATE-SECRET",
+        "PLEX-ADMIN",
+        "EMBY-ADMIN",
+        source.token,
+        destination.token,
+    ):
+        assert secret not in response.text
+    assert fake.jobs == []
+
+
+def test_settings_page_and_connection_test_never_render_saved_key(admin_client, pair):
+    for response in (
+        admin_client.get("/settings/watchstate"),
+        admin_client.post("/settings/watchstate", data={"action": "test"}),
+    ):
+        assert response.status_code == 200
+        assert "WATCHSTATE-SECRET" not in response.text
+        assert 'type="password"' in response.text
+    assert "saved API key works" in response.text
+
+
+def test_all_admin_writes_require_csrf(app, admin_client, pair, monkeypatch):
+    source, destination, fake = pair
+    monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", True)
+    assert (
+        admin_client.post("/settings/watchstate", data={"action": "test"}).status_code
+        == 400
+    )
+    assert (
+        admin_client.post(
+            f"/users/{source.id}/watchstate",
+            data={"action": "inspect", "target_user_id": destination.id},
+        ).status_code
+        == 400
+    )
+    assert WatchStateLink.query.count() == 0
+    assert fake.jobs == []
+
+
+@pytest.mark.parametrize("action", ["copy", "two_way", "pause"])
+def test_state_mutating_actions_require_explicit_acknowledgement(
+    admin_client, pair, action
+):
+    source, destination, fake = pair
+    response = admin_client.post(
+        f"/users/{source.id}/watchstate",
+        data={"action": action, "target_user_id": destination.id},
+    )
+    assert response.status_code == 200
+    assert "Confirm the sync changes" in response.text
+    assert WatchStateLink.query.count() == 0
+    assert fake.jobs == []
+
+
+def test_admin_inspect_queues_without_remote_writes_on_http_request(admin_client, pair):
+    source, destination, fake = pair
+    response = admin_client.post(
+        f"/users/{source.id}/watchstate",
+        data={"action": "inspect", "target_user_id": destination.id},
+    )
+    assert response.status_code == 302
+    link = WatchStateLink.query.one()
+    assert link.state == "queued"
+    assert fake.jobs == []
+    assert fake.writes == []
+    status = admin_client.get(response.location)
+    assert status.status_code == 200
+    assert "15 seconds" in status.text
+    assert "visibilitychange" in status.text
+
+
+def test_unrelated_users_cannot_reuse_a_mapping_action(admin_client, session, pair):
+    source, destination, _fake = pair
+    link = service.queue_pair(source, destination, "inspect")
+    outsider = User(
+        username="Outsider",
+        email="other@example.com",
+        token="other",
+        code="other",
+        server=source.server,
+    )
+    session.add(outsider)
+    session.commit()
+    response = admin_client.post(
+        f"/users/{outsider.id}/watchstate",
+        data={"action": "inspect", "link_id": link.id},
+    )
+    assert response.status_code == 404
+    assert WatchStateLink.query.count() == 1
+
+
+def test_removed_counterpart_remains_visible_without_broken_actions(
+    admin_client, session, pair
+):
+    source, destination, _fake = pair
+    link = service.queue_pair(source, destination, "inspect")
+    link.state = "error"
+    session.delete(destination)
+    session.commit()
+    response = admin_client.get(f"/users/{source.id}/watchstate")
+    assert response.status_code == 200
+    assert "Account unavailable" in response.text
+    response = admin_client.post(
+        f"/users/{source.id}/watchstate", data={"action": "inspect", "link_id": link.id}
+    )
+    assert response.status_code == 200
+    assert "Both accounts need a media server" in response.text
+
+
+def test_same_platform_pair_is_rejected(admin_client, session, pair):
+    source, _destination, _fake = pair
+    other = User(
+        username="OtherPlex", token="other", code="other", server=source.server
+    )
+    session.add(other)
+    session.commit()
+    response = admin_client.post(
+        f"/users/{source.id}/watchstate",
+        data={"action": "inspect", "target_user_id": other.id},
+    )
+    assert response.status_code == 200
+    assert "one Plex account and one Emby account" in response.text
+    assert WatchStateLink.query.count() == 0

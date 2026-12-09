@@ -153,6 +153,10 @@
             hx-swap="innerHTML"
             onclick="document.getElementById('modal').classList.add('hidden')"
             class="mt-4 rounded-lg border border-primary px-3 py-2 text-sm font-medium text-primary hover:bg-primary/10">{{ _("Invite to another server") }}</button>
+    {% if user.server and user.server.server_type in ("plex", "emby") %}
+      <a href="{{ url_for('watchstate.user', db_id=user.id) }}"
+         class="mt-4 inline-block rounded-lg border border-primary px-3 py-2 text-sm font-medium text-primary hover:bg-primary/10">{{ _("WatchState accounts") }}</a>
+    {% endif %}
     <!-- Actions -->
     <div class="px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6 dark:bg-gray-800 mt-6">
       <button type="button"

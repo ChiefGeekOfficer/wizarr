@@ -91,6 +91,8 @@ class Invitation(db.Model):
     source_user_id = db.Column(
         db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True
     )
+    watchstate_mode = db.Column(db.String(16), nullable=True)
+    watchstate_source_email = db.Column(db.String(320), nullable=True)
     source_invite_key = db.Column(db.String(64), nullable=True, unique=True, index=True)
     email_status = db.Column(db.String(24), nullable=True)
     email_request_key = db.Column(db.String(64), nullable=True)
@@ -1420,4 +1422,46 @@ class LDAPGroup(db.Model):
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
         nullable=False,
+    )
+
+
+class WatchStateLink(db.Model):
+    """Durable, exact account pair and resumable remote operation journal."""
+
+    __tablename__ = "watchstate_link"
+    automatic = db.Column(db.Boolean, nullable=False, default=False)
+    command_submitted_at = db.Column(db.DateTime, nullable=True)
+    id = db.Column(db.Integer, primary_key=True)
+    plex_user_id = db.Column(
+        db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    emby_user_id = db.Column(
+        db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    plex_user = db.relationship("User", foreign_keys=[plex_user_id])
+    emby_user = db.relationship("User", foreign_keys=[emby_user_id])
+    identity = db.Column(db.String(128), nullable=True)
+    plex_backend = db.Column(db.String(128), nullable=True)
+    emby_backend = db.Column(db.String(128), nullable=True)
+    plex_remote_id = db.Column(db.String(128), nullable=True)
+    emby_remote_id = db.Column(db.String(128), nullable=True)
+    plex_server_uuid = db.Column(db.String(128), nullable=True)
+    emby_server_uuid = db.Column(db.String(128), nullable=True)
+    instance_url = db.Column(db.String(2048), nullable=True)
+    mode = db.Column(db.String(16), nullable=False, default="map")
+    action = db.Column(db.String(16), nullable=False, default="inspect")
+    state = db.Column(db.String(24), nullable=False, default="queued", index=True)
+    message = db.Column(db.String(500), nullable=True)
+    command_token = db.Column(db.String(128), nullable=True)
+    command = db.Column(db.String(512), nullable=True)
+    phase = db.Column(db.String(24), nullable=True)
+    original_flags = db.Column(db.JSON, nullable=True)
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
+    updated_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
+    __table_args__ = (
+        db.UniqueConstraint("plex_user_id", "emby_user_id", name="uq_watchstate_pair"),
     )

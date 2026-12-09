@@ -42,6 +42,19 @@ undo users or links already created in Emby; reconcile those separately. See the
 Keep the development stack below on its own data directory and port. Pulling a new
 `stable` image is a deliberate production update; restarting alone does not pull it.
 
+### Optional WatchState integration
+
+After updating, **Settings → WatchState** can connect this fork to an existing
+WatchState **v1.11.1** installation. Enter its container-reachable address and
+`WS_API_KEY`, save, and test the connection. The feature is off by default and
+needs no additional Unraid container or port mapping for Wizarr. The encrypted
+API key depends on Wizarr's persistent secret, so keep the secret with database
+backups. Start with a disposable account pair from Users before enabling automatic
+matching for new Plex-to-Emby invitations or two-way synchronization. Development
+Wizarr should use separate WatchState test data; a different Wizarr appdata folder
+does not isolate remote account changes. See the [WatchState setup and rollback
+guide](../../docs/using-wizarr/watchstate.md).
+
 ## Separate development stack
 
 GitHub Actions builds the image; Unraid only downloads and runs it. This stack
