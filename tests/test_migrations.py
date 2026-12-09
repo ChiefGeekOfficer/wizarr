@@ -1066,3 +1066,121 @@ def test_connect_diagnostics_migration_preserves_existing_setup_journal(
                 == (None,) * 10
             )
         engine.dispose()
+
+
+def test_existing_connect_migration_preserves_completed_invites_and_users(
+    migration_app, temp_db
+):
+    """Adding/reverting setup links never reopens or rewrites old account history."""
+    with migration_app.app_context():
+        upgrade(revision="20261208_connect_checks")
+        engine = create_engine(temp_db)
+        with engine.begin() as conn:
+            conn.execute(
+                text("""
+                INSERT INTO media_server
+                    (id, name, server_type, url, api_key, verified, created_at,
+                     allow_downloads, allow_live_tv, allow_mobile_uploads, hide_users_from_login)
+                VALUES (101, 'Emby', 'emby', 'http://unused.invalid', 'test', 1,
+                        '2026-12-08', 0, 0, 0, 0)
+            """)
+            )
+            conn.execute(
+                text("""
+                INSERT INTO invitation (id, code, used, created, server_id, emby_account_mode, emby_lan_visibility)
+                VALUES (101, 'CHECK101', 0, '2026-12-08', 101, 'connect', :visibility)
+            """),
+                {"visibility": '{"101":true}'},
+            )
+            conn.execute(
+                text("""
+                INSERT INTO "user" (id, token, username, code, server_id, is_disabled, is_ldap_user)
+                VALUES (101, 'exact-remote-id', 'family', 'CHECK101', 101, 0, 0)
+            """)
+            )
+            conn.execute(
+                text("""
+                INSERT INTO emby_connect_onboarding
+                    (id, invitation_id, server_id, slot, owner_hash, username, email,
+                     connect_email, external_user_id, user_id, state, connect_name, locked_at, created_at)
+                VALUES (101, 101, 101, 'single', 'browser-owner', 'family', 'family@example.com',
+                        'connect@example.com', 'exact-remote-id', 101, 'local_complete', NULL,
+                        '2026-12-08 10:00:00', '2026-12-08 09:00:00')
+            """)
+            )
+            journal_query = text(
+                "SELECT id, invitation_id, server_id, slot, owner_hash, username, email, "
+                "connect_email, external_user_id, user_id, state, connect_name, locked_at, created_at "
+                "FROM emby_connect_onboarding"
+            )
+            queries = [
+                journal_query,
+                text("SELECT * FROM invitation"),
+                text('SELECT * FROM "user"'),
+                text("SELECT * FROM media_server"),
+            ]
+            expected = [conn.execute(query).all() for query in queries]
+
+        new_tables = {
+            "emby_connect_setup",
+            "emby_connect_setup_action",
+            "emby_connect_setup_mail",
+        }
+
+        def preserved():
+            with engine.connect() as conn:
+                for query, rows in zip(queries, expected, strict=True):
+                    assert conn.execute(query).all() == rows
+                assert not conn.execute(text("PRAGMA foreign_key_check")).all()
+
+        upgrade(revision="20261208_existing_connect")
+        preserved()
+        with engine.begin() as conn:
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type='table'")
+                )
+            }
+            assert new_tables <= tables
+            for name in new_tables:
+                assert (
+                    conn.execute(text(f"SELECT count(*) FROM {name}")).scalar_one() == 0  # noqa: S608 -- fixed table names above
+                )
+            conn.execute(
+                text("""
+                INSERT INTO emby_connect_setup
+                    (id,code,user_id,server_id,external_user_id,username,email,state,created_at,expires_at,connect_email,active_key)
+                VALUES (101,:code,101,101,'exact-remote-id','family','family@example.com',
+                    'connect_details','2026-12-08','2026-12-15','','target-key')
+            """),
+                {"code": "a" * 64},
+            )
+            conn.execute(
+                text("""
+                INSERT INTO emby_connect_setup_action (request_key,user_id,setup_id)
+                VALUES ('durable-action',101,101)
+            """)
+            )
+        preserved()
+        # Removing only the new feature removes its authorizations, not the local account.
+        downgrade(revision="20261208_connect_checks")
+        preserved()
+        with engine.connect() as conn:
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type='table'")
+                )
+            }
+            assert new_tables.isdisjoint(tables)
+        upgrade(revision="20261208_existing_connect")
+        preserved()
+        with engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text("SELECT count(*) FROM emby_connect_setup")
+                ).scalar_one()
+                == 0
+            )
+        engine.dispose()

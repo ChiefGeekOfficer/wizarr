@@ -271,6 +271,90 @@ class EmbyConnectOnboarding(db.Model):
     )
 
 
+class EmbyConnectSetup(db.Model):
+    """Purpose-bound linking for one existing account; never a provisioning invite."""
+
+    __tablename__ = "emby_connect_setup"
+    pin_purpose = "existing-user"
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(64), nullable=False, unique=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    server_id = db.Column(
+        db.Integer, db.ForeignKey("media_server.id", ondelete="SET NULL"), nullable=True
+    )
+    external_user_id = db.Column(db.String(64), nullable=False)
+    username = db.Column(db.String(255), nullable=False)
+    email = db.Column(db.String(320), nullable=False, default="")
+    recipient_email = db.Column(db.String(320), nullable=True)
+    owner_hash = db.Column(db.String(64), nullable=True)
+    active_key = db.Column(db.String(64), nullable=True, unique=True)
+    state = db.Column(db.String(32), nullable=False, default="connect_details")
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
+    expires_at = db.Column(db.DateTime, nullable=False)
+    finished_at = db.Column(db.DateTime, nullable=True)
+    revoked_at = db.Column(db.DateTime, nullable=True)
+    locked_at = db.Column(db.DateTime, nullable=True)
+    connect_email = db.Column(db.String(320), nullable=False, default="")
+    connect_name = db.Column(db.String(255), nullable=True)
+    link_is_pending = db.Column(db.Boolean, nullable=True)
+    link_is_new_user_invitation = db.Column(db.Boolean, nullable=True)
+    connect_pin_secret = db.Column(db.Text, nullable=True)
+    connect_pin_created_at = db.Column(db.DateTime, nullable=True)
+    connect_verified_at = db.Column(db.DateTime, nullable=True)
+    last_checked_at = db.Column(db.DateTime, nullable=True)
+    diagnostic_stage = db.Column(db.String(32), nullable=True)
+    diagnostic_code = db.Column(db.String(32), nullable=True)
+    diagnostic_http_status = db.Column(db.Integer, nullable=True)
+    diagnostic_at = db.Column(db.DateTime, nullable=True)
+    email_status = db.Column(db.String(24), nullable=True)
+    email_request_key = db.Column(db.String(64), nullable=True)
+    email_attempted_at = db.Column(db.DateTime, nullable=True)
+    email_sent_at = db.Column(db.DateTime, nullable=True)
+    email_error = db.Column(db.String(255), nullable=True)
+
+
+class EmbyConnectSetupAction(db.Model):
+    """Consumed admin creation keys survive setup deletion and later requests."""
+
+    __tablename__ = "emby_connect_setup_action"
+    request_key = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.Integer, nullable=False)
+    setup_id = db.Column(
+        db.Integer,
+        db.ForeignKey("emby_connect_setup.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+
+class EmbyConnectSetupMail(db.Model):
+    """Durable send receipts without message bodies or authentication secrets."""
+
+    __tablename__ = "emby_connect_setup_mail"
+    request_key = db.Column(db.String(64), primary_key=True)
+    setup_id = db.Column(
+        db.Integer,
+        db.ForeignKey("emby_connect_setup.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
+    sender = db.Column(db.String(320), nullable=False)
+    recipient = db.Column(db.String(320), nullable=False)
+    message_id = db.Column(db.String(512), nullable=False)
+    smtp_host = db.Column(db.String(253), nullable=False)
+    smtp_port = db.Column(db.Integer, nullable=False)
+    smtp_security = db.Column(db.String(16), nullable=False)
+    state = db.Column(db.String(24), nullable=False, default="sending")
+    stage = db.Column(db.String(24), nullable=False, default="connection")
+    smtp_code = db.Column(db.Integer, nullable=True)
+    error = db.Column(db.String(255), nullable=True)
+
+
 class Settings(db.Model):
     __tablename__ = "settings"
     id = db.Column(db.Integer, primary_key=True)

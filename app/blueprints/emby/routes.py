@@ -291,3 +291,7 @@ def _optional_onboarding(invitation, server, attempt):
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
+
+
+# Register purpose-bound existing-account setup routes on the same blueprint.
+from app.blueprints.emby import existing_routes  # noqa: E402,F401

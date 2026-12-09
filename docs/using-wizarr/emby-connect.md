@@ -87,7 +87,63 @@ link errors. It verifies that the saved local user still exists before recording
 local-only completion. It never claims the Connect link is ready, unlinks an
 existing account or cancels a confirmation email already sent by Emby. Local TV
 sign-in may require the server address. After local-only completion, contact the
-administrator to add Connect later; this invitation does not reopen linking.
+administrator for an existing-account setup link (below); this invitation does
+not reopen linking.
+
+## Add Connect after joining
+
+In **Users**, find the existing **Emby** account and choose **Set up Emby Connect**.
+The same action is available in the user details/editor. It is Emby-specific;
+an account on Plex must first join Emby through the separate server invitation.
+
+1. Check or correct the recipient email and choose **Generate setup link**.
+2. Copy the personal link, or explicitly send it using the saved invitation SMTP
+   settings. Generating a link never sends an email. SMTP acceptance means the
+   provider accepted submission, not that the message reached the inbox.
+3. The recipient opens it, confirms the editable Connect email, and either
+   creates/confirms a separate Connect account or chooses **Finish setup** if
+   they already have one. The signup return, automatic checks/countdown and
+   account-specific PIN verification work as described above.
+4. Reopen this user's setup panel to see saved progress, the **ECS-N** support
+   reference, last check and sanitized API/mail diagnostics. This admin view
+   does not perform remote checks. Completion means access to the exact existing
+   Emby account was verified.
+
+This dedicated link uses the exact saved Emby user ID. It never creates a user,
+asks for a new local password, changes library permissions/expiry, or consumes
+another invitation. The original completed invitation and its history remain
+unchanged. An established Connect link is verification-only; Wizarr never replaces
+it. If the account or server binding changes, the setup becomes unavailable.
+
+Links expire after seven days. Keep them private; the first valid setup submission
+binds the link to that browser, while email previews/GET requests do not claim it.
+Repeated generation reuses the outstanding record, including its original
+recipient. To correct an issued recipient, recover a lost browser, or replace an
+expired/completed link, explicitly **Revoke** it and generate a new one. Revoking
+only invalidates setup access; it does not unlink Connect or delete the account.
+An active setup/mail operation must finish (or its ten-minute lease expire)
+before revocation. Replayed generation/send actions cannot issue duplicate links
+or resend mail; uncertain delivery requires a deliberate new send.
+
+### Updating and rolling back existing-account setup
+
+Migration `20261208_existing_connect` follows `20261208_connect_checks`. It adds
+three dedicated tables for setup, issuance actions and email delivery receipts;
+it does not rewrite existing users, invitations or onboarding journals. The
+container entrypoint applies it. Back up the stopped container's entire appdata,
+including `secrets.json`, before pulling the tested image. Keep dev data separate.
+
+To roll back this feature, stop setup traffic, retain the setup history securely,
+and revoke outstanding links. Restore the matching prior image/database backup,
+or test `flask db downgrade 20261208_connect_checks` on a copy before reverting;
+that downgrade removes only the three new tables. Dedicated setup codes cannot
+be redeemed as ordinary invitations in older code. Database rollback does not
+undo any Connect link already made on Emby. Reconcile those by saved user ID;
+never automatically unlink/delete them. No live deployment is part of this work.
+
+Emby's Link API has no documented compare-and-set operation. Wizarr checks for an
+existing link and serializes its own operations, but cannot make that check atomic
+with a separate administrator changing the same account directly in Emby.
 
 ### Required Connect invitations
 
@@ -432,3 +488,19 @@ native submit actions, blocked popup and no-JavaScript fallback, real signup tab
 handoff, no linking on initial load/reload, one-shot return, PIN outcomes and
 read-only admin refresh. Screenshots and automated Emby tests use fake transport;
 the real signup/email/PIN flow still needs a pilot on the configured server.
+
+## Existing-account setup review evidence
+
+Local validation includes the full 2,081-test non-browser suite and 80 browser
+regressions, plus the final 25 admin/issuance cases and 10 existing-account browser
+cases after modal/diagnostic refinements. Migration upgrade/downgrade preserves
+completed invitations and existing users. Ruff, template formatting and frontend
+asset build pass. API and SMTP transports are fake; no real account or email was
+changed. The GitHub image workflow repeats the complete current suite and checks
+real-container first boot, migrations, admin signup and restart before promotion.
+
+- [Existing-account email screen](../../screenshots/emby-existing-connect/existing-account-email-phone.png)
+- [PIN verification](../../screenshots/emby-existing-connect/existing-account-pin-phone.png)
+- [Verified TV instructions](../../screenshots/emby-existing-connect/existing-account-complete-phone.png)
+- [Admin setup and email](../../screenshots/emby-existing-connect/admin-existing-account-setup-desktop.png)
+- [Admin completed status](../../screenshots/emby-existing-connect/admin-existing-account-complete-desktop.png)

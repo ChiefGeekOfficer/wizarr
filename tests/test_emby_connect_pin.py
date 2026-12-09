@@ -336,3 +336,27 @@ def test_poll_can_retry_same_challenge_after_transient_error(harness):
     fake.fail = None
     fake.confirmed = True
     assert pin.check_pin(attempt, client) == "verified"
+
+
+def test_existing_setup_pin_cannot_be_used_as_invitation_proof(harness):
+    attempt, client, _fake, _commits = harness
+    attempt.pin_purpose = "existing-user"
+    pin.create_pin(attempt, client)
+    assert pin.display_pin(attempt) == "123456"
+    attempt.pin_purpose = "invitation"
+    assert pin.display_pin(attempt) is None
+
+
+@pytest.mark.parametrize(
+    "purpose,expected", [("invitation", "123456"), ("existing-user", None)]
+)
+def test_legacy_pin_payload_is_invitation_only(harness, purpose, expected):
+    attempt, client, _fake, _commits = harness
+    pin.create_pin(attempt, client)
+    data = json.loads(pin._cipher().decrypt(attempt.connect_pin_secret.encode()))
+    data.pop("purpose")
+    attempt.connect_pin_secret = (
+        pin._cipher().encrypt(json.dumps(data).encode()).decode()
+    )
+    attempt.pin_purpose = purpose
+    assert pin.display_pin(attempt) == expected

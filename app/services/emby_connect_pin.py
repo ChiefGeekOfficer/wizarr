@@ -113,6 +113,8 @@ def _read_pin(attempt):
         value = json.loads(_cipher().decrypt(attempt.connect_pin_secret.encode()))
         if (
             not isinstance(value, dict)
+            or value.get("purpose", "invitation")
+            != getattr(attempt, "pin_purpose", "invitation")
             or value.get("attempt_id") != attempt.id
             or value.get("server_id") != attempt.server_id
             or value.get("local_user_id") != attempt.external_user_id
@@ -156,6 +158,7 @@ def create_pin(attempt, client):
         raise PinVerificationError()
     created = _now()
     payload = {
+        "purpose": getattr(attempt, "pin_purpose", "invitation"),
         "attempt_id": attempt.id,
         "server_id": attempt.server_id,
         "local_user_id": attempt.external_user_id,
