@@ -1,0 +1,157 @@
+name: Emby Connect development image
+
+on:
+  push:
+    branches: [codex/emby-connect-onboarding]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emby-connect-image
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    if: github.repository == 'ChiefGeekOfficer/wizarr' && github.ref == 'refs/heads/codex/emby-connect-onboarding'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v10.3.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/static/package-lock.json
+      - name: Install locked dependencies and build assets
+        run: |
+          uv sync --locked --dev
+          npm --prefix app/static ci
+          npm --prefix app/static run build
+          # Regional EC2 mirrors can stall font/audio packages for many minutes.
+          # Keep signature checks and use Ubuntu's official HTTPS archive on this
+          # ephemeral runner; this does not change the published image or Unraid.
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+          fi
+          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "2";' | sudo tee /etc/apt/apt.conf.d/99wizarr-ci-network >/dev/null
+          uv run --frozen playwright install --with-deps chromium
+      - name: Check code and run regression tests
+        run: |
+          uv run --frozen ruff check app
+          uv run --frozen ruff format --check app
+          uv run --frozen djlint app/templates --check --profile=jinja
+          uv run --frozen pytest -o addopts='' -q
+      - name: Validate the Unraid stack
+        run: docker compose -f deploy/unraid/compose.yaml config --quiet
+
+  publish:
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Name the development image
+        id: image
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+          echo "commit_tag=$image:emby-connect-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the Unraid image on GitHub
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: |
+            ${{ steps.image.outputs.name }}:emby-connect-dev
+            ${{ steps.image.outputs.commit_tag }}
+          build-args: |
+            APP_VERSION=dev
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.title=Wizarr Emby Connect development
+          cache-from: type=gha,scope=emby-connect-amd64
+          cache-to: type=gha,scope=emby-connect-amd64,mode=max
+      - name: Verify first boot, migrations and persistent restart
+        shell: bash
+        env:
+          IMAGE: ${{ steps.image.outputs.commit_tag }}
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker logs wizarr-connect-smoke || true
+            docker rm -f wizarr-connect-smoke || true
+            docker volume rm wizarr-connect-smoke-data || true
+          }
+          trap cleanup EXIT
+          docker volume create wizarr-connect-smoke-data
+          docker run -d --name wizarr-connect-smoke \
+            -e PUID=99 -e PGID=100 -e TZ=America/New_York \
+            -e DISABLE_BUILTIN_AUTH=false -e EMBY_ACCOUNT_MODE_DEFAULT=local \
+            -e FLASK_SKIP_SCHEDULER=true \
+            -v wizarr-connect-smoke-data:/data "$IMAGE"
+          wait_healthy() {
+            for attempt in $(seq 1 60); do
+              if docker exec wizarr-connect-smoke curl -fsS http://127.0.0.1:5690/health; then
+                return 0
+              fi
+              sleep 2
+            done
+            return 1
+          }
+          wait_healthy
+          docker exec wizarr-connect-smoke /app/.venv/bin/python -c \
+            'import sqlite3; c=sqlite3.connect("/data/database/database.db"); assert c.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261208_existing_connect"; assert c.execute("SELECT COUNT(*) FROM emby_connect_onboarding").fetchone()[0] == 0'
+          docker exec -e WIZARR_IMAGE_SMOKE=true wizarr-connect-smoke \
+            /app/.venv/bin/python /app/scripts/smoke_admin_onboarding.py
+          docker restart wizarr-connect-smoke
+          wait_healthy
+          docker exec wizarr-connect-smoke test -s /data/database/secrets.json
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the tested image and pin the stack artifact
+        shell: bash
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          COMMIT_TAG: ${{ steps.image.outputs.commit_tag }}
+        run: |
+          set -euo pipefail
+          docker push "$COMMIT_TAG"
+          docker push "$IMAGE_NAME:emby-connect-dev"
+          image_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$COMMIT_TAG")
+          mkdir -p unraid-stack
+          sed "s|ghcr.io/chiefgeekofficer/wizarr:emby-connect-dev|$image_digest|" \
+            deploy/unraid/compose.yaml > unraid-stack/compose.yaml
+          cp deploy/unraid/README.md unraid-stack/README.md
+          {
+            echo '## Unraid image published'
+            echo
+            echo "Image: \`$IMAGE_NAME:emby-connect-dev\`"
+            echo "Commit tag: \`$COMMIT_TAG\`"
+            echo "Pinned image: \`$image_digest\`"
+            echo
+            echo 'Download the unraid-stack artifact for a digest-pinned Compose file.'
+            echo 'No Unraid deployment is performed by this workflow.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: unraid-stack
+          path: unraid-stack/
+          retention-days: 30
