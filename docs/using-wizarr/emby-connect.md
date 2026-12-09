@@ -508,3 +508,4 @@ real-container first boot, migrations, admin signup and restart before promotion
 For the first live pilot, select one existing Emby test user, record its remote ID,
 libraries and expiry, and complete a setup link. Confirm those values remain
 unchanged, no second user appears, and Connect/PIN discovers the server on a TV.
+Keep the local password available as a fallback during this pilot.
