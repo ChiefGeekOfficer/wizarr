@@ -367,5 +367,6 @@
 {% endblock main %}
 {# Admin pages load the wizard editor libraries. They do not need the in-app browser escape. #}
 {% block layout_scripts %}
+  <script src="{{ url_for('static', filename='js/emby-account-status.js', v=app_version) }}"></script>
   {% include "partials/editor_assets.html" %}
 {% endblock layout_scripts %}

@@ -465,16 +465,16 @@ def test_live_fragment_actions_follow_exact_account_evidence(
     assert user._test_transport.call_args.args[1:] == ("GET", "/Users/" + user.token)
 
 
-def test_card_initially_disables_setup_and_defers_status_to_revealed_fragment(
+def test_card_initially_waits_and_defers_status_until_visible(
     admin_client, admin_setup
 ):
     user, _send = admin_setup
     user._test_transport.reset_mock()
     response = admin_client.get("/users/table")
-    assert "Checking Connect status…" in response.text
+    assert "Waiting to check when visible…" in response.text
     assert "Set up Emby Connect" not in response.text
     assert (
-        'hx-trigger="revealed, refreshStatus"' in response.text
+        'hx-trigger="intersect once queue:none, refreshStatus queue:none"' in response.text
         and 'hx-target="this"' in response.text
     )
     assert f"/user/{user.id}/emby-connect-status" in response.text

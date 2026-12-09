@@ -540,6 +540,25 @@ libraries and expiry, and complete a setup link. Confirm those values remain
 unchanged, no second user appears, and Connect/PIN discovers the server on a TV.
 Keep the local password available as a fallback during this pilot.
 
+## Admin status request behavior
+
+User cards check Emby once when they become visible, including while scrolling
+inside the Users panel. Offscreen cards say **Waiting to check when visible**;
+**Checking current Emby status** appears only after a request starts. Successful
+responses replace the message with the account status and check time.
+
+Refresh is disabled while a request runs and repeated clicks are not queued.
+A browser/network error, timeout (15 seconds), or response without a status result
+clears the checking message and enables **Retry status**. Previously available
+setup/verification actions stay disabled until a fresh check succeeds. This admin
+check is on visibility or explicit refresh, not continuous polling; recipient PIN
+verification retains its separate automatic countdown.
+
+Browser captures: [request running](../../screenshots/emby-connect-request-state/status-checking-desktop.png) · [failed request with retry](../../screenshots/emby-connect-request-state/status-retry-desktop.png).
+
+This UI correction needs no migration. Reverting the image restores the earlier
+visibility/label bugs but does not change accounts or saved verification evidence.
+
 ## Live admin status review evidence
 
 The status correction is covered by exact-ID read-back tests, matching and stale

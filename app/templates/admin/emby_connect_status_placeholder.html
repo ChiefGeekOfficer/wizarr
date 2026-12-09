@@ -1,21 +1,23 @@
 <div class="emby-account-status mt-3 space-y-2 text-sm"
+     data-request-state="waiting"
+     aria-busy="false"
+     data-loading-label="{{ _('Checking current Emby status…') }}"
+     data-error-label="{{ _('Status check failed. Retry to check Emby again.') }}"
+     data-retry-label="{{ _('Retry status') }}"
      data-account-id="{{ status_user.id }}"
      hx-get="{{ url_for('admin.emby_connect_account_status', db_id=status_user.id) }}"
-     hx-trigger="revealed, refreshStatus"
+     hx-trigger="intersect once queue:none, refreshStatus queue:none"
      hx-request='{"timeout": 15000}'
-     hx-on::before-request="if (event.detail.elt === this) { this.querySelectorAll('[data-connect-action]').forEach(button => button.disabled = true); const note = this.querySelector('[data-status-note]'); note.hidden = false; note.textContent = 'Checking current Emby status…'; }"
-     hx-on::after-request="if (event.detail.elt === this &amp;&amp; !event.detail.successful) this.querySelector('[data-status-note]').textContent = 'Unable to refresh status. Retry before continuing.'"
      hx-target="this"
      hx-swap="outerHTML"
      aria-live="polite"
      onclick="event.stopPropagation()">
-  <p data-status-note>{{ _("Emby Connect") }} · {{ status_user.server.name }}</p>
+  <p class="font-medium">{{ _("Emby Connect") }} · {{ status_user.server.name }}</p>
+  <p data-status-note>{{ _("Waiting to check when visible…") }}</p>
   <button type="button"
-          disabled
-          class="rounded-lg border border-gray-300 px-3 py-2 text-gray-500">{{ _("Checking Connect status…") }}</button>
-  <button type="button"
+          data-status-refresh
           onclick="htmx.trigger(this.closest('.emby-account-status'), 'refreshStatus')"
-          class="rounded-lg border border-gray-300 px-3 py-2">{{ _("Retry status") }}</button>
+          class="rounded-lg border border-gray-300 px-3 py-2 disabled:cursor-wait disabled:opacity-50">{{ _("Check status") }}</button>
   <button type="button"
           hx-get="{{ url_for('admin.emby_connect_setup', db_id=status_user.id) }}"
           hx-target="#invite-modal"

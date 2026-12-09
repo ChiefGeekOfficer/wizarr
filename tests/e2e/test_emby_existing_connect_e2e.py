@@ -463,12 +463,17 @@ def status_capture(page, name):
 def test_admin_unknown_status_never_offers_setup_before_live_check(existing_setup):
     page, _url, setup, remote, original = existing_setup
     pending = []
+    page.set_viewport_size({"width": 1440, "height": 1100})
     page.route("**/emby-connect-status*", lambda route: pending.append(route))
     with page.expect_request("**/emby-connect-status*"):
         card = admin_status_card(page, original["id"])
-    expect(
-        card.get_by_role("button", name="Checking Connect status…", exact=True)
-    ).to_be_disabled()
+    expect(card.locator("[data-status-note]")).to_have_text(
+        "Checking current Emby status…"
+    )
+    expect(card.locator("[data-status-refresh]")).to_be_disabled()
+    expect(card.locator(".emby-account-status")).to_have_attribute(
+        "data-request-state", "loading"
+    )
     expect(
         card.get_by_role("button", name="Set up Emby Connect", exact=True)
     ).to_have_count(0)
@@ -476,6 +481,7 @@ def test_admin_unknown_status_never_offers_setup_before_live_check(existing_setu
         card.get_by_role("button", name="Verify Connect access", exact=True)
     ).to_have_count(0)
     assert len(pending) == 1
+    status_capture(page, "status-checking-desktop")
     pending[0].continue_()
     expect(card.locator(".emby-account-status")).to_have_attribute(
         "data-connect-state", "unlinked"
@@ -733,39 +739,122 @@ def test_admin_explicit_verification_uses_pin_without_signup_or_relink(
 
 
 @pytest.mark.parametrize("initial", [True, False], ids=["initial-load", "refresh"])
+@pytest.mark.parametrize("failure", ["http503", "empty204", "network-abort", "timeout"])
 def test_admin_status_transport_failure_keeps_setup_disabled_until_retry(
-    existing_setup, initial
+    existing_setup, initial, failure
 ):
     page, _url, setup, remote, original = existing_setup
+    page.set_viewport_size({"width": 1440, "height": 1100})
+    held = []
+
+    def fail(route):
+        if failure == "http503":
+            route.fulfill(status=503)
+        elif failure == "empty204":
+            route.fulfill(status=204)
+        elif failure == "network-abort":
+            route.abort("failed")
+        else:
+            held.append(route)
+
+    def short_timeout(route):
+        response = route.fetch()
+        body = response.text().replace('"timeout": 15000', '"timeout": 250')
+        route.fulfill(response=response, body=body)
+
+    if failure == "timeout":
+        page.route("**/users/table*", short_timeout)
+        # A loaded fragment is replaced on success; shorten that real HTMX timeout too.
+        page.route("**/emby-connect-status*", short_timeout)
     if initial:
-        page.route("**/emby-connect-status*", lambda route: route.fulfill(status=503))
+        page.route("**/emby-connect-status*", fail)
     card = admin_status_card(page, original["id"])
+    status = card.locator(".emby-account-status")
+    if not initial:
+        expect(status).to_have_attribute("data-request-state", "ready")
+        page.route("**/emby-connect-status*", fail)
+        card.locator("[data-status-refresh]").click()
+    expect(status).to_have_attribute("data-request-state", "error")
+    expect(card.locator("[data-status-note]")).to_contain_text("Retry")
+    expect(card.locator("[data-status-note]")).not_to_contain_text("Checking")
+    expect(card.locator("[data-status-refresh]")).to_have_text("Retry status")
+    expect(card.locator("[data-status-refresh]")).to_be_enabled()
+    if initial and failure == "http503":
+        status_capture(page, "status-retry-desktop")
     if initial:
-        expect(
-            card.get_by_role("button", name="Retry status", exact=True)
-        ).to_be_visible()
         expect(
             card.get_by_role("button", name="Set up Emby Connect", exact=True)
         ).to_have_count(0)
     else:
-        expect(card.locator(".emby-account-status")).to_have_attribute(
-            "data-connect-state", "unlinked"
-        )
-        page.route("**/emby-connect-status*", lambda route: route.fulfill(status=503))
-        with page.expect_response("**/emby-connect-status*"):
-            card.get_by_role("button", name="Refresh status", exact=True).click()
         expect(
             card.get_by_role("button", name="Set up Emby Connect", exact=True)
         ).to_be_disabled()
-        expect(card.locator("[data-status-note]")).to_contain_text("Retry")
+    if failure == "timeout":
+        assert len(held) == 1
+        held[0].abort()
     page.unroute("**/emby-connect-status*")
-    card.get_by_role(
-        "button", name="Retry status" if initial else "Refresh status", exact=True
-    ).click()
-    expect(card.locator(".emby-account-status")).to_have_attribute(
-        "data-connect-state", "unlinked"
-    )
+    card.locator("[data-status-refresh]").click()
+    expect(status).to_have_attribute("data-request-state", "ready")
+    expect(status).to_have_attribute("data-connect-state", "unlinked")
     expect(
         card.get_by_role("button", name="Set up Emby Connect", exact=True)
     ).to_be_enabled()
+    assert_account_preserved(setup, remote, original)
+
+
+def test_admin_offscreen_status_loads_on_content_scroll_without_window_scroll(
+    existing_setup,
+):
+    page, _url, setup, remote, original = existing_setup
+    page.set_viewport_size({"width": 1280, "height": 720})
+    page.add_style_tag(
+        content=f'.user-card[data-user-id="{original["id"]}"] {{ margin-top: 1600px; }}'
+    )
+    card = admin_status_card(page, original["id"])
+    status = card.locator(".emby-account-status")
+    expect(status).to_have_attribute("data-request-state", "waiting")
+    expect(card.locator("[data-status-refresh]")).to_have_text("Check status")
+    expect(card.locator("[data-status-note]")).not_to_contain_text("Checking")
+    assert not remote.calls
+    assert page.evaluate("window.scrollY") == 0
+    page.locator("#content").evaluate(
+        "(content, userId) => { const card = content.querySelector('.user-card[data-user-id=\"' + userId + '\"]'); content.scrollTop += card.getBoundingClientRect().top - content.getBoundingClientRect().top; }",
+        original["id"],
+    )
+    expect(status).to_have_attribute("data-request-state", "ready")
+    expect(
+        card.get_by_role("button", name="Set up Emby Connect", exact=True)
+    ).to_be_visible()
+    assert page.locator("#content").evaluate("element => element.scrollTop") > 0
+    assert page.evaluate("window.scrollY") == 0
+    assert len(remote.calls) == 1
+    assert_account_preserved(setup, remote, original)
+
+
+def test_admin_status_double_click_does_not_queue_refresh_or_enable_stale_actions(
+    existing_setup,
+):
+    page, _url, setup, remote, original = existing_setup
+    card = admin_status_card(page, original["id"])
+    status = card.locator(".emby-account-status")
+    expect(status).to_have_attribute("data-request-state", "ready")
+    pending = []
+    page.route("**/emby-connect-status*", lambda route: pending.append(route))
+    with page.expect_request("**/emby-connect-status*"):
+        card.locator("[data-status-refresh]").evaluate(
+            "button => { button.click(); button.click(); htmx.trigger(button.closest('.emby-account-status'), 'refreshStatus'); }"
+        )
+    expect(status).to_have_attribute("data-request-state", "loading")
+    expect(card.locator("[data-status-refresh]")).to_be_disabled()
+    expect(
+        card.get_by_role("button", name="Set up Emby Connect", exact=True)
+    ).to_be_disabled()
+    assert len(pending) == 1
+    pending[0].continue_()
+    expect(status).to_have_attribute("data-request-state", "ready")
+    page.evaluate(
+        "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+    )
+    assert len(pending) == 1
+    assert len(remote.calls) == 2
     assert_account_preserved(setup, remote, original)
