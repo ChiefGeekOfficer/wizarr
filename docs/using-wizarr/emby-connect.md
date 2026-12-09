@@ -504,3 +504,7 @@ real-container first boot, migrations, admin signup and restart before promotion
 - [Verified TV instructions](../../screenshots/emby-existing-connect/existing-account-complete-phone.png)
 - [Admin setup and email](../../screenshots/emby-existing-connect/admin-existing-account-setup-desktop.png)
 - [Admin completed status](../../screenshots/emby-existing-connect/admin-existing-account-complete-desktop.png)
+
+For the first live pilot, select one existing Emby test user, record its remote ID,
+libraries and expiry, and complete a setup link. Confirm those values remain
+unchanged, no second user appears, and Connect/PIN discovers the server on a TV.
