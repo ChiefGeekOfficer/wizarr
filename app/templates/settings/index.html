@@ -3,20 +3,23 @@
   {{ _("Settings") }}
 {% endblock title %}
 {% block main %}
-  <section class="px-4 py-6 sm:px-6 lg:px-8">
-    <div class="max-w-6xl mx-auto">
+  <section class="admin-page px-4 py-6 sm:px-6 lg:px-8">
+    <div class="admin-container mx-auto">
       <!-- Settings Header -->
-      <div class="mb-8">
+      <div class="admin-page-header mb-6">
         <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ _("Settings") }}</h1>
-        <p class="mt-2 text-gray-600 dark:text-gray-400">{{ _("Manage your application settings and preferences") }}</p>
+        <p class="mt-2 text-gray-600 dark:text-gray-400">{{ _("Configure your servers, invitations, and connected services.") }}</p>
       </div>
       <!-- Tabs with Icons -->
-      <div class="mb-6 md:border-b md:border-gray-200 md:dark:border-gray-700">
-        <ul class="grid grid-cols-2 md:flex md:flex-wrap gap-2 md:gap-0 md:-mb-px text-sm font-medium text-center"
+      <div class="settings-navigation mb-6">
+        <ul id="settings-tabs"
+            aria-label="{{ _('Settings sections') }}"
+            class="grid grid-cols-2 md:flex md:flex-wrap gap-2 text-sm font-medium"
             hx-ext="preload"
             hx-sync="closest ul:replace">
-          <li class="md:me-2">
-            <button class="tab-btn w-full inline-flex items-center justify-center px-4 py-3 rounded-lg md:rounded-t-lg md:rounded-b-none bg-primary md:bg-transparent border-0 md:border-b-2 border-primary text-white hover:bg-gray-600 md:hover:bg-transparent hover:text-gray-100 md:hover:text-gray-600 md:hover:border-gray-300 md:dark:hover:text-gray-300 dark:bg-primary md:dark:bg-transparent dark:hover:bg-gray-700 md:dark:hover:bg-transparent group transition-colors"
+          <li class="min-w-0">
+            <button class="tab-btn settings-tab"
+                    aria-pressed="true"
                     hx-get="{{ url_for('settings.general_settings') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
@@ -30,8 +33,9 @@
               {{ _("General") }}
             </button>
           </li>
-          <li class="md:me-2">
-            <button class="tab-btn w-full inline-flex items-center justify-center px-4 py-3 rounded-lg md:rounded-t-lg md:rounded-b-none bg-gray-700 md:bg-transparent border-0 md:border-b-2 border-transparent text-gray-300 hover:bg-gray-600 md:hover:bg-transparent hover:text-gray-100 md:hover:text-gray-600 md:hover:border-gray-300 md:dark:hover:text-gray-300 dark:bg-gray-800 md:dark:bg-transparent dark:hover:bg-gray-700 md:dark:hover:bg-transparent group transition-colors"
+          <li class="min-w-0">
+            <button class="tab-btn settings-tab"
+                    aria-pressed="false"
                     hx-get="{{ url_for('notify.list_agents') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
@@ -45,8 +49,9 @@
               {{ _("Alerts") }}
             </button>
           </li>
-          <li class="md:me-2">
-            <button class="tab-btn w-full inline-flex items-center justify-center px-4 py-3 rounded-lg md:rounded-t-lg md:rounded-b-none bg-gray-700 md:bg-transparent border-0 md:border-b-2 border-transparent text-gray-300 hover:bg-gray-600 md:hover:bg-transparent hover:text-gray-100 md:hover:text-gray-600 md:hover:border-gray-300 md:dark:hover:text-gray-300 dark:bg-gray-800 md:dark:bg-transparent dark:hover:bg-gray-700 md:dark:hover:bg-transparent group transition-colors"
+          <li class="min-w-0">
+            <button class="tab-btn settings-tab"
+                    aria-pressed="false"
                     hx-get="{{ url_for('media_servers.list_servers') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
@@ -60,8 +65,9 @@
               {{ _("Servers") }}
             </button>
           </li>
-          <li class="md:me-2">
-            <button class="tab-btn w-full inline-flex items-center justify-center px-4 py-3 rounded-lg md:rounded-t-lg md:rounded-b-none bg-gray-700 md:bg-transparent border-0 md:border-b-2 border-transparent text-gray-300 hover:bg-gray-600 md:hover:bg-transparent hover:text-gray-100 md:hover:text-gray-600 md:hover:border-gray-300 md:dark:hover:text-gray-300 dark:bg-gray-800 md:dark:bg-transparent dark:hover:bg-gray-700 md:dark:hover:bg-transparent group transition-colors"
+          <li class="min-w-0">
+            <button class="tab-btn settings-tab"
+                    aria-pressed="false"
                     hx-get="{{ url_for('activity.activity_settings') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
@@ -76,8 +82,9 @@
               {{ _("Activity") }}
             </button>
           </li>
-          <li class="md:me-2">
-            <button class="tab-btn w-full inline-flex items-center justify-center px-4 py-3 rounded-lg md:rounded-t-lg md:rounded-b-none bg-gray-700 md:bg-transparent border-0 md:border-b-2 border-transparent text-gray-300 hover:bg-gray-600 md:hover:bg-transparent hover:text-gray-100 md:hover:text-gray-600 md:hover:border-gray-300 md:dark:hover:text-gray-300 dark:bg-gray-800 md:dark:bg-transparent dark:hover:bg-gray-700 md:dark:hover:bg-transparent group transition-colors"
+          <li class="min-w-0">
+            <button class="tab-btn settings-tab"
+                    aria-pressed="false"
                     hx-get="{{ url_for('connections.list_connections') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
@@ -94,8 +101,9 @@
               {{ _("Connections") }}
             </button>
           </li>
-          <li class="md:me-2">
-            <button class="tab-btn w-full inline-flex items-center justify-center px-4 py-3 rounded-lg md:rounded-t-lg md:rounded-b-none bg-gray-700 md:bg-transparent border-0 md:border-b-2 border-transparent text-gray-300 hover:bg-gray-600 md:hover:bg-transparent hover:text-gray-100 md:hover:text-gray-600 md:hover:border-gray-300 md:dark:hover:text-gray-300 dark:bg-gray-800 md:dark:bg-transparent dark:hover:bg-gray-700 md:dark:hover:bg-transparent group transition-colors"
+          <li class="min-w-0">
+            <button class="tab-btn settings-tab"
+                    aria-pressed="false"
                     hx-get="{{ url_for('admin_accounts.list_admins') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
@@ -109,8 +117,9 @@
               {{ _("Admins") }}
             </button>
           </li>
-          <li class="md:me-2">
-            <button class="tab-btn w-full inline-flex items-center justify-center px-4 py-3 rounded-lg md:rounded-t-lg md:rounded-b-none bg-gray-700 md:bg-transparent border-0 md:border-b-2 border-transparent text-gray-300 hover:bg-gray-600 md:hover:bg-transparent hover:text-gray-100 md:hover:text-gray-600 md:hover:border-gray-300 md:dark:hover:text-gray-300 dark:bg-gray-800 md:dark:bg-transparent dark:hover:bg-gray-700 md:dark:hover:bg-transparent group transition-colors"
+          <li class="min-w-0">
+            <button class="tab-btn settings-tab"
+                    aria-pressed="false"
                     hx-get="{{ url_for('settings.ldap_settings') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
@@ -126,8 +135,9 @@
               {{ _("LDAP") }}
             </button>
           </li>
-          <li class="md:me-2">
-            <button class="tab-btn w-full inline-flex items-center justify-center px-4 py-3 rounded-lg md:rounded-t-lg md:rounded-b-none bg-gray-700 md:bg-transparent border-0 md:border-b-2 border-transparent text-gray-300 hover:bg-gray-600 md:hover:bg-transparent hover:text-gray-100 md:hover:text-gray-600 md:hover:border-gray-300 md:dark:hover:text-gray-300 dark:bg-gray-800 md:dark:bg-transparent dark:hover:bg-gray-700 md:dark:hover:bg-transparent group transition-colors"
+          <li class="min-w-0">
+            <button class="tab-btn settings-tab"
+                    aria-pressed="false"
                     hx-get="{{ url_for('wizard_admin.list_steps') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
@@ -143,8 +153,9 @@
             </button>
           </li>
           {% if is_plus_enabled %}
-            <li class="md:me-2">
-              <button class="tab-btn w-full inline-flex items-center justify-center px-4 py-3 rounded-lg md:rounded-t-lg md:rounded-b-none bg-gray-700 md:bg-transparent border-0 md:border-b-2 border-transparent text-gray-300 hover:bg-gray-600 md:hover:bg-transparent hover:text-gray-100 md:hover:text-gray-600 md:hover:border-gray-300 md:dark:hover:text-gray-300 dark:bg-gray-800 md:dark:bg-transparent dark:hover:bg-gray-700 md:dark:hover:bg-transparent group transition-colors"
+            <li class="min-w-0">
+              <button class="tab-btn settings-tab"
+                      aria-pressed="false"
                       hx-get="/plus/audit/"
                       hx-target="#tab-body"
                       hx-swap="innerHTML"
@@ -161,15 +172,16 @@
               </button>
             </li>
           {% endif %}
-          <li class="md:me-2">
-            <button class="tab-btn w-full px-4 py-3 rounded-lg text-gray-600 dark:text-gray-300"
+          <li class="min-w-0">
+            <button class="tab-btn settings-tab"
+                    aria-pressed="false"
                     hx-get="{{ url_for('settings.invitation_email_settings') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML">{{ _("Invitation email") }}</button>
           </li>
-          <li class="md:me-2">
+          <li class="min-w-0">
             <a href="{{ url_for('watchstate.settings') }}"
-               class="block w-full px-4 py-3 rounded-lg text-gray-600 dark:text-gray-300 hover:text-primary">{{ _("WatchState") }}</a>
+               class="settings-tab settings-link">{{ _("Watch history (WatchState)") }} <span aria-hidden="true">↗</span></a>
           </li>
         </ul>
       </div>
@@ -182,52 +194,18 @@
   {# ───────────────── Tab highlighting for horizontal tabs ───────────────── #}
   <script>
       function setActiveTab(btn) {
-          if (!btn || !btn.classList.contains("tab-btn")) return;
-
-          // Reset all tabs to inactive state
-          document.querySelectorAll(".tab-btn").forEach((b) => {
-              // Reset mobile styles (pill buttons)
-              b.classList.remove("bg-primary", "text-white");
-              b.classList.add("bg-gray-700", "dark:bg-gray-800", "text-gray-300");
-
-              // Reset desktop styles (underline tabs)
-              b.classList.remove("text-primary", "border-primary");
-              b.classList.add("border-transparent");
-
-              // Reset icon colors
-              const icon = b.querySelector("svg");
-              if (icon) {
-                  icon.classList.remove("text-white", "text-primary");
-                  icon.classList.add("text-gray-400");
-              }
+          if (!btn || !btn.matches("#settings-tabs .tab-btn")) return;
+          document.querySelectorAll("#settings-tabs .tab-btn").forEach((item) => {
+              item.setAttribute("aria-pressed", item === btn ? "true" : "false");
           });
-
-          // Set active tab - Mobile (pill button with primary background)
-          btn.classList.remove("bg-gray-700", "dark:bg-gray-800", "text-gray-300", "border-transparent");
-          btn.classList.add("bg-primary", "text-white", "border-primary");
-
-          // Set active icon
-          const activeIcon = btn.querySelector("svg");
-          if (activeIcon) {
-              activeIcon.classList.remove("text-gray-400");
-              activeIcon.classList.add("text-white");
-          }
       }
 
-      // Active tab highlighting - fires before HTMX request
-      document.body.addEventListener("htmx:beforeRequest", (evt) => {
-          const btn = evt.detail.elt;
-          if (btn && btn.classList.contains("tab-btn")) {
-              setActiveTab(btn);
-          }
-      });
-
-      // Active tab highlighting - fires after HTMX request completes
-      document.body.addEventListener("htmx:afterRequest", (evt) => {
-          const btn = evt.detail.elt;
-          if (btn && btn.classList.contains("tab-btn")) {
-              setActiveTab(btn);
-          }
-      });
+      // Settings is inserted repeatedly by HTMX; keep one delegated listener.
+      if (!window.wizarrSettingsTabsBound) {
+          window.wizarrSettingsTabsBound = true;
+          document.body.addEventListener("htmx:afterRequest", (event) => {
+              if (event.detail.successful) setActiveTab(event.detail.elt);
+          });
+      }
   </script>
 {% endblock main %}

@@ -1465,3 +1465,18 @@ class WatchStateLink(db.Model):
     __table_args__ = (
         db.UniqueConstraint("plex_user_id", "emby_user_id", name="uq_watchstate_pair"),
     )
+
+
+class WatchStateDiscovery(db.Model):
+    """Short-lived, credential-free result of an administrator's match lookup."""
+
+    __tablename__ = "watchstate_discovery"
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
+    )
+    user = db.relationship("User")
+    state = db.Column(db.String(24), nullable=False, default="queued", index=True)
+    message = db.Column(db.String(500), nullable=True)
+    fingerprint = db.Column(db.String(64), nullable=False)
+    requested_at = db.Column(db.DateTime, nullable=False)
+    checked_at = db.Column(db.DateTime, nullable=True)

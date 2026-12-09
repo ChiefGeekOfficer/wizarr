@@ -53,6 +53,9 @@ def config():
         "enabled": values.get("enabled") == "true",
         "default_mode": values.get("default_mode", "off"),
         "auto_invites": values.get("auto_invites") == "true",
+        "invitation_default": values.get("default_mode", "off")
+        if values.get("auto_invites") == "true"
+        else "off",
     }
 
 
@@ -80,7 +83,14 @@ def save_config(form):
         raise ValueError(
             "Existing account mappings belong to the saved WatchState installation. Keep its URL or review the mappings before changing installations."
         )
-    mode = form.get("default_mode", "off")
+    # The current form has one invitation-default selector. Keep accepting the
+    # previous fields so old clients/forms do not unexpectedly enable automation.
+    unified_default = form.get("invitation_default")
+    mode = (
+        unified_default
+        if unified_default is not None
+        else form.get("default_mode", "off")
+    )
     if mode not in MODES:
         raise ValueError("Choose a valid invitation default.")
     if mode == "two_way" and not form.get("acknowledge"):
@@ -95,7 +105,9 @@ def save_config(form):
         "url": url,
         "key": encrypted,
         "enabled": "true" if form.get("enabled") else "false",
-        "auto_invites": "true" if form.get("auto_invites") else "false",
+        "auto_invites": "true"
+        if (mode != "off" if unified_default is not None else form.get("auto_invites"))
+        else "false",
         "default_mode": mode,
     }
     for name, value in values.items():
@@ -765,6 +777,8 @@ def queue_recovery(link, action, token=""):
 
 def process_pending(app):
     """Called by the elected scheduler leader, one bounded batch at a time."""
+    from app.services import watchstate_discovery
+
     with app.app_context():
         if not config()["enabled"]:
             return
@@ -780,6 +794,7 @@ def process_pending(app):
             ).all():
                 waiting.message = "WatchState is unavailable or its version is unsupported. Test the saved connection in Settings; the worker will retry."
             db.session.commit()
+            watchstate_discovery.connection_failed()
             current_app.logger.warning("WatchState background connection check failed")
             return
         for link in (
@@ -842,3 +857,5 @@ def process_pending(app):
                 except Exception:
                     safe = "WatchState could not restore the previous sync settings. Review the pair's import/export settings in WatchState before retrying."
                 _save(link, "error", safe[:500])
+
+        watchstate_discovery.process_pending(api)

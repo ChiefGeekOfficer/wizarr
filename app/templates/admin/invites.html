@@ -1,10 +1,13 @@
-<section class="py-8 animate__animated animate__fadeIn animate__faster">
-  <div class="container px-4 mx-auto">
+<section class="admin-page py-6 sm:py-8 animate__animated animate__fadeIn animate__faster">
+  <div class="admin-container px-4 mx-auto">
     <!-- Header with New Invite button -->
-    <div class="flex justify-between items-center mb-6">
-      <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ _("Invitations") }}</h1>
+    <div class="admin-page-header flex flex-wrap justify-between items-start gap-4 mb-6">
+      <div>
+        <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ _("Invitations") }}</h1>
+        <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">{{ _("Send access to your servers and track who has joined.") }}</p>
+      </div>
       <button id="newInviteBtn"
-              class="bg-primary hover:bg-primary_hover text-white font-medium px-6 py-3 rounded-lg shadow-lg transition-all duration-200 flex items-center gap-2"
+              class="bg-primary hover:bg-primary_hover text-white font-medium px-6 py-3 rounded-lg shadow-sm transition-all duration-200 flex items-center gap-2"
               onclick="openInviteModal()">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path>
@@ -13,7 +16,7 @@
       </button>
     </div>
     <form id="invite-filters"
-          class="flex flex-col sm:flex-row gap-3 mb-4"
+          class="admin-filter-panel flex flex-col sm:flex-row gap-3 mb-4"
           onsubmit="event.preventDefault()">
       <div class="flex-1">
         <label for="invite_search" class="sr-only">{{ _("Search invitations") }}</label>

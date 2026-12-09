@@ -1,10 +1,10 @@
-from flask import Blueprint, abort, redirect, render_template, request, url_for
+from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required
 from sqlalchemy import or_
 
 from app.extensions import db, limiter
 from app.models import MediaServer, User, WatchStateLink
-from app.services import watchstate
+from app.services import watchstate, watchstate_discovery
 from app.services.watchstate_client import WatchStateError
 
 watchstate_bp = Blueprint("watchstate", __name__)
@@ -103,7 +103,26 @@ def user(db_id):
         candidates=candidates,
         links=links,
         config=cfg,
+        discovery=watchstate_discovery.status(account),
         error=error,
         active=cfg["enabled"]
         and any(link.state in watchstate.ACTIVE for link in links),
     )
+
+
+@watchstate_bp.post("/users/<int:db_id>/watchstate/discover")
+@login_required
+@limiter.limit("10 per minute")
+def discover(db_id):
+    account = db.get_or_404(User, db_id)
+    try:
+        row = watchstate_discovery.enqueue(
+            account, force=request.form.get("force") == "1"
+        )
+    except ValueError as exc:
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(error=str(exc)), 400
+        return redirect(url_for("watchstate.user", db_id=db_id))
+    if request.accept_mimetypes.best == "application/json":
+        return jsonify(state=row.state)
+    return redirect(url_for("watchstate.user", db_id=db_id))

@@ -654,9 +654,10 @@ def test_admin_user_page_renders_actions_without_exposing_credentials(
     source, destination, fake = pair
     response = admin_client.get(f"/users/{source.id}/watchstate")
     assert response.status_code == 200
-    assert "Check identity" in response.text
-    assert destination.username in response.text
-    assert "Select an account" in response.text
+    assert "Looking for an existing match" in response.text
+    assert "watchstate-discovery" in response.text
+    assert "Select an account" not in response.text
+    assert "Create watch-history match" not in response.text
     for secret in (
         "WATCHSTATE-SECRET",
         "PLEX-ADMIN",
@@ -725,7 +726,7 @@ def test_admin_inspect_queues_without_remote_writes_on_http_request(admin_client
     assert fake.writes == []
     status = admin_client.get(response.location)
     assert status.status_code == 200
-    assert "15 seconds" in status.text
+    assert "Next status update in {seconds}s" in status.text
     assert "visibilitychange" in status.text
 
 
@@ -781,3 +782,28 @@ def test_same_platform_pair_is_rejected(admin_client, session, pair):
     assert response.status_code == 200
     assert "one Plex account and one Emby account" in response.text
     assert WatchStateLink.query.count() == 0
+
+
+@pytest.mark.parametrize(
+    "mode,auto", [("off", False), ("map", True), ("two_way", True)]
+)
+def test_one_invitation_setting_maps_to_effective_automatic_behavior(pair, mode, auto):
+    service.save_config(
+        {
+            "url": "http://watchstate.invalid",
+            "enabled": "on",
+            "invitation_default": mode,
+            "acknowledge": "on",
+        }
+    )
+    assert service.config()["default_mode"] == mode
+    assert service.config()["auto_invites"] is auto
+
+
+def test_settings_have_one_invitation_default_not_a_redundant_enable_checkbox(
+    admin_client, pair
+):
+    response = admin_client.get("/settings/watchstate")
+    assert 'name="invitation_default"' in response.text
+    assert 'name="auto_invites"' not in response.text
+    assert "After Plex → Emby signup" in response.text

@@ -1,101 +1,147 @@
 {% extends "base.html" %}
-{% block title %}{{ _("WatchState") }}{% endblock title %}
+{% block title %}{{ _("WatchState settings") }}{% endblock title %}
 {% block main %}
-  <section class="px-4 py-6 sm:px-6 lg:px-8">
-    <div class="max-w-3xl mx-auto space-y-6">
+  {% set field = "mt-2 w-full rounded-lg border border-gray-300 bg-white px-3 py-3 text-gray-900 focus:border-primary focus:ring-2 focus:ring-primary/20 dark:border-gray-600 dark:bg-gray-900 dark:text-white" %}
+  <section class="admin-surface px-4 py-6 sm:px-6 lg:px-8">
+    <div class="mx-auto max-w-3xl space-y-6">
       <a href="{{ url_for('settings.page') }}"
-         class="text-sm text-primary hover:underline">{{ _("Back to settings") }}</a>
-      <div>
-        <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ _("WatchState") }}</h1>
-        <p class="mt-2 text-gray-600 dark:text-gray-400">{{ _("Connect Plex and Emby accounts, then choose whether to copy or keep their watch state synchronized.") }}</p>
-      </div>
+         class="inline-flex min-h-11 items-center text-sm font-medium text-primary hover:underline">← {{ _("Settings") }}</a>
+      <header class="space-y-2">
+        <div class="flex flex-wrap items-center gap-3">
+          <h1 class="text-3xl font-bold tracking-tight text-gray-900 dark:text-white">{{ _("WatchState settings") }}</h1>
+          <span class="rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-600 dark:bg-gray-700 dark:text-gray-300">{{ _("Enabled") if config.enabled else _("Disabled") }}</span>
+        </div>
+        <p class="text-gray-600 dark:text-gray-400">{{ _("Match Plex and Emby users and manage their watch-history sync.") }}</p>
+        <p class="text-sm text-gray-500 dark:text-gray-400">{{ _("Emby Connect is separate: it handles TV sign-in, not watch history.") }}</p>
+      </header>
       {% if error %}<p role="alert"
-   class="rounded-lg bg-red-100 p-4 text-red-800 dark:bg-red-900 dark:text-red-200">{{ error }}</p>{% endif %}
+   class="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">{{ error }}</p>{% endif %}
       {% if message %}<p role="status"
-   class="rounded-lg bg-green-100 p-4 text-green-800 dark:bg-green-900 dark:text-green-200">{{ message }}</p>{% endif %}
+   class="rounded-xl border border-green-200 bg-green-50 p-4 text-green-800 dark:border-green-800 dark:bg-green-950 dark:text-green-200">{{ message }}</p>{% endif %}
       <form method="post"
             action="{{ url_for('watchstate.settings') }}"
-            class="space-y-5 rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
+            class="space-y-5">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <div>
-          <label for="watchstate-url"
-                 class="block mb-2 font-medium text-gray-900 dark:text-white">{{ _("WatchState address") }}</label>
-          <input id="watchstate-url"
-                 type="url"
-                 name="url"
-                 value="{{ config.url or '' }}"
-                 placeholder="http://watchstate:8080"
-                 required
-                 class="w-full rounded-lg border border-gray-300 bg-gray-50 p-3 text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
-          <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ _("Use the address Wizarr can reach. Include a subpath if WatchState uses one.") }}</p>
-        </div>
-        <div>
-          <label for="watchstate-api-key"
-                 class="block mb-2 font-medium text-gray-900 dark:text-white">{{ _("WatchState API key") }}</label>
-          <input id="watchstate-api-key"
-                 type="password"
-                 name="api_key"
-                 autocomplete="new-password"
-                 class="w-full rounded-lg border border-gray-300 bg-gray-50 p-3 text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
-          <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{% if config.configured %}{{ _("A key is saved. Leave this blank to keep it.") }}{% else %}{{ _("Enter your WatchState WS_API_KEY. It stays on the server.") }}{% endif %}</p>
-        </div>
-        <label class="flex items-start gap-3 text-gray-900 dark:text-white">
-          <input type="checkbox"
-                 name="enabled"
-                 value="1"
-                 {% if config.enabled %}checked{% endif %}
-                 class="mt-1 rounded border-gray-300">
-          <span>{{ _("Enable the WatchState integration") }}</span>
-        </label>
-        <div class="border-t border-gray-200 pt-5 dark:border-gray-600">
-          <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ _("New invitations") }}</h2>
-          <label class="mt-3 flex items-start gap-3 text-gray-900 dark:text-white">
+        <section class="space-y-5 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6 dark:border-gray-700 dark:bg-gray-800"
+                 aria-labelledby="connection-heading">
+          <div>
+            <h2 id="connection-heading"
+                class="text-lg font-semibold text-gray-900 dark:text-white">{{ _("WatchState connection") }}</h2>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ _("Use your existing WatchState v1.11.1 installation.") }}</p>
+          </div>
+          <label class="flex items-center gap-3 font-medium text-gray-900 dark:text-white">
             <input type="checkbox"
-                   name="auto_invites"
+                   name="enabled"
                    value="1"
-                   {% if config.auto_invites %}checked{% endif %}
-                   class="mt-1 rounded border-gray-300">
-            <span>{{ _("Automatically connect accounts after cross-server invitations are accepted") }}</span>
+                   {% if config.enabled %}checked{% endif %}
+                   class="h-5 w-5 rounded border-gray-300 text-primary focus:ring-primary">
+            {{ _("Enable WatchState integration") }}
           </label>
-          <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ _("Applies when inviting an existing user to the other platform. An uncertain account match needs administrator review.") }}</p>
-          <label for="watchstate-default-mode"
-                 class="mt-4 block mb-2 font-medium text-gray-900 dark:text-white">{{ _("Default for new account pairs") }}</label>
-          <select id="watchstate-default-mode"
-                  name="default_mode"
-                  class="w-full rounded-lg border border-gray-300 bg-gray-50 p-3 text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
-            <option value="off"
-                    {% if config.default_mode == 'off' %}selected{% endif %}>{{ _("Do not connect automatically") }}</option>
-            <option value="map"
-                    {% if config.default_mode == 'map' %}selected{% endif %}>{{ _("Connect accounts only") }}</option>
-            <option value="two_way"
-                    {% if config.default_mode == 'two_way' %}selected{% endif %}>{{ _("Keep Plex and Emby synchronized") }}</option>
-          </select>
-          <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ _("Two-way sync uses WatchState's conflict rules. It can mark items unwatched and change resume progress. Existing mappings retain their settings unless you explicitly change them.") }}</p>
-          <label class="mt-3 flex items-start gap-3 text-sm text-gray-700 dark:text-gray-300">
-            <input type="checkbox"
-                   name="acknowledge"
-                   value="1"
-                   class="mt-1 rounded border-gray-300">
-            <span>{{ _("If I select two-way sync, I allow watched and resume state to change on both servers for new pairs.") }}</span>
-          </label>
+          <div>
+            <label for="watchstate-url"
+                   class="block text-sm font-medium text-gray-900 dark:text-white">{{ _("WatchState address") }}</label>
+            <input id="watchstate-url"
+                   type="url"
+                   name="url"
+                   value="{{ config.url or '' }}"
+                   placeholder="http://watchstate:8080"
+                   required
+                   class="{{ field }}"
+                   aria-describedby="watchstate-url-help">
+            <p id="watchstate-url-help"
+               class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ _("Use the address reachable from the Wizarr container.") }}</p>
+          </div>
+          <div>
+            <label for="watchstate-api-key"
+                   class="block text-sm font-medium text-gray-900 dark:text-white">{{ _("WatchState API key") }}</label>
+            <input id="watchstate-api-key"
+                   type="password"
+                   name="api_key"
+                   autocomplete="new-password"
+                   class="{{ field }}"
+                   aria-describedby="watchstate-key-help">
+            <p id="watchstate-key-help"
+               class="mt-2 text-sm text-gray-500 dark:text-gray-400">{% if config.configured %}{{ _("Key saved. Leave blank to keep it.") }}{% else %}{{ _("Enter WatchState’s WS_API_KEY. It stays on the server.") }}{% endif %}</p>
+          </div>
+        </section>
+        <section class="space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6 dark:border-gray-700 dark:bg-gray-800"
+                 aria-labelledby="defaults-heading">
+          <div>
+            <h2 id="defaults-heading"
+                class="text-lg font-semibold text-gray-900 dark:text-white">{{ _("New invitation default") }}</h2>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ _("Choose what happens after an existing Plex user joins Emby. Each new invitation can override this.") }}</p>
+          </div>
+          <div>
+            <label for="watchstate-default-mode"
+                   class="block text-sm font-medium text-gray-900 dark:text-white">{{ _("After Plex → Emby signup") }}</label>
+            <select id="watchstate-default-mode"
+                    name="invitation_default"
+                    class="{{ field }}">
+              <option value="off"
+                      {% if config.invitation_default == 'off' %}selected{% endif %}>{{ _("Do nothing automatically") }}</option>
+              <option value="map"
+                      {% if config.invitation_default == 'map' %}selected{% endif %}>{{ _("Create watch-history match only") }}</option>
+              <option value="two_way"
+                      {% if config.invitation_default == 'two_way' %}selected{% endif %}>{{ _("Match accounts and enable two-way sync") }}</option>
+            </select>
+          </div>
+          <p id="watchstate-default-help"
+             class="text-sm text-gray-600 dark:text-gray-300"></p>
+          <div id="watchstate-two-way-confirm"
+               {% if config.invitation_default != 'two_way' %}hidden{% endif %}
+               class="rounded-xl bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+            <label class="flex items-start gap-3">
+              <input type="checkbox"
+                     name="acknowledge"
+                     value="1"
+                     class="mt-0.5 h-5 w-5 shrink-0 rounded border-gray-300">
+              <span>{{ _("I allow sync to change watched status and resume progress on both servers for new matches.") }}</span>
+            </label>
+            <p class="mt-2">{{ _("WatchState’s import and export schedules must also be enabled.") }}</p>
+          </div>
+          <p class="text-sm text-gray-500 dark:text-gray-400">{{ _("Existing invitations and existing WatchState matches keep their settings.") }}</p>
+        </section>
+        <div class="flex flex-wrap gap-3">
+          <button type="submit"
+                  name="action"
+                  value="save"
+                  class="min-h-11 rounded-lg bg-primary px-5 py-3 text-sm font-semibold text-white hover:bg-primary_hover focus:ring-2 focus:ring-primary focus:ring-offset-2">{{ _("Save changes") }}</button>
+          <button type="submit"
+                  name="action"
+                  value="test"
+                  form="watchstate-test"
+                  {% if not config.configured %}disabled{% endif %}
+                  class="min-h-11 rounded-lg border border-gray-300 bg-white px-5 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">{{ _("Test connection") }}</button>
         </div>
-        <button type="submit"
-                name="action"
-                value="save"
-                class="rounded-lg bg-primary px-4 py-3 font-medium text-white hover:bg-primary_hover">{{ _("Save settings") }}</button>
+        <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Connection tests use saved settings. Save changes before testing.") }}</p>
       </form>
-      <form method="post"
-            action="{{ url_for('watchstate.settings') }}"
-            class="flex flex-wrap items-center gap-3">
+      <form id="watchstate-test"
+            method="post"
+            action="{{ url_for('watchstate.settings') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button type="submit"
-                name="action"
-                value="test"
-                {% if not config.configured %}disabled{% endif %}
-                class="rounded-lg border border-gray-300 px-4 py-3 font-medium text-gray-900 disabled:opacity-50 dark:border-gray-600 dark:text-white">{{ _("Test saved connection") }}</button>
-        <span class="text-sm text-gray-500 dark:text-gray-400">{{ _("Save any changes before testing.") }}</span>
       </form>
-      <p class="text-sm text-gray-500 dark:text-gray-400">{{ _("Turning this integration off pauses Wizarr work, status checks, and recovery. Existing WatchState jobs and schedules can continue. Re-enable it to finish pending work and restore temporary sync settings.") }}</p>
+      <details class="text-sm text-gray-500 dark:text-gray-400">
+        <summary class="cursor-pointer py-2 font-medium">{{ _("What happens if I disable the integration?") }}</summary>
+        <p class="mt-2">{{ _("Wizarr pauses checks and recovery. Existing WatchState jobs and schedules can continue. Re-enable the integration to finish pending work and restore temporary settings.") }}</p>
+      </details>
     </div>
   </section>
+  <script>
+    (function () {
+      const select = document.getElementById('watchstate-default-mode');
+      const confirm = document.getElementById('watchstate-two-way-confirm');
+      const descriptions = {
+        off: {{ _('No automatic WatchState setup. You can match existing users from Users → Watch history.')|tojson }},
+        map: {{ _('Create or reuse the match in WatchState. New accounts start with sync off; you can sync later from Users.')|tojson }},
+        two_way: {{ _('Create the match, read both histories, then enable ongoing sync using WatchState’s conflict rules.')|tojson }}
+      };
+      function update() {
+        document.getElementById('watchstate-default-help').textContent = descriptions[select.value];
+        confirm.hidden = select.value !== 'two_way';
+        confirm.querySelector('input').required = select.value === 'two_way';
+      }
+      select.addEventListener('change', update);
+      update();
+    })();
+  </script>
 {% endblock main %}

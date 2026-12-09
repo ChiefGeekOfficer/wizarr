@@ -17,7 +17,7 @@ invitations do not gain automatic synchronization during an upgrade.
 2. In Wizarr, open **Settings → WatchState**. Enter the address reachable from
    the Wizarr container and the WatchState `WS_API_KEY`. A reverse-proxy subpath
    is supported. Use the actual destination address rather than a redirect.
-3. Enable the integration, save, and select **Test saved connection**. This
+3. Enable the integration, save, and select **Test connection**. This
    checks an authenticated version endpoint; it does not start a sync.
 4. Initially leave automatic invitation matching off and test a disposable
    account pair from the Users page.
@@ -37,15 +37,26 @@ same WatchState/media-server accounts.
 
 ## Existing users
 
-Open a Plex or Emby user's details in **Users**, then choose **WatchState**.
-Select that person's account on the other platform and use **Check identity**.
-The check is queued for the background worker and reports whether WatchState
-already contains the exact pair.
+Open a Plex or Emby user's details in **Users**, then choose **Watch history**.
+Wizarr automatically looks for that account's existing WatchState match. When
+it finds the exact Plex and Emby accounts, the sync actions appear without
+selecting the other account or pressing a check button.
+
+Opening the page only checks existing configuration; it does not create a remote
+match or start synchronization. Results are cached for five minutes, with a
+**Refresh match** action when you need a fresh check. The status page shows the
+next update countdown while background work is pending. Changing the account or
+connection invalidates the cached check.
+
+If no match exists, select the other account and choose **Create watch-history
+match**. If the result is ambiguous, correct the imported users or the conflicting
+WatchState configuration before creating a match. Account names/emails alone
+never establish a cross-server match.
 
 - **Existing pair:** Wizarr reuses it without changing its import/export settings.
-- **One side already mapped:** **Connect missing accounts** adds only the missing
+- **One side already mapped:** **Create watch-history match** adds only the missing
   account to that identity. It does not create a duplicate identity.
-- **Neither mapped:** **Connect missing accounts** creates a dedicated identity
+- **Neither mapped:** **Create watch-history match** creates a dedicated identity
   with both import and export initially disabled.
 - **Conflicting or duplicate mappings:** Wizarr stops for administrator review.
   It never replaces another user's backend or invokes bulk identity provisioning.
@@ -62,9 +73,9 @@ Once the pair exists, the page offers:
 
 | Action | Effect |
 | --- | --- |
-| Check identity | Recheck the exact pair and its current sync configuration. |
-| Sync Plex to Emby once | Import Plex state, then run a scoped export to Emby. Temporary import settings are restored afterward. |
-| Enable two-way sync | Import both histories before enabling import/export on both backends. WatchState's existing schedules control subsequent synchronization. |
+| Refresh match | Recheck existing WatchState matches and their current sync configuration. |
+| Sync Plex → Emby once | Import Plex state, then run a scoped export to Emby. Temporary import settings are restored afterward. |
+| Keep both in sync | Import both histories before enabling import/export on both backends. WatchState's existing schedules control subsequent synchronization. |
 | Pause scheduled sync | Disable scheduled import/export flags for both accounts in this pair. Already-applied changes remain; running commands and webhook configuration require separate attention in WatchState. |
 
 Changing sync behavior requires the administrator to acknowledge that it can
@@ -74,12 +85,19 @@ shared history or synchronization policy indirectly.
 
 ## Automatic matching for new invitations
 
-Enable **Automatically connect accounts after cross-server invitations are
-accepted** and choose the default for new pairs:
+In **Settings → WatchState**, use the single **After Plex → Emby signup**
+selector:
 
-- **Do not connect automatically**
-- **Connect accounts only**
-- **Keep Plex and Emby synchronized**
+- **Do nothing automatically**: invitations do not initiate WatchState setup.
+- **Create watch-history match only**: create or reuse the pair; new backends
+  start with sync disabled.
+- **Match accounts and enable two-way sync**: match the pair, import both
+  histories, and enable synchronization using WatchState's schedules.
+
+The integration must be enabled for these defaults to apply. This replaces the
+old separate automatic-matching checkbox and default dropdown; existing settings
+retain their effective behavior. WatchState history matching is separate from
+Emby Connect TV sign-in.
 
 The invitation form also allows an explicit choice. The selected behavior is
 saved on the invitation so later default changes do not change it.
@@ -124,7 +142,7 @@ other accounts, or cannot be confirmed. WatchState defaults these schedules to
 disabled: its `WS_CRON_IMPORT` and `WS_CRON_EXPORT` settings control enablement,
 and their `_AT`/`_ARGS` settings control timing and scope. Configure them in
 WatchState deliberately, since global schedules can also affect your other
-existing mappings. Once corrected, use **Check identity** to refresh the status.
+existing mappings. Once corrected, use **Refresh match** to refresh the status.
 
 WatchState command completion is not an authoritative per-item success report.
 Wizarr checks command state and replayed output for failures or skipped work; it

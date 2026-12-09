@@ -571,3 +571,112 @@ Make sure disabled buttons don't get the pointer cursor.
 .wizard-steps .drag:active {
   @apply cursor-grabbing;
 }
+
+/* Shared admin surfaces. Public invitation artwork keeps its own layout. */
+.admin-shell {
+  height: 100vh;
+  height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+
+.admin-container {
+  width: 100%;
+  max-width: 90rem;
+}
+
+.admin-page-header h1 {
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+
+.admin-filter-panel,
+.settings-navigation {
+  @apply rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800;
+}
+
+.admin-empty-state {
+  @apply rounded-xl border border-dashed border-gray-300 bg-white px-6 py-12 text-sm text-gray-600 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300;
+}
+
+.admin-shell :where(button, a, input, select, textarea, summary):focus-visible,
+.admin-page :where(button, a, input, select, textarea, summary):focus-visible,
+.admin-surface :where(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+  box-shadow: none;
+}
+
+.admin-shell .nav-btn,
+.admin-shell #theme-toggle,
+.admin-shell #mobile-theme-toggle {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+
+.admin-shell #content {
+  scrollbar-gutter: stable;
+  scroll-padding-bottom: 5rem;
+  padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+}
+
+.admin-shell > header {
+  padding-top: 0.625rem;
+}
+
+@media (min-width: 768px) {
+  .admin-shell #content {
+    padding-bottom: 1rem;
+  }
+}
+
+.admin-filter-panel :where(input, select, button) {
+  min-width: 0;
+  min-height: 2.75rem;
+}
+
+.user-filters {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 640px) {
+  .user-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .user-filters {
+    grid-template-columns: minmax(10rem, 1fr) minmax(12rem, 2fr) minmax(12rem, 1fr) auto;
+  }
+}
+
+.settings-tab,
+.tab-btn.settings-tab {
+  @apply inline-flex w-full min-h-11 items-center justify-center gap-2 rounded-lg border border-transparent bg-transparent px-3 py-2 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white;
+}
+
+.settings-tab svg {
+  color: currentColor;
+  flex-shrink: 0;
+}
+
+.tab-btn.settings-tab[aria-pressed="true"] {
+  @apply border-primary/20 bg-primary/10 text-primary dark:bg-primary/15 dark:text-primary;
+}
+
+.settings-link {
+  @apply border-gray-200 dark:border-gray-600;
+}
+
+.admin-shell .user-card button[title] {
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-shell *,
+  .admin-page * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

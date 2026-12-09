@@ -4,7 +4,7 @@
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 animate__animated">
     {% if not users %}
       <p id="error_message"
-         class="text-center col-span-full dark:text-white">{{ _("There are currently no users.") }}</p>
+         class="admin-empty-state text-center col-span-full dark:text-white">{% if request.args.get("q") or request.args.get("server") %}{{ _("No users match these filters. Try another name or server.") }}{% else %}{{ _("There are currently no users.") }}{% endif %}</p>
     {% else %}
       {% for user in users %}
         <!-- Hidden checkbox used for selection -->
@@ -13,11 +13,11 @@
                class="sr-only link-check"
                name="uids"
                value="{{ user.id }}">
-        <label class="cursor-pointer block group transition-all duration-200 hover:shadow-md hover:-translate-y-1 animate__animated bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 relative user-card"
+        <label class="cursor-pointer block group transition-all duration-200 hover:shadow-md animate__animated bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 relative user-card"
                for="uid{{ user.id }}"
                data-user-id="{{ user.id }}">
           <!-- Card content -->
-          <div class="p-6 h-full">
+          <div class="p-4 sm:p-5 h-full">
             <div class="flex flex-col h-full">
               <!-- User Header -->
               <div class="flex items-start justify-between">

@@ -1,0 +1,49 @@
+<div class="space-y-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+  <p class="text-sm">{{ _("WatchState may have received the last command. Recover that job before starting another sync.") }}</p>
+  <form method="post"
+        action="{{ url_for('watchstate.user', db_id=user.id) }}"
+        class="space-y-3">
+    <input type="hidden"
+           name="csrf_token"
+           value="{{ csrf_token() }}"><input type="hidden"
+       name="link_id"
+       value="{{ link.id }}">
+    <label for="watchstate-command-{{ link.id }}"
+           class="block text-sm font-medium">{{ _("Existing WatchState command token") }}</label>
+    <input id="watchstate-command-{{ link.id }}"
+           type="text"
+           name="command_token"
+           required
+           autocomplete="off"
+           spellcheck="false"
+           pattern="[a-fA-F0-9]{64}"
+           class="{{ field }}">
+    <button type="submit"
+            name="action"
+            value="recover"
+            class="{{ secondary }}">{{ _("Resume tracking this command") }}</button>
+  </form>
+  <details class="text-sm">
+    <summary class="cursor-pointer py-2 font-medium">{{ _("No job remains in WatchState?") }}</summary>
+    <form method="post"
+          action="{{ url_for('watchstate.user', db_id=user.id) }}"
+          class="mt-3 space-y-3">
+      <input type="hidden"
+             name="csrf_token"
+             value="{{ csrf_token() }}"><input type="hidden"
+       name="link_id"
+       value="{{ link.id }}">
+      <label class="flex items-start gap-3">
+        <input type="checkbox"
+               name="acknowledge"
+               value="1"
+               required
+               class="mt-0.5 h-5 w-5 shrink-0 rounded border-gray-300"><span>{{ _("I checked WatchState and confirmed there is no queued or running command for this account pair.") }}</span>
+      </label>
+      <button type="submit"
+              name="action"
+              value="abandon"
+              class="{{ secondary }}">{{ _("Restore settings and clear interrupted work") }}</button>
+    </form>
+  </details>
+</div>

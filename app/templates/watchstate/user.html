@@ -1,214 +1,263 @@
 {% extends "base.html" %}
-{% block title %}{{ _("WatchState accounts") }}{% endblock title %}
+{% block title %}{{ _("Watch history") }}{% endblock title %}
 {% block main %}
-  <section class="px-4 py-6 sm:px-6 lg:px-8">
-    <div class="max-w-3xl mx-auto space-y-6">
-      <div class="flex flex-wrap justify-between gap-3 text-sm">
+  {% set discovery = discovery|default({}) %}
+  {% set checking = discovery.needs_check or discovery.active %}
+  {% set field = "mt-2 w-full rounded-lg border border-gray-300 bg-white px-3 py-3 text-gray-900 focus:border-primary focus:ring-2 focus:ring-primary/20 dark:border-gray-600 dark:bg-gray-900 dark:text-white" %}
+  {% set primary = "inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-white hover:bg-primary_hover" %}
+  {% set secondary = "inline-flex min-h-11 items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 disabled:opacity-50" %}
+  <section class="admin-surface px-4 py-6 sm:px-6 lg:px-8">
+    <div class="mx-auto max-w-4xl space-y-6">
+      <nav aria-label="{{ _('Watch history navigation') }}"
+           class="flex flex-wrap items-center justify-between gap-3 text-sm font-medium text-primary">
         <a href="{{ url_for('admin.users') }}"
-           class="text-primary hover:underline">{{ _("Back to users") }}</a>
+           class="inline-flex min-h-11 items-center hover:underline">← {{ _("Users") }}</a>
         <a href="{{ url_for('watchstate.settings') }}"
-           class="text-primary hover:underline">{{ _("WatchState settings") }}</a>
-      </div>
-      <div>
-        <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ _("WatchState accounts") }}</h1>
-        <p class="mt-2 break-words text-gray-600 dark:text-gray-400">{{ user.username }} · {{ user.server.name }}</p>
-      </div>
+           class="inline-flex min-h-11 items-center hover:underline">{{ _("WatchState settings") }}</a>
+      </nav>
+      <header class="flex flex-wrap items-start justify-between gap-4">
+        <div class="space-y-2">
+          <h1 class="text-3xl font-bold tracking-tight text-gray-900 dark:text-white">{{ _("Watch history") }}</h1>
+          <p class="break-words text-gray-600 dark:text-gray-400">{{ user.username }} <span aria-hidden="true">·</span> {{ user.server.name }}</p>
+          <p class="text-sm text-gray-500 dark:text-gray-400">{{ _("Plex and Emby watch-history matching, powered by WatchState.") }}</p>
+        </div>
+        {% if config.enabled and config.configured %}
+          <form method="post"
+                action="{{ url_for('watchstate.discover', db_id=user.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="force" value="1">
+            <button id="watchstate-refresh"
+                    type="submit"
+                    class="{{ secondary }}"
+                    {% if checking or active or discovery.retry_after|default(0) > 0 %}disabled{% endif %}>{{ _("Refresh match") }}</button>
+          </form>
+        {% endif %}
+      </header>
       {% if error %}<p role="alert"
-   class="rounded-lg bg-red-100 p-4 text-red-800 dark:bg-red-900 dark:text-red-200">{{ error }}</p>{% endif %}
-      {% if message %}<p role="status"
-   class="rounded-lg bg-green-100 p-4 text-green-800 dark:bg-green-900 dark:text-green-200">{{ message }}</p>{% endif %}
+   class="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">{{ error }}</p>{% endif %}
       {% if not config.enabled or not config.configured %}
-        <p role="status"
-           class="rounded-lg bg-yellow-100 p-4 text-yellow-900 dark:bg-yellow-900 dark:text-yellow-100">{{ _("Enable and test WatchState in Settings before managing account pairs. While disabled, Wizarr checks and recovery are paused; existing WatchState jobs may continue. Re-enable it to finish pending work and restore temporary settings.") }}</p>
+        <div role="status"
+             class="rounded-xl border border-amber-200 bg-amber-50 p-5 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+          <h2 class="font-semibold">{{ _("Set up WatchState to manage watch history") }}</h2>
+          <p class="mt-1 text-sm">{{ _("Enable and test WatchState in Settings. Existing WatchState schedules can continue while Wizarr checks are paused.") }}</p>
+          <a href="{{ url_for('watchstate.settings') }}"
+             class="mt-3 inline-flex min-h-11 items-center font-medium underline">{{ _("Open WatchState settings") }}</a>
+        </div>
+      {% elif checking %}
+        <div id="watchstate-discovery-status"
+             role="status"
+             aria-live="polite"
+             data-testid="watchstate-discovery"
+             data-state="{{ discovery.state }}"
+             class="rounded-xl border border-blue-200 bg-blue-50 p-5 text-blue-900 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-200">
+          <div class="flex items-center gap-3">
+            <span class="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-blue-500"
+                  aria-hidden="true"></span>
+            <h2 id="watchstate-discovery-heading" class="font-semibold">{{ _("Looking for an existing match…") }}</h2>
+          </div>
+          <p id="watchstate-discovery-feedback" class="mt-2 text-sm">{{ discovery.message if discovery.active else _("Existing WatchState matches will appear here automatically.") }}</p>
+          <p class="mt-2 text-sm" data-watchstate-countdown></p>
+        </div>
+      {% elif discovery.message %}
+        <div data-testid="watchstate-discovery"
+             data-state="{{ discovery.state }}"
+             class="rounded-xl border border-gray-200 bg-white px-5 py-4 text-sm text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
+          {% if discovery.state == "matched" %}<span class="font-medium text-green-700 dark:text-green-300">{{ _("Existing match found") }}</span>{% else %}{{ discovery.message }}{% endif %}
+        </div>
       {% endif %}
       {% if active and config.enabled and config.configured %}
-        <p role="status"
-           class="rounded-lg bg-blue-100 p-4 text-blue-900 dark:bg-blue-900 dark:text-blue-100">
-          {{ _("Work continues in the background. This page refreshes its saved status every 15 seconds.") }}
-          <a href="{{ url_for('watchstate.user', db_id=user.id) }}"
-             class="font-medium underline">{{ _("Refresh now") }}</a>
-        </p>
+        <div role="status"
+             class="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-200">
+          <p>{{ _("Work continues in the background. You can leave this page open or return later.") }}</p>
+          <p class="mt-1" data-watchstate-countdown></p>
+        </div>
       {% endif %}
+      {% set titles = {'queued': _('Queued'), 'processing': _('Checking accounts'), 'submitting': _('Starting sync'), 'importing': _('Reading watch history'), 'exporting': _('Updating Emby'), 'ready': _('Matched'), 'review': _('Needs attention'), 'error': _('Could not finish'), 'recovering': _('Recovering'), 'abandoning': _('Restoring settings')} %}
       {% for link in links %}
-        <article class="space-y-4 rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
-          <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ _("Plex and Emby account pair") }}</h2>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div class="min-w-0 rounded-lg bg-gray-50 p-3 dark:bg-gray-700">
-              <p class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Plex</p>
-              <p class="break-words font-medium text-gray-900 dark:text-white">{{ link.plex_user.username if link.plex_user else _("Account unavailable") }}</p>
-              <p class="break-words text-sm text-gray-500 dark:text-gray-400">{{ link.plex_user.server.name if link.plex_user and link.plex_user.server else '' }}</p>
-            </div>
-            <div class="min-w-0 rounded-lg bg-gray-50 p-3 dark:bg-gray-700">
-              <p class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Emby</p>
-              <p class="break-words font-medium text-gray-900 dark:text-white">{{ link.emby_user.username if link.emby_user else _("Account unavailable") }}</p>
-              <p class="break-words text-sm text-gray-500 dark:text-gray-400">{{ link.emby_user.server.name if link.emby_user and link.emby_user.server else '' }}</p>
-            </div>
+        <article data-testid="watchstate-pair"
+                 data-state="{{ link.state }}"
+                 class="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-4 dark:border-gray-700">
+            <h2 class="font-semibold text-gray-900 dark:text-white">{{ _("Watch-history match") }}</h2>
+            <span class="rounded-full px-3 py-1 text-xs font-medium
+                         {% if link.state == 'ready' %}bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-200{% elif link.state in ['review', 'error'] %}bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200{% else %}bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200{% endif %}">{{ titles.get(link.state, link.state) }}</span>
           </div>
-          <div class="text-gray-700 dark:text-gray-300">
-            <p class="font-medium">{{ link.state|replace('_', ' ')|capitalize }}</p>
-            {% if link.message %}<p class="mt-1 break-words text-sm">{{ link.message }}</p>{% endif %}
-            {% if link.identity %}<p class="mt-2 break-words text-sm">{{ _("WatchState identity") }}: {{ link.identity }}</p>{% endif %}
-            <p class="mt-2 text-sm">{{ _("Mode") }}: {% if link.mode == "two_way" %}{{ _("Two-way sync") }}{% else %}{{ _("Account mapping") }}{% endif %}</p>
-          </div>
-          {% if not link.plex_user or not link.emby_user %}
-            <p class="text-sm text-gray-600 dark:text-gray-400">{{ _("A Wizarr account in this pair was removed. Review any pending jobs and sync settings directly in WatchState.") }}</p>
-          {% endif %}
-          {% if link.phase == "uncertain" and config.enabled and config.configured %}
-            <div class="space-y-4 border-t border-gray-200 pt-4 dark:border-gray-600">
-              <p class="text-sm text-gray-700 dark:text-gray-300">{{ _("WatchState may have received the last command. Check its command history before retrying so the same work is not started twice.") }}</p>
-              <form method="post"
-                    action="{{ url_for('watchstate.user', db_id=user.id) }}"
-                    class="space-y-3">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="link_id" value="{{ link.id }}">
-                <label for="watchstate-command-{{ link.id }}"
-                       class="block text-sm font-medium text-gray-900 dark:text-white">{{ _("Existing WatchState command token") }}</label>
-                <input id="watchstate-command-{{ link.id }}"
-                       type="text"
-                       name="command_token"
-                       required
-                       autocomplete="off"
-                       spellcheck="false"
-                       pattern="[a-fA-F0-9]{64}"
-                       class="w-full rounded-lg border border-gray-300 bg-gray-50 p-3 text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
-                <button type="submit"
-                        name="action"
-                        value="recover"
-                        class="rounded-lg border border-primary px-4 py-2 text-sm font-medium text-primary">{{ _("Resume tracking this command") }}</button>
-              </form>
-              <form method="post"
-                    action="{{ url_for('watchstate.user', db_id=user.id) }}"
-                    class="space-y-3">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="link_id" value="{{ link.id }}">
-                <label class="flex items-start gap-3 text-sm text-gray-700 dark:text-gray-300">
-                  <input type="checkbox"
-                         name="acknowledge"
-                         value="1"
-                         required
-                         class="mt-1 rounded border-gray-300">
-                  <span>{{ _("I checked WatchState and confirmed there is no queued or running command for this account pair.") }}</span>
-                </label>
-                <button type="submit"
-                        name="action"
-                        value="abandon"
-                        class="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-900 dark:border-gray-600 dark:text-white">{{ _("Restore settings and clear interrupted work") }}</button>
-              </form>
+          <div class="space-y-5 p-5 sm:p-6">
+            <div class="grid gap-3 sm:grid-cols-2">
+              {% for platform, account in [('Plex', link.plex_user), ('Emby', link.emby_user)] %}
+                <div class="min-w-0 rounded-xl bg-gray-50 p-4 dark:bg-gray-900/50">
+                  <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{{ platform }}</p>
+                  <p class="mt-1 break-words font-semibold text-gray-900 dark:text-white">{{ account.username if account else _("Account unavailable") }}</p>
+                  <p class="mt-1 break-words text-sm text-gray-500 dark:text-gray-400">{{ account.server.name if account and account.server else '' }}</p>
+                </div>
+              {% endfor %}
             </div>
-          {% elif not active and config.enabled and config.configured and link.plex_user and link.emby_user %}
-            <form method="post"
-                  action="{{ url_for('watchstate.user', db_id=user.id) }}"
-                  class="flex flex-wrap gap-3">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <input type="hidden" name="link_id" value="{{ link.id }}">
-              <button type="submit"
-                      name="action"
-                      value="inspect"
-                      class="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-900 dark:border-gray-600 dark:text-white">{{ _("Check identity") }}</button>
+            <p class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ _("Not matched yet") if not link.identity or not link.plex_backend or not link.emby_backend else (_("Two-way sync configured") if link.mode == 'two_way' else _("Match saved · sync managed separately")) }}</p>
+            {% if link.message and link.state != "ready" %}<p class="break-words text-sm text-gray-600 dark:text-gray-300">{{ link.message }}</p>{% endif %}
+            {% if not link.plex_user or not link.emby_user %}<p class="text-sm text-gray-600 dark:text-gray-400">{{ _("A Wizarr account in this match was removed. Review pending work in WatchState.") }}</p>{% endif %}
+            {% if link.phase == "uncertain" and config.enabled and config.configured %}
+              {% include "watchstate/recovery.html" %}
+            {% elif not active and not checking and config.enabled and config.configured and link.plex_user and link.emby_user %}
               {% if not link.identity or not link.plex_backend or not link.emby_backend %}
-                <button type="submit"
-                        name="action"
-                        value="create"
-                        class="rounded-lg border border-primary px-4 py-2 text-sm font-medium text-primary">{{ _("Connect missing accounts") }}</button>
-              {% endif %}
-            </form>
-            {% if link.mode == "two_way" %}
-              <form method="post"
-                    action="{{ url_for('watchstate.user', db_id=user.id) }}"
-                    class="space-y-3 border-t border-gray-200 pt-4 dark:border-gray-600">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="link_id" value="{{ link.id }}">
-                <label class="flex items-start gap-3 text-sm text-gray-700 dark:text-gray-300">
-                  <input type="checkbox"
-                         name="acknowledge"
-                         value="1"
-                         required
-                         class="mt-1 rounded border-gray-300">
-                  <span>{{ _("Disable scheduled import/export for this account pair. Running jobs and webhooks may still apply changes.") }}</span>
-                </label>
-                <button type="submit"
-                        name="action"
-                        value="pause"
-                        class="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-900 dark:border-gray-600 dark:text-white">{{ _("Pause scheduled sync") }}</button>
-              </form>
-            {% endif %}
-            {% if link.identity and link.plex_backend and link.emby_backend %}
-              <form method="post"
-                    action="{{ url_for('watchstate.user', db_id=user.id) }}"
-                    class="space-y-3 border-t border-gray-200 pt-4 dark:border-gray-600">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="link_id" value="{{ link.id }}">
-                <label class="flex items-start gap-3 text-sm text-gray-700 dark:text-gray-300">
-                  <input type="checkbox"
-                         name="acknowledge"
-                         value="1"
-                         required
-                         class="mt-1 rounded border-gray-300">
-                  <span>{{ _("These accounts belong to the same person. I understand syncing can mark items unwatched and change resume progress.") }}</span>
-                </label>
-                <div class="flex flex-wrap gap-3">
+                <form method="post"
+                      action="{{ url_for('watchstate.user', db_id=user.id) }}"
+                      class="space-y-3">
+                  <input type="hidden"
+                         name="csrf_token"
+                         value="{{ csrf_token() }}"><input type="hidden"
+       name="link_id"
+       value="{{ link.id }}">
+                  <p class="text-sm text-gray-600 dark:text-gray-400">{{ _("Save this pair in WatchState before syncing its history.") }}</p>
                   <button type="submit"
                           name="action"
-                          value="copy"
-                          class="rounded-lg bg-primary px-4 py-3 text-sm font-medium text-white hover:bg-primary_hover">{{ _("Sync Plex to Emby once") }}</button>
-                  {% if link.mode != "two_way" %}<button type="submit"
+                          value="create"
+                          class="{{ primary }}">{{ _("Create watch-history match") }}</button>
+                </form>
+              {% else %}
+                <form method="post"
+                      action="{{ url_for('watchstate.user', db_id=user.id) }}"
+                      class="space-y-4 border-t border-gray-100 pt-5 dark:border-gray-700">
+                  <input type="hidden"
+                         name="csrf_token"
+                         value="{{ csrf_token() }}"><input type="hidden"
+       name="link_id"
+       value="{{ link.id }}">
+                  <label class="flex items-start gap-3 text-sm text-gray-600 dark:text-gray-300">
+                    <input type="checkbox"
+                           name="acknowledge"
+                           value="1"
+                           required
+                           class="mt-0.5 h-5 w-5 shrink-0 rounded border-gray-300"><span>{{ _("These accounts belong to the same person. Sync may change watched status and resume progress.") }}</span>
+                  </label>
+                  <div class="grid gap-3 sm:grid-cols-2">
+                    <div class="space-y-2">
+                      <button type="submit"
+                              name="action"
+                              value="copy"
+                              class="{{ primary }} w-full">{{ _("Sync Plex → Emby once") }}</button>
+                      <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Run one sync using WatchState’s matching and conflict rules.") }}</p>
+                    </div>
+                    {% if link.mode != "two_way" %}<div class="space-y-2"><button type="submit"
         name="action"
         value="two_way"
-        class="rounded-lg border border-primary px-4 py-3 text-sm font-medium text-primary">{{ _("Enable two-way sync") }}</button>{% endif %}
-                </div>
-              </form>
+        class="{{ secondary }} w-full">{{ _("Keep both in sync") }}</button><p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Enable ongoing two-way sync on WatchState’s schedule.") }}</p></div>{% endif %}
+                  </div>
+                </form>
+              {% endif %}
+              {% if link.mode == "two_way" %}
+                <details class="text-sm text-gray-600 dark:text-gray-400">
+                  <summary class="cursor-pointer py-2 font-medium">{{ _("Pause scheduled sync") }}</summary>
+                  <form method="post"
+                        action="{{ url_for('watchstate.user', db_id=user.id) }}"
+                        class="mt-3 space-y-3">
+                    <input type="hidden"
+                           name="csrf_token"
+                           value="{{ csrf_token() }}"><input type="hidden"
+       name="link_id"
+       value="{{ link.id }}">
+                    <label class="flex items-start gap-3">
+                      <input type="checkbox"
+                             name="acknowledge"
+                             value="1"
+                             required
+                             class="mt-0.5 h-5 w-5 shrink-0 rounded border-gray-300"><span>{{ _("Disable scheduled import/export for this pair. Running jobs and webhooks may still apply changes.") }}</span>
+                    </label>
+                    <button type="submit"
+                            name="action"
+                            value="pause"
+                            class="{{ secondary }}">{{ _("Pause scheduled sync") }}</button>
+                  </form>
+                </details>
+              {% endif %}
             {% endif %}
-          {% endif %}
+            <details class="text-sm text-gray-500 dark:text-gray-400">
+              <summary class="cursor-pointer py-2 font-medium">{{ _("Match details") }}</summary>
+              {% if link.identity %}<p class="mt-2 break-words">{{ _("WatchState identity") }}: {{ link.identity }}</p>{% endif %}
+              {% if link.state == "ready" and link.message %}<p class="mt-2 break-words">{{ link.message }}</p>{% endif %}
+              <p class="mt-2">{{ _("A finished sync command does not verify every item. WatchState reports unmatched media and item failures.") }}</p>
+            </details>
+          </div>
         </article>
       {% endfor %}
-      {% if not active and config.enabled and config.configured %}
-        <form method="post"
-              action="{{ url_for('watchstate.user', db_id=user.id) }}"
-              class="space-y-4 rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ _("Check another account pair") if links else _("Choose the other account") }}</h2>
-          {% if candidates %}
-            <label for="watchstate-target-user"
-                   class="block text-sm text-gray-600 dark:text-gray-400">{{ _("Select this person's account on the other platform. Wizarr will check WatchState for an existing identity first.") }}</label>
-            <select id="watchstate-target-user"
-                    name="target_user_id"
-                    required
-                    class="w-full rounded-lg border border-gray-300 bg-gray-50 p-3 text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
-              <option value="">{{ _("Select an account") }}</option>
-              {% for candidate in candidates %}<option value="{{ candidate.id }}">{{ candidate.username }} · {{ candidate.server.name }}{% if candidate.email %} · {{ candidate.email }}{% endif %}</option>{% endfor %}
-            </select>
-            <details class="text-sm text-gray-600 dark:text-gray-400">
-              <summary class="cursor-pointer">{{ _("Advanced: exact Plex user ID") }}</summary>
-              <label for="watchstate-plex-id" class="mt-3 block">{{ _("Use only when automatic Plex account resolution needs review. This is the numeric Plex account ID, not a Wizarr user ID.") }}</label>
-              <input id="watchstate-plex-id"
-                     name="plex_remote_id"
-                     inputmode="numeric"
-                     pattern="[0-9]+"
-                     class="mt-2 w-full rounded-lg border border-gray-300 bg-gray-50 p-3 text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
-            </details>
-            <button type="submit"
-                    name="action"
-                    value="inspect"
-                    class="rounded-lg bg-primary px-4 py-3 font-medium text-white hover:bg-primary_hover">{{ _("Check identity") }}</button>
-          {% else %}
-            <p class="text-sm text-gray-600 dark:text-gray-400">{{ _("No account on the other platform is available. Invite this user to the other server, or sync its users into Wizarr first.") }}</p>
-          {% endif %}
+      {% if not active and not checking and config.enabled and config.configured %}
+        <details {% if not links %}open{% endif %}
+                 class="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
+          <summary class="cursor-pointer py-1 font-semibold text-gray-900 dark:text-white">{{ _("Match another account") if links else _("Choose the other account") }}</summary>
+          <form method="post"
+                action="{{ url_for('watchstate.user', db_id=user.id) }}"
+                class="mt-4 space-y-4">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if candidates %}
+              <div>
+                <label for="watchstate-target-user"
+                       class="block text-sm text-gray-600 dark:text-gray-400">{{ _("Select this person’s account on the other platform.") }}</label>
+                <select id="watchstate-target-user"
+                        name="target_user_id"
+                        required
+                        class="{{ field }}"><option value="">{{ _("Select an account") }}</option>{% for candidate in candidates %}<option value="{{ candidate.id }}">{{ candidate.username }} · {{ candidate.server.name }}{% if candidate.email %} · {{ candidate.email }}{% endif %}</option>{% endfor %}</select>
+              </div>
+              <details class="text-sm text-gray-500 dark:text-gray-400">
+                <summary class="cursor-pointer py-2">{{ _("Advanced: exact Plex user ID") }}</summary>
+                <label for="watchstate-plex-id" class="mt-2 block">{{ _("Use the numeric Plex account ID only when automatic resolution needs help.") }}</label><input id="watchstate-plex-id"
+       name="plex_remote_id"
+       inputmode="numeric"
+       pattern="[0-9]+"
+       class="{{ field }}">
+              </details>
+              <button type="submit"
+                      name="action"
+                      value="create"
+                      class="{{ secondary }}">{{ _("Create watch-history match") }}</button>
+      {% else %}<p class="text-sm text-gray-500 dark:text-gray-400">{{ _("No account on the other platform is available. Invite this user there, or refresh that server’s users in Wizarr.") }}</p>{% endif %}
         </form>
+        </details>
       {% endif %}
-      <p class="text-sm text-gray-500 dark:text-gray-400">{{ _("WatchState handles media matching and conflict rules. A finished command is not proof that every item was copied; review WatchState for unmatched media or item failures.") }}</p>
     </div>
   </section>
-  {% if active and config.enabled and config.configured %}
+  {% if config.enabled and config.configured and (checking or active or discovery.retry_after|default(0) > 0) %}
     <script>
       (function () {
-        var refreshAt = Date.now() + 15000;
-        function refreshWhenVisible() {
-          if (document.visibilityState === 'visible' && Date.now() >= refreshAt) {
-            window.location.replace({{ url_for('watchstate.user', db_id=user.id)|tojson }});
+        const pageUrl = {{ url_for('watchstate.user', db_id=user.id)|tojson }};
+        let refreshAt = Date.now() + 15000;
+        let stopped = false;
+        const polling = {{ (checking or active or false)|tojson }};
+        const refreshButton = document.getElementById('watchstate-refresh');
+        const retryAt = Date.now() + {{ discovery.retry_after|default(0)|tojson }} * 1000;
+        const autoCheck = {{ (discovery.needs_check or false)|tojson }};
+        function tick() {
+          if (stopped) return;
+          if (!polling && refreshButton) {
+            const retrySeconds = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+            refreshButton.disabled = retrySeconds > 0;
+            refreshButton.textContent = retrySeconds ? {{ _('Refresh match in {seconds}s')|tojson }}.replace('{seconds}', retrySeconds) : {{ _('Refresh match')|tojson }};
           }
+          const seconds = Math.max(0, Math.ceil((refreshAt - Date.now()) / 1000));
+          document.querySelectorAll('[data-watchstate-countdown]').forEach(function (el) {
+            el.textContent = seconds ? {{ _('Next status update in {seconds}s')|tojson }}.replace('{seconds}', seconds) : {{ _('Updating status…')|tojson }};
+          });
+          if (polling && !autoCheck && document.visibilityState === 'visible' && Date.now() >= refreshAt) window.location.replace(pageUrl);
         }
-        window.setTimeout(refreshWhenVisible, 15000);
-        document.addEventListener('visibilitychange', refreshWhenVisible);
+        tick();
+        const timer = window.setInterval(tick, 1000);
+        document.addEventListener('visibilitychange', tick);
+        if (autoCheck) {
+          fetch({{ url_for('watchstate.discover', db_id=user.id)|tojson }}, {
+            method: 'POST', credentials: 'same-origin',
+            headers: {'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded'},
+            body: new URLSearchParams({csrf_token: document.querySelector('meta[name="csrf-token"]').content})
+          }).then(function (response) {
+            if (!response.ok) throw new Error('discovery');
+            return response.json();
+          }).then(function () { window.location.replace(pageUrl); }).catch(function () {
+            stopped = true;
+            window.clearInterval(timer);
+            document.getElementById('watchstate-discovery-heading').textContent = {{ _('Could not check the match')|tojson }};
+            document.querySelector('#watchstate-discovery-status .animate-pulse')?.classList.remove('animate-pulse');
+            if (refreshButton) { refreshButton.disabled = false; refreshButton.textContent = {{ _('Retry match check')|tojson }}; }
+            document.getElementById('watchstate-discovery-feedback').textContent = {{ _('The match check could not start. Reload this page to try again.')|tojson }};
+            document.querySelectorAll('[data-watchstate-countdown]').forEach(function (el) { el.textContent = ''; });
+          });
+        }
       })();
     </script>
   {% endif %}

@@ -17,7 +17,7 @@ document.addEventListener('DOMContentLoaded', function() {
      * Updates the document's theme class, saves the preference to localStorage
      */
     function toggleTheme() {
-        if (localStorage.getItem('color-theme') === 'light') {
+        if (!document.documentElement.classList.contains('dark')) {
             document.documentElement.classList.add('dark');
             localStorage.setItem('color-theme', 'dark');
         } else {
