@@ -56,13 +56,9 @@
         {{ join_date|default(_('Unknown')) if join_date else _('Unknown') }}
       </div>
       {% for emby_account in (user.identity.accounts if user.identity else [user]) if emby_account.server and emby_account.server.server_type == "emby" %}
-        <button type="button"
-                hx-get="{{ url_for('admin.emby_connect_setup', db_id=emby_account.id) }}"
-                hx-target="#invite-modal"
-                hx-swap="innerHTML"
-                hx-on::after-request="if (event.detail.successful) document.getElementById('modal')?.classList.add('hidden')"
-                onclick="event.stopPropagation()"
-                class="mt-3 rounded-lg border border-primary px-3 py-2 text-sm font-medium text-primary">{{ _("Set up Emby Connect") }}{% if emby_account.server %} · {{ emby_account.server.name }}{% endif %}</button>
+        {% with status_user=emby_account %}
+          {% include "admin/emby_connect_status_placeholder.html" %}
+        {% endwith %}
       {% endfor %}
       <!-- Account sections -->
       {% for info in accounts_info %}

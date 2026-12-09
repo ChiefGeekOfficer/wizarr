@@ -4,6 +4,11 @@ from datetime import UTC, datetime, timedelta
 
 # These descriptions intentionally do not claim to observe central signup/email.
 _STATES = {
+    "verify_ready": (
+        "Ready to verify Connect access",
+        "The account is already linked. The recipient can use this verification link to sign in with Emby Connect; no new account or link is created.",
+        "waiting",
+    ),
     "new": (
         "Local setup not started",
         "The invitee can return to their invitation to create their local account.",

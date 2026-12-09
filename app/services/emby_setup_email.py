@@ -47,35 +47,50 @@ def delivery_details(setup):
     )
 
 
-def _message(setup, config, key):
+def _message(setup, config, key, *, verification=False):
     message = EmailMessage()
     message["From"] = formataddr(
         (config.get("from_name") or "Wizarr", config["from_email"])
     )
     message["To"] = setup.recipient_email
-    message["Subject"] = "Set up Emby Connect for your existing account"
+    message["Subject"] = (
+        "Verify Emby Connect for your existing account"
+        if verification
+        else "Set up Emby Connect for your existing account"
+    )
     message["Date"] = format_datetime(datetime.now(UTC))
     domain = config["from_email"].rsplit("@", 1)[1]
     message["Message-ID"] = f"<wizarr-connect-{setup.id}-{key}@{domain}>"
     expires = invitation_email._aware(setup.expires_at).strftime(
         "%Y-%m-%d at %H:%M UTC"
     )
+    introduction = (
+        "Your existing Emby account already has a Connect link. Use this link to verify access with that Connect account; it will not replace the link.\n\n"
+        if verification
+        else "You can add Emby Connect to your existing Emby account for easier TV sign-in.\n\n"
+    )
+    next_steps = (
+        "Sign in with the linked Connect account on Emby's PIN page. If Emby sent a server-access confirmation email, accept it first. "
+        if verification
+        else "Connect is a separate optional account and may require signup, email confirmation and PIN verification. "
+    )
     message.set_content(
-        "You can add Emby Connect to your existing Emby account for easier TV sign-in.\n\n"
-        "Open your personal setup link on your phone or computer:\n"
+        introduction
+        + "Open your personal link on your phone or computer:\n"
         + link(setup, config)
         + "\n\nThis does not create another server account or change your password or library access. "
-        "Connect is a separate optional account and may require signup, email confirmation and PIN verification. "
-        "Wizarr never asks for your Connect password.\n\n"
-        + f"This setup link expires on {expires}. Keep it private. "
+        + next_steps
+        + "Wizarr never asks for your Connect password.\n\n"
+        + f"This personal link expires on {expires}. Keep it private. "
         "After starting, continue in the same browser.\n"
     )
     return message
 
 
-def send_setup(setup, key):
+def send_setup(setup, key, *, verification=False):
     """Consume each send action once, including interrupted and superseded actions."""
-    from app.services.emby_existing_connect import available
+    from app.services.emby_existing_connect import available, safe_target
+    from app.services.emby_setup_links import live_guard, validate_setup
 
     if db.session.get(EmbyConnectSetupMail, key) is not None:
         return "This send was already handled. Use Send again only for an intentional resend."
@@ -90,7 +105,7 @@ def send_setup(setup, key):
         recipient = invitation_email.email_address(setup.recipient_email)
         if recipient != setup.recipient_email:
             return "Check the recipient email before sending."
-        message = _message(setup, config, key)
+        message = _message(setup, config, key, verification=verification)
         password = (
             invitation_email._cipher().decrypt(config["password"].encode()).decode()
             if config.get("password")
@@ -108,6 +123,13 @@ def send_setup(setup, key):
         )
     except (ValueError, KeyError, InvalidToken, UnicodeError):
         return "Check the recipient and saved SMTP settings; re-enter the SMTP password if the server secret changed."
+    # UI rendering is not authorization: the remote link can change before send.
+    try:
+        user, _server = safe_target(setup)
+        status = live_guard(user, verification=verification)
+        validate_setup(setup, user, status, verification=verification)
+    except ValueError as exc:
+        return str(exc)
     now = datetime.now(UTC).replace(tzinfo=None)
     claimed = db.session.execute(
         db.update(EmbyConnectSetup)
@@ -116,6 +138,19 @@ def send_setup(setup, key):
             EmbyConnectSetup.revoked_at.is_(None),
             EmbyConnectSetup.expires_at > now,
             EmbyConnectSetup.state != "complete",
+            EmbyConnectSetup.user_id == user.id,
+            EmbyConnectSetup.server_id == user.server_id,
+            EmbyConnectSetup.external_user_id == user.token,
+            EmbyConnectSetup.connect_name == status["connect_name"]
+            if verification
+            else db.or_(
+                EmbyConnectSetup.connect_name.is_(None),
+                EmbyConnectSetup.connect_name == "",
+            ),
+            db.or_(
+                EmbyConnectSetup.locked_at.is_(None),
+                EmbyConnectSetup.locked_at < now - MAIL_LEASE,
+            ),
             db.or_(
                 EmbyConnectSetup.email_status.is_(None),
                 EmbyConnectSetup.email_status != "sending",

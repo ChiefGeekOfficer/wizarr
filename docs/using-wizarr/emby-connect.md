@@ -92,8 +92,9 @@ not reopen linking.
 
 ## Add Connect after joining
 
-In **Users**, find the existing **Emby** account and choose **Set up Emby Connect**.
-The same action is available in the user details/editor. It is Emby-specific;
+In **Users**, find the existing **Emby** account. Wizarr checks its exact Emby ID
+before offering **Set up Emby Connect**. The same live status appears in the user
+details/editor. It is Emby-specific;
 an account on Plex must first join Emby through the separate server invitation.
 
 1. Check or correct the recipient email and choose **Generate setup link**.
@@ -105,9 +106,31 @@ an account on Plex must first join Emby through the separate server invitation.
    they already have one. The signup return, automatic checks/countdown and
    account-specific PIN verification work as described above.
 4. Reopen this user's setup panel to see saved progress, the **ECS-N** support
-   reference, last check and sanitized API/mail diagnostics. This admin view
-   does not perform remote checks. Completion means access to the exact existing
+   reference, last check and sanitized API/mail diagnostics. Opening or refreshing
+   the panel performs a read-only check of the current Emby link; saved setup
+   history is shown separately. Completion means access to the exact existing
    Emby account was verified.
+
+The initial status is **Checking Connect**. Setup is available only after a valid
+read-back reports no link. Existing links show **Connect linked**, saved pending
+responses show **verification pending**, and matching account-specific completion
+evidence shows **Connect verified**. A saved verified record alone is insufficient:
+the current remote user ID, Connect name and link type must still match. A newer
+pending attempt supersedes older proof. A link name alone never proves email
+confirmation or recipient access.
+
+Linked users do not get the setup action or setup-email button. If access has not
+been verified through Wizarr, the administrator may deliberately issue a separate
+**verification** link. That recipient sees a PIN verification journey, without
+signup or a new account form. Its saved Connect-name checkpoint prevents relinking
+if the remote link is removed or changed before the recipient opens it.
+
+Every Generate and Send action independently repeats the live check; a stale
+page or direct POST cannot bypass it. An unavailable/malformed response, disabled
+account, changed identity, active operation, or unfinished original invitation
+blocks new issuance and email. Retry/refresh status is available, and existing
+history and revocation remain accessible during an Emby outage. None of these
+read-only admin checks create users, link accounts or send mail automatically.
 
 This dedicated link uses the exact saved Emby user ID. It never creates a user,
 asks for a new local password, changes library permissions/expiry, or consumes
@@ -117,13 +140,20 @@ it. If the account or server binding changes, the setup becomes unavailable.
 
 Links expire after seven days. Keep them private; the first valid setup submission
 binds the link to that browser, while email previews/GET requests do not claim it.
-Repeated generation reuses the outstanding record, including its original
-recipient. To correct an issued recipient, recover a lost browser, or replace an
+Repeated generation reuses a compatible, usable outstanding record, including its
+original recipient. Expired/completed/revoked or incompatible records remain in
+history and are not silently replaced. To correct an issued recipient, recover a lost browser, or replace an
 expired/completed link, explicitly **Revoke** it and generate a new one. Revoking
 only invalidates setup access; it does not unlink Connect or delete the account.
 An active setup/mail operation must finish (or its ten-minute lease expire)
 before revocation. Replayed generation/send actions cannot issue duplicate links
 or resend mail; uncertain delivery requires a deliberate new send.
+
+The admin live-status correction needs no new migration. Back up appdata and
+update the container normally. Rolling back only that correction restores the
+older unconditional setup button and removes the fresh issuance/email guards;
+avoid issuing existing-user links on that older build. Open verification-only
+links use the new `verify_ready` state and need the corrected build to finish.
 
 ### Updating and rolling back existing-account setup
 
@@ -509,3 +539,20 @@ For the first live pilot, select one existing Emby test user, record its remote 
 libraries and expiry, and complete a setup link. Confirm those values remain
 unchanged, no second user appears, and Connect/PIN discovers the server on a TV.
 Keep the local password available as a fallback during this pilot.
+
+## Live admin status review evidence
+
+The status correction is covered by exact-ID read-back tests, matching and stale
+verification evidence, malformed responses, account/connection changes during
+requests, unfinished original invitations, and direct Generate/Send bypass tests.
+Browser tests cover checking, linked, pending, verified, unavailable/retry, stale
+pages, all three user entrypoints, and verification-only PIN sign-in with no new
+link request. The admin UI and service use the same saved-record eligibility check;
+incompatible or terminal records show revoke/review guidance instead of a
+button that is guaranteed to fail. Real Emby and SMTP services are not contacted
+by these tests.
+
+- [Verified user card](../../screenshots/emby-connect-admin-status/user-card-verified-desktop.png)
+- [Already linked account](../../screenshots/emby-connect-admin-status/account-status-linked-desktop.png)
+- [Unavailable server](../../screenshots/emby-connect-admin-status/account-status-unavailable-desktop.png)
+- [Verification-only PIN](../../screenshots/emby-connect-admin-status/existing-link-verification-pin-phone.png)

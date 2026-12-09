@@ -11,7 +11,13 @@ import pytest
 from playwright.sync_api import expect
 
 from app.extensions import db
-from app.models import EmbyConnectSetup, Invitation, MediaServer, User
+from app.models import (
+    EmbyConnectOnboarding,
+    EmbyConnectSetup,
+    Invitation,
+    MediaServer,
+    User,
+)
 from tests.e2e.test_emby_lan_visibility_e2e import no_external_services  # noqa: F401
 from tests.e2e.test_invite_delete_e2e import invite_admin  # noqa: F401
 
@@ -32,10 +38,13 @@ class ExistingEmby:
         }
         self.calls = []
         self.pending = False
+        self.unavailable = False
 
     def request(self, _client, method, path, **kwargs):
         self.calls.append((method, path, deepcopy(kwargs)))
         if method == "GET" and path == f"/Users/{UID}":
+            if self.unavailable:
+                raise ConnectionError("Private server failure must not reach the UI")
             return deepcopy(self.user)
         if method == "POST" and path == f"/Users/{UID}/Connect/Link":
             assert not self.user.get("ConnectUserName"), (
@@ -92,6 +101,9 @@ def existing_setup(invite_admin, monkeypatch):  # noqa: F811
     remote = ExistingEmby()
     monkeypatch.setattr(
         "app.services.emby_existing_connect.connect_request", remote.request
+    )
+    monkeypatch.setattr(
+        "app.services.emby_account_status.connect_request", remote.request
     )
     url = urlsplit(page.url)
     return (
@@ -306,9 +318,7 @@ def test_admin_generates_copies_reuses_and_emails_existing_setup(
     page.set_viewport_size({"width": 1440, "height": 1100})
     page.get_by_role("button", name="Users", exact=True).click()
     card = page.locator(f'.user-card[data-user-id="{original["id"]}"]')
-    card.get_by_role(
-        "button", name="Set up Emby Connect · Family Emby", exact=True
-    ).click()
+    card.get_by_role("button", name="Set up Emby Connect", exact=True).click()
     modal = page.locator("#invite-modal")
     expect(
         modal.get_by_role("heading", name="Emby Connect setup", exact=True)
@@ -320,7 +330,8 @@ def test_admin_generates_copies_reuses_and_emails_existing_setup(
     expect(link).to_be_visible()
     setup_url = link.input_value()
     assert "/emby/setup/" in setup_url
-    assert not remote.calls and not deliveries
+    assert not any(method == "POST" for method, _, _ in remote.calls)
+    assert not deliveries
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     modal.get_by_role("button", name="Copy setup link", exact=True).click()
     expect(modal.get_by_role("button", name="Copied!", exact=True)).to_be_visible()
@@ -356,10 +367,17 @@ def test_admin_generates_copies_reuses_and_emails_existing_setup(
     finally:
         context.close()
     modal.get_by_role("button", name="Close", exact=True).click()
-    card.get_by_role(
-        "button", name="Set up Emby Connect · Family Emby", exact=True
-    ).click()
-    expect(modal.get_by_text("Connect verified", exact=False)).to_be_visible()
+    card.get_by_role("button", name="Refresh status", exact=True).click()
+    expect(card.locator(".emby-account-status")).to_have_attribute(
+        "data-connect-state", "verified"
+    )
+    expect(
+        card.get_by_role("button", name="Set up Emby Connect", exact=True)
+    ).to_have_count(0)
+    card.get_by_role("button", name="View status / history", exact=True).click()
+    expect(modal.locator("[data-live-connect-status]")).to_have_attribute(
+        "data-live-connect-status", "verified"
+    )
     screenshot(page, "admin-existing-account-complete-desktop")
     assert_account_preserved(setup, remote, original)
 
@@ -417,9 +435,7 @@ def test_existing_user_dialog_hands_control_to_setup_dialog(
     card.get_by_title(entry, exact=True).click()
     editor = page.locator("#modal")
     expect(editor).to_be_visible()
-    editor.get_by_role(
-        "button", name="Set up Emby Connect · Family Emby", exact=True
-    ).click()
+    editor.get_by_role("button", name="Set up Emby Connect", exact=True).click()
     setup_dialog = page.locator("#invite-modal")
     expect(
         setup_dialog.get_by_role("heading", name="Emby Connect setup", exact=True)
@@ -427,4 +443,329 @@ def test_existing_user_dialog_hands_control_to_setup_dialog(
     expect(editor).to_be_hidden()
     setup_dialog.get_by_role("button", name="Close", exact=True).click()
     expect(setup_dialog).to_be_empty()
-    assert not remote.calls
+    assert not any(method == "POST" for method, _, _ in remote.calls)
+
+
+def admin_status_card(page, user_id):
+    page.get_by_role("button", name="Users", exact=True).click()
+    return page.locator(f'.user-card[data-user-id="{user_id}"]')
+
+
+def status_capture(page, name):
+    if output := os.getenv("EMBY_ADMIN_STATUS_SCREENSHOTS"):
+        path = Path(output)
+        path.mkdir(parents=True, exist_ok=True)
+        page.screenshot(
+            path=str(path / f"{name}.png"), full_page=True, animations="disabled"
+        )
+
+
+def test_admin_unknown_status_never_offers_setup_before_live_check(existing_setup):
+    page, _url, setup, remote, original = existing_setup
+    pending = []
+    page.route("**/emby-connect-status*", lambda route: pending.append(route))
+    with page.expect_request("**/emby-connect-status*"):
+        card = admin_status_card(page, original["id"])
+    expect(
+        card.get_by_role("button", name="Checking Connect status…", exact=True)
+    ).to_be_disabled()
+    expect(
+        card.get_by_role("button", name="Set up Emby Connect", exact=True)
+    ).to_have_count(0)
+    expect(
+        card.get_by_role("button", name="Verify Connect access", exact=True)
+    ).to_have_count(0)
+    assert len(pending) == 1
+    pending[0].continue_()
+    expect(card.locator(".emby-account-status")).to_have_attribute(
+        "data-connect-state", "unlinked"
+    )
+    expect(
+        card.get_by_role("button", name="Set up Emby Connect", exact=True)
+    ).to_be_visible()
+    assert remote.calls and all(method == "GET" for method, _, _ in remote.calls)
+    assert_account_preserved(setup, remote, original)
+
+
+@pytest.mark.parametrize("state", ["linked", "pending", "verified"])
+def test_admin_linked_states_use_live_exact_id_and_original_invitation_history(
+    existing_setup, state
+):
+    page, _url, setup, remote, original = existing_setup
+    from app.services.emby_setup_links import target_key
+
+    remote.user.update(ConnectUserName="connectfamily", ConnectLinkType="LinkedUser")
+    setup.active_key = target_key(db.session.get(User, setup.user_id))
+    db.session.commit()
+    if state == "pending":
+        setup.state = "pending"
+        setup.connect_name = "connectfamily"
+        setup.link_is_pending = True
+        db.session.commit()
+    if state == "verified":
+        db.session.add(
+            EmbyConnectOnboarding(
+                invitation_id=Invitation.query.one().id,
+                server_id=setup.server_id,
+                user_id=setup.user_id,
+                external_user_id=UID,
+                slot="single",
+                owner_hash="original-invitation-browser",
+                username=setup.username,
+                email="contact@example.com",
+                connect_email="connect@example.com",
+                connect_name="connectfamily",
+                state="complete" if state == "verified" else "pending",
+                link_is_pending=state == "pending",
+                link_is_new_user_invitation=False,
+                connect_verified_at=datetime.now(UTC).replace(tzinfo=None)
+                if state == "verified"
+                else None,
+            )
+        )
+        db.session.commit()
+    page.set_viewport_size({"width": 1440, "height": 1100})
+    card = admin_status_card(page, original["id"])
+    expect(card.locator(".emby-account-status")).to_have_attribute(
+        "data-connect-state", state
+    )
+    expect(
+        card.get_by_role("button", name="Set up Emby Connect", exact=True)
+    ).to_have_count(0)
+    expect(
+        card.get_by_role("button", name="Verify Connect access", exact=True)
+    ).to_have_count(0 if state == "verified" else 1)
+    status_capture(page, f"user-card-{state}-desktop")
+    card.get_by_role("button", name="View status / history", exact=True).click()
+    modal = page.locator("#invite-modal")
+    expect(modal.locator("[data-live-connect-status]")).to_have_attribute(
+        "data-live-connect-status", state
+    )
+    expect(
+        modal.get_by_role("button", name="Generate setup link", exact=True)
+    ).to_have_count(0)
+    expect(
+        modal.get_by_role("button", name="Send setup email", exact=True)
+    ).to_have_count(0)
+    expect(
+        modal.get_by_role("button", name="Generate verification link", exact=True)
+    ).to_have_count(1 if state == "pending" else 0)
+    if state == "linked":
+        expect(modal.get_by_role("status")).to_have_text(
+            "This saved link does not match the current Connect account. Revoke it and generate a verification link."
+        )
+        expect(
+            modal.get_by_role("button", name="Revoke setup link", exact=True)
+        ).to_be_visible()
+    status_capture(page, f"account-status-{state}-desktop")
+    if state == "linked":
+        modal.get_by_role("button", name="Revoke setup link", exact=True).click()
+        expect(
+            modal.get_by_role("button", name="Generate verification link", exact=True)
+        ).to_be_visible()
+    assert all(method == "GET" for method, _, _ in remote.calls)
+    assert_account_preserved(setup, remote, original)
+
+
+def test_admin_unavailable_retry_and_modal_reopen_always_recheck(existing_setup):
+    page, _url, setup, remote, original = existing_setup
+    remote.unavailable = True
+    page.set_viewport_size({"width": 1440, "height": 1100})
+    card = admin_status_card(page, original["id"])
+    expect(card.locator(".emby-account-status")).to_have_attribute(
+        "data-connect-state", "unavailable"
+    )
+    expect(
+        card.get_by_role("button", name="Set up Emby Connect", exact=True)
+    ).to_have_count(0)
+    assert "Private server failure" not in page.content()
+    status_capture(page, "user-card-unavailable-desktop")
+    remote.unavailable = False
+    card.get_by_role("button", name="Retry status", exact=True).click()
+    expect(card.locator(".emby-account-status")).to_have_attribute(
+        "data-connect-state", "unlinked"
+    )
+    card.get_by_role("button", name="Set up Emby Connect", exact=True).click()
+    modal = page.locator("#invite-modal")
+    expect(modal.locator("[data-live-connect-status]")).to_have_attribute(
+        "data-live-connect-status", "unlinked"
+    )
+    expect(
+        modal.get_by_role("button", name="Generate setup link", exact=True)
+    ).to_be_visible()
+    remote.unavailable = True
+    modal.get_by_role("button", name="Refresh status", exact=True).click()
+    expect(modal.locator("[data-live-connect-status]")).to_have_attribute(
+        "data-live-connect-status", "unavailable"
+    )
+    expect(
+        modal.get_by_role("button", name="Generate setup link", exact=True)
+    ).to_have_count(0)
+    expect(
+        modal.get_by_role("button", name="Send setup email", exact=True)
+    ).to_have_count(0)
+    status_capture(page, "account-status-unavailable-desktop")
+    modal.get_by_role("button", name="Close", exact=True).click()
+    remote.unavailable = False
+    remote.user.update(ConnectUserName="connectfamily", ConnectLinkType="LinkedUser")
+    card.get_by_role("button", name="View status / history", exact=True).click()
+    expect(modal.locator("[data-live-connect-status]")).to_have_attribute(
+        "data-live-connect-status", "linked"
+    )
+    expect(
+        modal.get_by_role("button", name="Generate setup link", exact=True)
+    ).to_have_count(0)
+    assert all(method == "GET" for method, _, _ in remote.calls)
+    assert_account_preserved(setup, remote, original)
+
+
+def test_admin_stale_generate_after_link_does_not_issue_or_email(existing_setup):
+    page, _url, seed, remote, original = existing_setup
+    db.session.delete(seed)
+    db.session.commit()
+    card = admin_status_card(page, original["id"])
+    card.get_by_role("button", name="Set up Emby Connect", exact=True).click()
+    modal = page.locator("#invite-modal")
+    expect(
+        modal.get_by_role("button", name="Generate setup link", exact=True)
+    ).to_be_visible()
+    remote.user.update(ConnectUserName="connectfamily", ConnectLinkType="LinkedUser")
+    with page.expect_response(
+        lambda response: (
+            response.request.method == "POST"
+            and response.url.endswith("/emby-connect-setup")
+        )
+    ):
+        modal.get_by_role("button", name="Generate setup link", exact=True).click()
+    expect(modal.locator("[data-live-connect-status]")).to_have_attribute(
+        "data-live-connect-status", "linked"
+    )
+    expect(
+        modal.get_by_role("button", name="Generate setup link", exact=True)
+    ).to_have_count(0)
+    expect(modal.get_by_role("textbox", name="Setup link", exact=True)).to_have_count(0)
+    expect(
+        modal.get_by_role("button", name="Send setup email", exact=True)
+    ).to_have_count(0)
+    db.session.expire_all()
+    assert EmbyConnectSetup.query.count() == 0
+    assert all(method == "GET" for method, _, _ in remote.calls)
+    user = db.session.get(User, original["id"])
+    assert {
+        column.name: getattr(user, column.name) for column in User.__table__.columns
+    } == original
+    assert not Invitation.query.one().used
+
+
+@pytest.mark.parametrize(
+    "removed", [False, True], ids=["verify-linked", "removed-before-verify"]
+)
+def test_admin_explicit_verification_uses_pin_without_signup_or_relink(
+    existing_setup, monkeypatch, browser, removed
+):
+    page, _url, seed, remote, original = existing_setup
+    db.session.delete(seed)
+    db.session.commit()
+    remote.user.update(ConnectUserName="connectfamily", ConnectLinkType="LinkedUser")
+    pin_requests = []
+
+    def central(method, path, **kwargs):
+        pin_requests.append((method, path))
+        assert method == "POST" and path == "/pin"
+        return {"Pin": "12345", "DeviceId": kwargs["data"]["deviceId"]}
+
+    monkeypatch.setattr("app.services.emby_connect_pin._central", central)
+    card = admin_status_card(page, original["id"])
+    card.get_by_role("button", name="Verify Connect access", exact=True).click()
+    modal = page.locator("#invite-modal")
+    expect(
+        modal.get_by_role("button", name="Generate setup link", exact=True)
+    ).to_have_count(0)
+    modal.get_by_role("button", name="Generate verification link", exact=True).click()
+    link = modal.get_by_role("textbox", name="Verification link", exact=True)
+    expect(link).to_be_visible()
+    target = link.input_value()
+    expect(
+        modal.get_by_role("button", name="Send setup email", exact=True)
+    ).to_have_count(0)
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    try:
+        recipient = context.new_page()
+        recipient.goto(target)
+        expect(
+            recipient.get_by_role(
+                "heading", name="Verify Emby Connect access", exact=True
+            )
+        ).to_be_visible()
+        expect(recipient.get_by_label("Emby Connect email", exact=True)).to_have_count(
+            0
+        )
+        expect(
+            recipient.get_by_role(
+                "button", name="Create Emby Connect account", exact=True
+            )
+        ).to_have_count(0)
+        if removed:
+            remote.user.pop("ConnectUserName")
+            remote.user.pop("ConnectLinkType")
+        recipient.get_by_role(
+            "button", name="Verify my Connect access", exact=True
+        ).click()
+        if removed:
+            expect(
+                recipient.get_by_role(
+                    "heading",
+                    name="Your administrator needs to check this setup",
+                    exact=True,
+                )
+            ).to_be_visible()
+            assert not pin_requests
+        else:
+            expect(recipient.locator("[data-connect-pin-code]")).to_have_text("12345")
+            assert pin_requests == [("POST", "/pin")]
+            status_capture(recipient, "existing-link-verification-pin-phone")
+    finally:
+        context.close()
+    db.session.expire_all()
+    setup = EmbyConnectSetup.query.one()
+    assert all(method == "GET" for method, _, _ in remote.calls)
+    assert_account_preserved(setup, remote, original)
+
+
+@pytest.mark.parametrize("initial", [True, False], ids=["initial-load", "refresh"])
+def test_admin_status_transport_failure_keeps_setup_disabled_until_retry(
+    existing_setup, initial
+):
+    page, _url, setup, remote, original = existing_setup
+    if initial:
+        page.route("**/emby-connect-status*", lambda route: route.fulfill(status=503))
+    card = admin_status_card(page, original["id"])
+    if initial:
+        expect(
+            card.get_by_role("button", name="Retry status", exact=True)
+        ).to_be_visible()
+        expect(
+            card.get_by_role("button", name="Set up Emby Connect", exact=True)
+        ).to_have_count(0)
+    else:
+        expect(card.locator(".emby-account-status")).to_have_attribute(
+            "data-connect-state", "unlinked"
+        )
+        page.route("**/emby-connect-status*", lambda route: route.fulfill(status=503))
+        with page.expect_response("**/emby-connect-status*"):
+            card.get_by_role("button", name="Refresh status", exact=True).click()
+        expect(
+            card.get_by_role("button", name="Set up Emby Connect", exact=True)
+        ).to_be_disabled()
+        expect(card.locator("[data-status-note]")).to_contain_text("Retry")
+    page.unroute("**/emby-connect-status*")
+    card.get_by_role(
+        "button", name="Retry status" if initial else "Refresh status", exact=True
+    ).click()
+    expect(card.locator(".emby-account-status")).to_have_attribute(
+        "data-connect-state", "unlinked"
+    )
+    expect(
+        card.get_by_role("button", name="Set up Emby Connect", exact=True)
+    ).to_be_enabled()
+    assert_account_preserved(setup, remote, original)

@@ -31,6 +31,7 @@ STATES = CHECKABLE | {
     "connect_waiting",
     "email_unavailable",
     "ready",
+    "verify_ready",
 }
 
 
@@ -354,7 +355,14 @@ def snapshot(setup, outcome=None, retry_after=CHECK_INTERVAL):
             if setup.state == "support"
             else "retry_required"
             if setup.state
-            in ("signup", "link_error", "email_unavailable", "ready", "linking")
+            in (
+                "signup",
+                "link_error",
+                "email_unavailable",
+                "ready",
+                "verify_ready",
+                "linking",
+            )
             else "waiting"
         )
     checked = setup.last_checked_at

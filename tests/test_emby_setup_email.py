@@ -17,7 +17,16 @@ from tests.test_invitation_email import FakeSMTP, mail_setup  # noqa: F401
 
 
 @pytest.fixture
-def setup_link(mail_setup):  # noqa: F811
+def setup_link(mail_setup, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(
+        "app.services.emby_account_status.check_user",
+        lambda _user: {
+            "state": "unlinked",
+            "can_setup": True,
+            "can_verify": False,
+            "connect_name": None,
+        },
+    )
     user = User(
         username="existing-family",
         email="original@example.com",

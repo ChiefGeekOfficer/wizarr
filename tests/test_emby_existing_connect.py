@@ -513,3 +513,30 @@ def test_user_deleted_during_remote_read_gets_generic_unavailable_page(
     assert setup.finished_at is None
     assert fake.count(f"/Users/{UID}/Connect/Link") == 0
     create.assert_not_called()
+
+
+@pytest.mark.parametrize("link", ["same", "removed", "changed"])
+def test_verification_only_link_never_offers_signup_or_posts_link(
+    client, existing, link
+):
+    setup, _, _, fake, create_pin, _ = existing
+    setup.state = "verify_ready"
+    setup.connect_name = "existing-connect"
+    db.session.commit()
+    if link != "removed":
+        fake.user.update(
+            ConnectUserName="existing-connect" if link == "same" else "another",
+            ConnectLinkType="LinkedUser",
+        )
+    page = client.get(PATH)
+    assert page.status_code == 200 and "Verify my Connect access" in page.text
+    assert (
+        'name="connect_email"' not in page.text
+        and 'value="prepare_signup"' not in page.text
+    )
+    result = client.post(PATH, data={"action": "finish"})
+    assert result.status_code in (200, 302)
+    assert not any(method == "POST" for method, _, _ in fake.calls)
+    assert create_pin.call_count == (1 if link == "same" else 0)
+    if link != "same":
+        assert setup.state == "support"

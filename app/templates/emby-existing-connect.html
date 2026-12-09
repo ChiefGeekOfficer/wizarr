@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Add Emby Connect{% endblock title %}
+{% block title %}Emby Connect{% endblock title %}
 {% block main %}
   <main class="min-h-screen bg-gradient-to-br from-gray-100 via-emerald-100 to-white px-5 py-10 text-gray-900 dark:from-slate-900 dark:via-green-950 dark:to-slate-900 dark:text-white">
     <div class="mx-auto max-w-lg">
@@ -10,7 +10,7 @@
         </div>
       {% else %}
         <p class="mb-3 text-sm font-semibold uppercase tracking-wider text-green-700 dark:text-green-400">{{ server.name }} · Emby Connect</p>
-        <h1 class="mb-5 text-3xl font-extrabold text-green-800 dark:text-green-300">{{ _("Add Emby Connect to your existing account") }}</h1>
+        <h1 class="mb-5 text-3xl font-extrabold text-green-800 dark:text-green-300">{{ _("Verify Emby Connect access") if setup.connect_name and not setup.connect_email else _("Add Emby Connect to your existing account") }}</h1>
         <div class="rounded-2xl border border-gray-200 bg-white/90 p-6 shadow-xl dark:border-gray-700 dark:bg-gray-800/80">
           <p class="mb-5 break-words text-sm">{{ _("Server account:") }} <strong>{{ setup.username }}</strong></p>
           {% if error %}<p role="alert" class="mb-4 rounded-lg bg-red-50 p-3 text-red-800">{{ error }}</p>{% endif %}
@@ -48,6 +48,20 @@
                  data-submit-status
                  role="status"
                  class="mt-3 text-sm">{{ _("Saving your progress. Keep this page open.") }}</p>
+            </form>
+          {% elif setup.state == "verify_ready" %}
+            <p class="mb-4">{{ _("Your server account already has an Emby Connect link. Sign in to that Connect account to verify your access.") }}</p>
+            <p class="mb-5 text-sm">{{ _("You do not need to create another account. Verification will not replace your existing link or change your password or libraries.") }}</p>
+            <form method="post" data-connect-submit>
+              {{ form.hidden_tag() }}
+              <input type="hidden" name="action" value="finish">
+              <button type="submit"
+                      data-busy-label="{{ _('Preparing verification…') }}"
+                      class="w-full rounded-xl bg-green-700 px-4 py-3 font-semibold text-white">{{ _("Verify my Connect access") }}</button>
+              <p hidden
+                 data-submit-status
+                 role="status"
+                 class="mt-3 text-sm">{{ _("Checking your existing link and preparing a sign-in PIN…") }}</p>
             </form>
           {% elif setup.state == "connect_waiting" %}
             <h2 class="mb-3 text-2xl font-bold">{{ _("Finish your Connect signup") }}</h2>

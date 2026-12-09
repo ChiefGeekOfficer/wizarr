@@ -1963,6 +1963,30 @@ def emby_setup_status(invite_id: int):
     return response
 
 
+def _emby_status_subject(db_id, binding):
+    """Do not render controls for a deleted or rebound account after a live read."""
+    from sqlalchemy.orm.exc import ObjectDeletedError
+
+    try:
+        user = db.session.get(User, db_id, populate_existing=True)
+        if user is None:
+            abort(404)
+        server = (
+            db.session.get(MediaServer, user.server_id, populate_existing=True)
+            if user.server_id
+            else None
+        )
+        if (
+            (user.server_id, user.token) != binding
+            or not server
+            or server.server_type != "emby"
+        ):
+            abort(400)
+        return user
+    except ObjectDeletedError:
+        abort(404)
+
+
 @admin_bp.route("/user/<int:db_id>/emby-connect-setup", methods=["GET", "POST"])
 @login_required
 @limiter.limit("20 per minute", methods=["POST"])
@@ -1970,6 +1994,7 @@ def emby_connect_setup(db_id: int):
     """Explicit setup issuance, mail, and revocation for an existing Emby user."""
     from app.models import EmbyConnectSetup
     from app.services import emby_setup_email, emby_setup_links
+    from app.services.emby_account_status import check_user
     from app.services.emby_admin_status import attempt_status
     from app.services.emby_diagnostics import (
         safe_description,
@@ -1978,6 +2003,7 @@ def emby_connect_setup(db_id: int):
     )
 
     user = db.get_or_404(User, db_id)
+    binding = (user.server_id, user.token)
     try:
         current_key = emby_setup_links.target_key(user)
     except ValueError:
@@ -1989,25 +2015,33 @@ def emby_connect_setup(db_id: int):
     if request.method == "POST":
         action = request.form.get("action")
         try:
-            if action == "generate":
-                key = invitation_email.token_key(
-                    request.form.get("action_token"), "emby-setup-create", user.id
+            if action in {"generate", "generate_verify"}:
+                verification = action == "generate_verify"
+                purpose = (
+                    "emby-setup-verify-create" if verification else "emby-setup-create"
                 )
-                selected = emby_setup_links.create_or_reuse(user, key, recipient)
+                key = invitation_email.token_key(
+                    request.form.get("action_token"), purpose, user.id
+                )
+                selected = emby_setup_links.create_or_reuse(
+                    user, key, recipient, verification=verification
+                )
                 notice = "Setup record shown below. Existing account permissions and password are unchanged."
-            elif action in {"send", "revoke"}:
+            elif action in {"send", "send_verify", "revoke"}:
                 selected = db.get_or_404(
                     EmbyConnectSetup, request.form.get("setup_id", type=int)
                 )
                 if selected not in emby_setup_links.history(user):
                     abort(404)
-                purpose = (
-                    "emby-setup-email" if action == "send" else "emby-setup-revoke"
-                )
+                purpose = {
+                    "send": "emby-setup-email",
+                    "send_verify": "emby-setup-verify-email",
+                    "revoke": "emby-setup-revoke",
+                }[action]
                 key = invitation_email.token_key(
                     request.form.get("action_token"), purpose, selected.id
                 )
-                if action == "send":
+                if action in {"send", "send_verify"}:
                     if (
                         selected.active_key != current_key
                         or selected.revoked_at
@@ -2016,7 +2050,9 @@ def emby_connect_setup(db_id: int):
                         raise ValueError(
                             "This setup link is no longer active for the selected account."
                         )
-                    error = emby_setup_email.send_setup(selected, key)
+                    error = emby_setup_email.send_setup(
+                        selected, key, verification=action == "send_verify"
+                    )
                     if not error:
                         notice = "Email submission finished. Check the delivery status below; SMTP acceptance does not confirm inbox delivery."
                 else:
@@ -2026,8 +2062,34 @@ def emby_connect_setup(db_id: int):
                 abort(400)
         except ValueError as exc:
             error = str(exc)
+    live_status = check_user(user)
+    user = _emby_status_subject(db_id, binding)
     entries = []
+    verification_mode = not live_status["can_setup"] and live_status["can_verify"]
+    generation_allowed = live_status["can_setup"] or live_status["can_verify"]
+    generation_error = None
     for setup in emby_setup_links.history(user):
+        normal_allowed = verification_allowed = False
+        eligibility_errors = {}
+        if setup.active_key == current_key:
+            for verification in (False, True):
+                try:
+                    emby_setup_links.validate_setup(
+                        setup, user, live_status, verification=verification
+                    )
+                except ValueError as exc:
+                    eligibility_errors[verification] = str(exc)
+                    continue
+                if verification:
+                    verification_allowed = True
+                else:
+                    normal_allowed = True
+        if setup.active_key == current_key and generation_allowed:
+            generation_allowed = (
+                verification_allowed if verification_mode else normal_allowed
+            )
+            if not generation_allowed:
+                generation_error = eligibility_errors.get(verification_mode)
         progress = attempt_status(setup)
         progress["reference"] = f"ECS-{setup.id}"
         target_valid = emby_setup_links.is_current_target(setup, user)
@@ -2043,12 +2105,7 @@ def emby_connect_setup(db_id: int):
         expired = setup.expires_at and setup.expires_at.replace(
             tzinfo=datetime.UTC
         ) <= datetime.datetime.now(datetime.UTC)
-        active = (
-            setup.active_key == current_key
-            and not setup.revoked_at
-            and not expired
-            and target_valid
-        )
+        active = normal_allowed or verification_allowed
         entries.append(
             {
                 "setup": setup,
@@ -2078,10 +2135,17 @@ def emby_connect_setup(db_id: int):
                 ),
                 "active": active,
                 "expired": expired,
+                "verification": verification_allowed,
+                "send_allowed": active,
                 "url": emby_setup_email.link(setup) if active else None,
                 "mail_state": emby_setup_email.delivery_state(setup),
                 "mail_details": emby_setup_email.delivery_details(setup),
-                "email_token": invitation_email.token("emby-setup-email", setup.id),
+                "email_token": invitation_email.token(
+                    "emby-setup-verify-email"
+                    if verification_allowed
+                    else "emby-setup-email",
+                    setup.id,
+                ),
                 "revoke_token": invitation_email.token("emby-setup-revoke", setup.id),
             }
         )
@@ -2089,11 +2153,58 @@ def emby_connect_setup(db_id: int):
         render_template(
             "admin/emby_connect_setup.html",
             setup_user=user,
+            live_status=live_status,
+            live_error=safe_description(
+                live_status["diagnostic_code"], live_status["http_status"]
+            )
+            if live_status["state"] == "unavailable"
+            else None,
+            verification_mode=verification_mode,
+            generation_allowed=generation_allowed,
+            generation_error=generation_error,
             entries=entries,
             recipient_email=recipient,
             setup_error=error,
             setup_notice=notice,
-            create_token=invitation_email.token("emby-setup-create", user.id),
+            create_token=invitation_email.token(
+                "emby-setup-verify-create"
+                if not live_status["can_setup"] and live_status["can_verify"]
+                else "emby-setup-create",
+                user.id,
+            ),
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@admin_bp.get("/user/<int:db_id>/emby-connect-status")
+@login_required
+def emby_connect_account_status(db_id: int):
+    """Read the selected account's current Emby Connect status, without caching."""
+    from app.services.emby_account_status import check_user
+    from app.services.emby_diagnostics import safe_description
+    from app.services.emby_setup_links import target_key
+
+    user = db.get_or_404(User, db_id)
+    binding = (user.server_id, user.token)
+    try:
+        target_key(user)
+    except ValueError:
+        abort(400)
+    live_status = check_user(user)
+    user = _emby_status_subject(db_id, binding)
+    response = Response(
+        render_template(
+            "admin/emby_connect_status.html",
+            status_user=user,
+            live_status=live_status,
+            live_error=safe_description(
+                live_status["diagnostic_code"], live_status["http_status"]
+            )
+            if live_status["state"] == "unavailable"
+            else None,
         )
     )
     response.headers["Cache-Control"] = "no-store"

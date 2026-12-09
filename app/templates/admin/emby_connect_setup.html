@@ -13,29 +13,56 @@
                 class="px-3 py-2">×</button>
       </div>
       <p class="mt-3 font-medium break-words">{{ setup_user.username }} · {{ setup_user.server.name }}</p>
-      <p class="mt-2 text-sm">{{ _("Send this existing user a setup link for easier TV sign-in. They keep their local account, password, and library access. Setup verifies the exact account before linking; it never replaces an established Connect link.") }}</p>
+      {% if live_status.can_setup %}
+        <p class="mt-2 text-sm">{{ _("Send this existing user a setup link for easier TV sign-in. They keep their local account, password, and library access. Setup verifies the exact account before linking; it never replaces an established Connect link.") }}</p>
+      {% elif live_status.can_verify %}
+        <p class="mt-2 text-sm">{{ _("This account already has a Connect link. Optional PIN verification can confirm its owner's access without replacing that link or changing the local password or libraries. Link information alone does not prove email confirmation.") }}</p>
+      {% else %}
+        <p class="mt-2 text-sm">{{ _("Review the current Emby status and saved history below. Setup and email actions are available only when a fresh account check confirms they are appropriate.") }}</p>
+      {% endif %}
+      <section class="mt-4 rounded-lg border border-gray-200 p-3 dark:border-gray-600"
+               data-live-connect-status="{{ live_status.state }}"
+               aria-live="polite">
+        <h3 class="font-semibold">{{ _("Current Emby status") }}: {{ _(live_status.label) }}</h3>
+        <p class="mt-1 text-sm">{{ _(live_status.detail) }}</p>
+        {% if live_error %}<p class="text-xs text-amber-800 dark:text-amber-200">{{ live_error }}{% if live_status.http_status %} · HTTP {{ live_status.http_status }}{% endif %}</p>{% endif %}
+        {% if live_status.connect_name %}<p class="mt-1 text-sm break-words">{{ _("Connect account") }}: {{ live_status.connect_name }}</p>{% endif %}
+        <p class="mt-1 text-xs">{{ _("Checked") }}: {{ live_status.checked_at|local_date("%b %-d, %Y at %-I:%M:%S %p") if live_status.checked_at else _("Not available") }}</p>
+        <button type="button"
+                hx-get="{{ url_for('admin.emby_connect_setup', db_id=setup_user.id) }}"
+                hx-target="#invite-modal"
+                hx-swap="innerHTML"
+                class="mt-2 rounded-lg border border-gray-300 px-3 py-2 text-sm">{{ _("Refresh status") }}</button>
+      </section>
       {% if setup_error %}<p role="alert" class="mt-4 text-red-700 dark:text-red-300">{{ setup_error }}</p>{% endif %}
       {% if setup_notice %}<p role="status"
    class="mt-4 text-green-700 dark:text-green-300">{{ setup_notice }}</p>{% endif %}
-      <form class="mt-5 space-y-3"
-            hx-post="{{ url_for('admin.emby_connect_setup', db_id=setup_user.id) }}"
-            hx-target="#invite-modal"
-            hx-swap="innerHTML"
-            hx-disabled-elt="find button">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="action_token" value="{{ create_token }}">
-        <input type="hidden" name="action" value="generate">
-        <label for="setup-recipient-email"
-               class="block text-sm font-medium">{{ _("Recipient email (optional)") }}</label>
-        <input id="setup-recipient-email"
-               name="recipient_email"
-               type="email"
-               maxlength="320"
-               value="{{ recipient_email }}"
-               class="w-full rounded-lg border border-gray-300 bg-white p-3 text-gray-900">
-        <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Correct this before generating a new link. It does not change the user's account email. Generating does not send email. An existing link is reused with its original recipient; revoke it first to issue a replacement.") }}</p>
-        <button type="submit" class="rounded-lg bg-primary px-4 py-3 text-white">{{ _("Generate setup link") }}</button>
-      </form>
+      {% if generation_error %}<p class="mt-4 text-sm text-amber-800 dark:text-amber-200"
+   role="status">{{ generation_error }}</p>{% endif %}
+      {% if generation_allowed %}
+        <form class="mt-5 space-y-3"
+              hx-post="{{ url_for('admin.emby_connect_setup', db_id=setup_user.id) }}"
+              hx-target="#invite-modal"
+              hx-swap="innerHTML"
+              hx-disabled-elt="find button">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action_token" value="{{ create_token }}">
+          <input type="hidden"
+                 name="action"
+                 value="{{ 'generate_verify' if verification_mode else 'generate' }}">
+          <label for="setup-recipient-email"
+                 class="block text-sm font-medium">{{ _("Recipient email (optional)") }}</label>
+          <input id="setup-recipient-email"
+                 name="recipient_email"
+                 type="email"
+                 maxlength="320"
+                 value="{{ recipient_email }}"
+                 class="w-full rounded-lg border border-gray-300 bg-white p-3 text-gray-900">
+          <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Correct this before generating a new link. It does not change the user's account email. Generating does not send email. An existing link is reused with its original recipient; revoke it first to issue a replacement.") }}</p>
+          <button type="submit"
+                  class="rounded-lg bg-primary px-4 py-3 text-white">{{ _("Generate verification link") if verification_mode else _("Generate setup link") }}</button>
+        </form>
+      {% endif %}
       <h3 class="mt-6 font-semibold">{{ _("Setup history") }}</h3>
       {% for entry in entries %}
         <section class="mt-3 space-y-2 rounded-lg border border-gray-200 p-3 dark:border-gray-600">
@@ -57,13 +84,13 @@
                    type="text"
                    readonly
                    value="{{ entry.url }}"
-                   aria-label="{{ _('Setup link') }}"
+                   aria-label="{{ _('Verification link') if entry.verification else _('Setup link') }}"
                    class="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm text-gray-900"
                    onclick="this.select()">
             <button type="button"
                     class="rounded-lg border border-gray-300 px-3 py-2 text-sm"
                     data-copy-target="emby-setup-url-{{ entry.setup.id }}"
-                    onclick="copyEmbySetupLink(this)">{{ _("Copy setup link") }}</button>
+                    onclick="copyEmbySetupLink(this)">{{ _("Copy verification link") if entry.verification else _("Copy setup link") }}</button>
             <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("If copying is unavailable, select the link above and copy it manually. Anyone with this link can begin setup for this account; share it only with its owner.") }}</p>
           {% endif %}
           <p class="text-xs">{{ _("Email status") }}: {{ {"sent": _("SMTP accepted"), "sending": _("Sending"), "failed": _("Failed"), "unknown": _("Delivery unconfirmed")}.get(entry.mail_state, _("Not sent")) }}</p>
@@ -77,14 +104,16 @@
             </details>
           {% endif %}
           <div class="flex flex-wrap gap-2">
-            {% if entry.active and entry.setup.recipient_email and entry.setup.state != "complete" %}
+            {% if entry.send_allowed and entry.setup.recipient_email %}
               <form hx-post="{{ url_for('admin.emby_connect_setup', db_id=setup_user.id) }}"
                     hx-target="#invite-modal"
                     hx-swap="innerHTML"
                     hx-disabled-elt="find button">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="send"><input type="hidden" name="setup_id" value="{{ entry.setup.id }}"><input type="hidden" name="action_token" value="{{ entry.email_token }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden"
+       name="action"
+       value="{{ 'send_verify' if entry.verification else 'send' }}"><input type="hidden" name="setup_id" value="{{ entry.setup.id }}"><input type="hidden" name="action_token" value="{{ entry.email_token }}">
                 <button type="submit"
-                        class="rounded-lg border border-primary px-3 py-2 text-sm">{{ _("Send setup email") }}</button>
+                        class="rounded-lg border border-primary px-3 py-2 text-sm">{{ _("Send verification email") if entry.verification else _("Send setup email") }}</button>
               </form>
             {% endif %}
             {% if not entry.setup.revoked_at %}
