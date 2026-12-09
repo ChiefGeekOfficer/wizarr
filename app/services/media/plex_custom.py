@@ -6,6 +6,8 @@ by the python-plexapi library, or where the library's implementation is outdated
 
 import logging
 
+import plexapi
+
 
 def accept_invite_v2(account, user: str):
     """Accept a Plex server invitation using the v2 shared_servers API.
@@ -27,13 +29,13 @@ def accept_invite_v2(account, user: str):
 
     # Build default Plex client headers
     params = {
-        "X-Plex-Product": "Wizarr",
-        "X-Plex-Version": "1.0",
-        "X-Plex-Client-Identifier": account.uuid,
+        "X-Plex-Product": plexapi.X_PLEX_PRODUCT,
+        "X-Plex-Version": plexapi.X_PLEX_VERSION,
+        "X-Plex-Client-Identifier": plexapi.X_PLEX_IDENTIFIER,
+        "X-Plex-Device-Name": plexapi.X_PLEX_DEVICE_NAME,
         "X-Plex-Platform": "Web",
         "X-Plex-Platform-Version": "1.0",
         "X-Plex-Device": "Web",
-        "X-Plex-Device-Name": "Wizarr",
         "X-Plex-Model": "bundled",
         "X-Plex-Features": "external-media,indirect-media,hub-style-list",
         "X-Plex-Language": "en",
@@ -118,9 +120,10 @@ def update_shared_server(
 
         # Build headers with Plex client info
         params = {
-            "X-Plex-Product": "Wizarr",
-            "X-Plex-Version": "1.0",
-            "X-Plex-Client-Identifier": account.uuid,
+            "X-Plex-Product": plexapi.X_PLEX_PRODUCT,
+            "X-Plex-Version": plexapi.X_PLEX_VERSION,
+            "X-Plex-Client-Identifier": plexapi.X_PLEX_IDENTIFIER,
+            "X-Plex-Device-Name": plexapi.X_PLEX_DEVICE_NAME,
             "X-Plex-Token": account.authToken,
             "X-Plex-Platform": "Web",
             "X-Plex-Platform-Version": "1.0",

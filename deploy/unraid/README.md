@@ -187,3 +187,12 @@ If a server was added with the affected version, edit it after updating, scan,
 reselect the intended libraries, and save. Previously lost checkbox choices cannot
 be recovered automatically. Check older invitations separately: explicit saved
 invitation grants and permissions already applied to media users are not rewritten.
+
+## Plex device identity across updates
+
+The image now persists its Plex client ID beside the database, so replacing the
+container retains it. Production and dev must keep separate appdata. The dev
+stack names its device `Wizarr Dev`; existing stacks can add
+`PLEXAPI_HEADER_DEVICE_NAME: Wizarr Dev` for that label. When cloning production
+data, preserve/exclude the identity file so dev does not inherit production's ID.
+See [Plex identity, backups and rollback](../../docs/using-wizarr/plex-identity.md).

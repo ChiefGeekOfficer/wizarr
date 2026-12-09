@@ -13,6 +13,7 @@ services:
       PGID: "100"
       DISABLE_BUILTIN_AUTH: "false"
       EMBY_ACCOUNT_MODE_DEFAULT: optional
+      PLEXAPI_HEADER_DEVICE_NAME: Wizarr Dev
     volumes:
       - /mnt/user/appdata/wizarr-connect-dev:/data
     labels:

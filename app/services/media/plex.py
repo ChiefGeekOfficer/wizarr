@@ -5,6 +5,7 @@ from collections.abc import Collection
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
+import plexapi
 import requests
 import structlog
 from cachetools import TTLCache
@@ -885,9 +886,10 @@ class PlexClient(MediaClient):
             url = f"{base}/api/v2/servers/{self.server.machineIdentifier}"
 
             params = {
-                "X-Plex-Product": "Wizarr",
-                "X-Plex-Version": "1.0",
-                "X-Plex-Client-Identifier": self.admin.uuid,
+                "X-Plex-Product": plexapi.X_PLEX_PRODUCT,
+                "X-Plex-Version": plexapi.X_PLEX_VERSION,
+                "X-Plex-Client-Identifier": plexapi.X_PLEX_IDENTIFIER,
+                "X-Plex-Device-Name": plexapi.X_PLEX_DEVICE_NAME,
                 "X-Plex-Token": self.admin.authToken,
                 "X-Plex-Platform": "Web",
                 "X-Plex-Features": "external-media,indirect-media,hub-style-list",
@@ -929,9 +931,10 @@ class PlexClient(MediaClient):
         url = f"{base}/api/v2/shared_servers/owned/accepted"
 
         params = {
-            "X-Plex-Product": "Wizarr",
-            "X-Plex-Version": "1.0",
-            "X-Plex-Client-Identifier": self.admin.uuid,
+            "X-Plex-Product": plexapi.X_PLEX_PRODUCT,
+            "X-Plex-Version": plexapi.X_PLEX_VERSION,
+            "X-Plex-Client-Identifier": plexapi.X_PLEX_IDENTIFIER,
+            "X-Plex-Device-Name": plexapi.X_PLEX_DEVICE_NAME,
             "X-Plex-Token": self.admin.authToken,
             "X-Plex-Platform": "Web",
             "X-Plex-Platform-Version": "1.0",

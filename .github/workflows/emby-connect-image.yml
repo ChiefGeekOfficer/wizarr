@@ -95,6 +95,7 @@ jobs:
             docker logs wizarr-connect-smoke || true
             docker rm -f wizarr-connect-smoke || true
             docker volume rm wizarr-connect-smoke-data || true
+            docker volume rm wizarr-connect-smoke-dev-data || true
           }
           trap cleanup EXIT
           docker volume create wizarr-connect-smoke-data
@@ -117,9 +118,33 @@ jobs:
             'import sqlite3; c=sqlite3.connect("/data/database/database.db"); assert c.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261208_existing_connect"; assert c.execute("SELECT COUNT(*) FROM emby_connect_onboarding").fetchone()[0] == 0'
           docker exec -e WIZARR_IMAGE_SMOKE=true wizarr-connect-smoke \
             /app/.venv/bin/python /app/scripts/smoke_admin_onboarding.py
+          first_plex_identity=$(docker exec -e WIZARR_IMAGE_SMOKE=true wizarr-connect-smoke \
+            /app/.venv/bin/python /app/scripts/smoke_plex_identity.py)
           docker restart wizarr-connect-smoke
           wait_healthy
           docker exec wizarr-connect-smoke test -s /data/database/secrets.json
+          restart_plex_identity=$(docker exec -e WIZARR_IMAGE_SMOKE=true wizarr-connect-smoke \
+            /app/.venv/bin/python /app/scripts/smoke_plex_identity.py)
+          test "$first_plex_identity" = "$restart_plex_identity"
+          # An update recreates the container, not merely its Python process.
+          docker rm -f wizarr-connect-smoke
+          docker run -d --name wizarr-connect-smoke --hostname wizarr-smoke-updated \
+            -e PUID=99 -e PGID=100 -e TZ=America/New_York \
+            -e DISABLE_BUILTIN_AUTH=false -e EMBY_ACCOUNT_MODE_DEFAULT=local \
+            -e FLASK_SKIP_SCHEDULER=true \
+            -v wizarr-connect-smoke-data:/data "$IMAGE"
+          wait_healthy
+          updated_plex_identity=$(docker exec -e WIZARR_IMAGE_SMOKE=true wizarr-connect-smoke \
+            /app/.venv/bin/python /app/scripts/smoke_plex_identity.py)
+          test "$first_plex_identity" = "$updated_plex_identity"
+          # A separate dev installation uses a different volume and identity.
+          docker volume create wizarr-connect-smoke-dev-data
+          dev_plex_identity=$(docker run --rm --entrypoint /app/.venv/bin/python \
+            -e WIZARR_IMAGE_SMOKE=true -e PLEXAPI_HEADER_DEVICE_NAME="Wizarr Dev" \
+            -v wizarr-connect-smoke-dev-data:/data "$IMAGE" \
+            /app/scripts/smoke_plex_identity.py)
+          test "$first_plex_identity" != "$dev_plex_identity"
+          echo "Plex identity survived restart and container replacement; dev identity is separate."
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
         with:

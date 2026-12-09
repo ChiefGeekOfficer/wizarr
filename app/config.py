@@ -8,6 +8,7 @@ from typing import ClassVar
 
 from dotenv import load_dotenv
 
+from app.plex_identity import configure_plex_identity
 from app.utils.session_cache import RobustFileSystemCache
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -70,6 +71,9 @@ if Path("/data").exists():
 else:
     DATABASE_DIR = BASE_DIR / "database"
 DATABASE_DIR.mkdir(exist_ok=True)
+
+# PlexAPI snapshots headers on import. Initialize before blueprints/services load.
+configure_plex_identity(DATABASE_DIR)
 
 # Seconds without activity before a session ends. Flask-Session gives each
 # session file this timeout (app.permanent_session_lifetime); default_timeout

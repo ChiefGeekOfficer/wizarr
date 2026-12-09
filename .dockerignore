@@ -25,6 +25,10 @@ Thumbs.db
 .buildHelper.txt
 
 # Test and development data
+# Never bake local database, secrets or a per-installation Plex identity into images.
+database/
+**/plex-identity.json
+**/.plex-identity.lock
 test-data/
 tests/
 .pytest_cache
