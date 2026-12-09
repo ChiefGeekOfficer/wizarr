@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" \
-            --jq '{head_sha, conclusion, event, path}' > source-run.json
+            --jq '{head_sha, head_branch, conclusion, event, path}' > source-run.json
           python3 - <<'PY'
           import json
           import os
@@ -57,7 +57,8 @@ jobs:
               run = json.load(source)
           assert run["head_sha"] == os.environ["SOURCE_COMMIT"]
           assert run["conclusion"] == "success"
-          assert run["event"] == "push"
+          assert run["event"] in {"push", "workflow_dispatch"}
+          assert run["head_branch"] == "codex/emby-connect-onboarding"
           assert run["path"] == ".github/workflows/emby-connect-image.yml"
           print("Source build passed regression tests and container smoke tests.")
           PY
