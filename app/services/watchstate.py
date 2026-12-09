@@ -19,6 +19,7 @@ from app.models import EmbyConnectOnboarding, Invitation, Settings, User, WatchS
 from app.services import outbound
 from app.services.invitation_email import public_base_url
 from app.services.watchstate_client import WatchStateError, check_schedule
+from app.services.watchstate_output import classify_output
 
 PREFIX = "watchstate_"
 ACTIVE = (
@@ -585,18 +586,23 @@ def _poll(api, link):
             "WatchState did not finish the command successfully. Review its logs before retrying."
         )
     output = api.command_output(link.command_token)
-    classified = re.sub(
-        r"\b0\s+(?:failed|failures|errors)\b|\b(?:failed|failures|errors)\s*:\s*0\b",
-        "",
+    reason = classify_output(
         output,
-        flags=re.I,
+        link.phase,
+        link.identity,
+        [link.plex_backend, link.emby_backend]
+        if link.phase == "import" and link.action == "two_way"
+        else [link.plex_backend if link.phase == "import" else link.emby_backend],
     )
-    if not output or re.search(
-        r"already running|\b(error|failed|failure|exception)\b", classified, re.I
-    ):
-        raise ValueError(
-            "WatchState output needs review; the command may have skipped work or reported an item failure. Check its logs before continuing."
+    if reason:
+        stage = (
+            "Plex import needs review. Emby export was not started. "
+            if link.phase == "import" and link.action == "copy"
+            else "Import needs review. Two-way sync was not enabled. "
+            if link.phase == "import"
+            else "Emby export needs review; some items may already have changed. "
         )
+        raise ValueError(stage + reason)
     if link.phase == "import":
         if link.action == "two_way":
             _backends(api, link)

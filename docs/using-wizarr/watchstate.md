@@ -145,7 +145,12 @@ WatchState deliberately, since global schedules can also affect your other
 existing mappings. Once corrected, use **Refresh match** to refresh the status.
 
 WatchState command completion is not an authoritative per-item success report.
-Wizarr checks command state and replayed output for failures or skipped work; it
+Wizarr checks command state, log severity, and account-specific completion records
+for failures or skipped work. Media titles containing words such as “Failure”
+or “Error” are not treated as errors. Import requires a completed summary with
+zero failures and evidence that every selected backend was processed; export
+requires the selected Emby backend’s completion record. Status messages distinguish
+an import stopped before export from an export that may have changed some items. It
 does not label every movie or episode as independently verified. A completed
 one-time sync directs you to review unmatched items and per-item failures in
 WatchState. Media that cannot be matched between libraries cannot be copied merely

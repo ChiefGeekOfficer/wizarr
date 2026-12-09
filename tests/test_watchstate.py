@@ -1,6 +1,7 @@
 """Durable orchestration, invite boundaries and honest synchronization status."""
 
 import copy
+import shlex
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -13,7 +14,8 @@ from tests.test_watchstate_identity import MemoryWatchState
 
 SUCCESS_IMPORT = (
     "Imported 'family' play states: 8 added, 2 updated, 0 failed (movies); "
-    "11 added, 3 updated, 0 failed (episodes)."
+    "11 added, 3 updated, 0 failed (episodes).\n"
+    "Import process completed in '15.407's for all users."
 )
 
 
@@ -54,7 +56,23 @@ class FakeWatchState(MemoryWatchState):
             )
         return {"token": token}
 
-    def complete(self, output=SUCCESS_IMPORT, exit_code=0):
+    def complete(self, output=None, exit_code=0):
+        if output is None:
+            args = shlex.split(self.jobs[-1]["command"])
+            identity = args[args.index("--user") + 1]
+            backends = [
+                args[i + 1]
+                for i, value in enumerate(args)
+                if value == "--select-backend"
+            ]
+            output = (
+                "\n".join(
+                    f"Importing '{identity}@{name}' metadata & play state changes."
+                    for name in backends
+                )
+                + "\n"
+                + SUCCESS_IMPORT
+            )
         self.jobs[-1].update(
             status="completed",
             exit_code=exit_code,
@@ -202,7 +220,7 @@ def test_one_time_copy_runs_import_then_scoped_export_and_restores_flags(
         fake.jobs[1]["command"]
         == "state:export --user family --select-backend emby_target --force-full -v"
     )
-    fake.complete("Export process completed for family.")
+    fake.complete("Export mode ended for 'family: emby_target' in '1.2's.")
     service.process_pending(app)
     link = refreshed(session, link)
     assert link.state == "review"
@@ -807,3 +825,36 @@ def test_settings_have_one_invitation_default_not_a_redundant_enable_checkbox(
     assert 'name="invitation_default"' in response.text
     assert 'name="auto_invites"' not in response.text
     assert "After Plex → Emby signup" in response.text
+
+
+def test_successful_title_words_do_not_prevent_emby_export(app, session, pair):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    fake.complete()
+    token = fake.jobs[-1]["token"]
+    fake.outputs[token] = (
+        "12/09,18:31:56 NOTICE logger [N] Added '#123: Failure to Launch (2006)' by 'family@plex_source'.\n"
+        + fake.outputs[token]
+    )
+    service.process_pending(app)
+    assert refreshed(session, link).state == "exporting"
+    assert len(fake.jobs) == 2
+    fake.complete("Export mode ended for 'family: emby_target' in '1.2's.")
+    service.process_pending(app)
+    assert refreshed(session, link).state == "review"
+    assert "Copy commands finished" in link.message
+
+
+def test_import_warning_explains_export_did_not_start(app, session, pair):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    fake.complete(
+        "12/09,18:31:56 ERROR logger Could not fetch state. SECRET-NOT-FOR-UI"
+    )
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert "Emby export was not started" in link.message
+    assert "SECRET-NOT-FOR-UI" not in link.message
+    assert len(fake.jobs) == 1
