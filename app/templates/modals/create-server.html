@@ -116,6 +116,7 @@
                   <span class="ms-3 text-sm font-medium text-gray-900 dark:text-gray-300">Allow Mobile Uploads</span>
                 </label>
               </div>
+              {% include "partials/emby_server_visibility.html" %}
               <div id="hide-users-from-login-option" class="mt-2">
                 <label class="inline-flex items-center cursor-pointer">
                   <input id="hide_users_from_login"
@@ -176,7 +177,12 @@
                 </svg>
                 Scanning...
               </span>
-              <div id="libraries" class="space-y-2 mt-2"></div>
+              <div id="libraries" class="space-y-2 mt-2">
+                {% if submitted_libraries is defined %}
+                  {% set libs = submitted_libraries %}
+                  {% include "partials/library_checkboxes.html" with context %}
+                {% endif %}
+              </div>
             </div>
             <div class="bg-gray-50 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6 dark:bg-gray-800">
               <button type="submit"
@@ -218,6 +224,10 @@
             allowMobileUploadsOption.style.display = ['plex', 'emby'].includes(type) ? 'block' : 'none';
         }
 
+        const embyLanOption = document.getElementById('emby-lan-visibility-option');
+        if (embyLanOption) {
+            embyLanOption.style.display = type === 'emby' ? 'block' : 'none';
+        }
         // Show "Hide new users from login screens" for Jellyfin only
         const hideUsersOption = document.getElementById('hide-users-from-login-option');
         if (hideUsersOption) {

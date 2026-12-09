@@ -39,10 +39,10 @@
             <!-- Send the server filter and the page, so that the table stays on the same page. -->
             <button type="button"
                     hx-post="/invite/table?delete_id={{ invitation.id }}"
-                    hx-include="#invite_server_filter,#invite_page"
+                    hx-include="#invite-filters,#invite_status,#invite_page"
                     hx-target="#invite_table"
-                    hx-swap="outerHTML swap:0.5s"
-                    hx-on::after-request="closeInviteModal()"
+                    hx-swap="outerHTML"
+                    hx-on::after-request="if (event.detail.successful) closeInviteModal()"
                     class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg">
               {{ _("Delete") }}
             </button>

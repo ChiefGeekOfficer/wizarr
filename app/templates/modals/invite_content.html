@@ -22,9 +22,9 @@
   <h1 id="invite-modal-title"
       class="text-lg font-semibold text-gray-900 sm:text-xl dark:text-white">
     {% if not link %}
-      {{ _("Create Invitation") }}
+      {{ _("Invite to another server") if source_user else _("Create Invitation") }}
     {% else %}
-      {{ _("Invitation Created") }}
+      {{ _("Existing invitation") if reused_pending else _("Invitation Created") }}
     {% endif %}
   </h1>
   <button onclick="closeInviteModal()"
@@ -42,16 +42,62 @@
 </div>
 {% if not link %}
   <form class="flex min-h-0 flex-1 flex-col"
+        data-source-user="{{ source_user.id if source_user else '' }}"
         hx-post="/invite"
         hx-target="#inviteModalContent"
         hx-swap="innerHTML"
         hx-disabled-elt="find button[type='submit']"
         onsubmit="return validateServerSelection()">
     <div class="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
-      {% if error_message %}
-        <div class="p-4 text-sm text-red-800 rounded-lg bg-red-50 dark:bg-red-800 dark:text-red-200"
-             role="alert">{{ error_message }}</div>
+      <div id="invite-form-errors" aria-live="polite">
+        {% if error_message %}
+          <div class="p-4 text-sm text-red-800 rounded-lg bg-red-50 dark:bg-red-800 dark:text-red-200"
+               role="alert">{{ error_message }}</div>
+        {% endif %}
+      </div>
+      {% if source_user %}
+        <input type="hidden" name="source_user_id" value="{{ source_user.id }}">
+        <p class="text-sm text-gray-600 dark:text-gray-300">{{ _("Invite") }} <strong>{{ source_user.username }}</strong> {{ _("to one other media server. Review their email and choose the destination permissions. Their existing access stays unchanged.") }}</p>
+        {% include "partials/user_server_invites.html" %}
+        {% if not servers %}<p role="status">{{ _("No other media servers are available for this user.") }}</p>{% endif %}
       {% endif %}
+      <input type="hidden" name="creation_token" value="{{ creation_token }}">
+      <fieldset class="space-y-3">
+        <legend class="{{ label_class }}">{{ _("Recipient (optional)") }}</legend>
+        <div>
+          <label for="recipient_name" class="{{ label_class }}">{{ _("Recipient name / label") }}</label>
+          <input id="recipient_name"
+                 name="recipient_name"
+                 maxlength="120"
+                 value="{{ request.form.get('recipient_name', (source_user.identity.nickname if source_user.identity and source_user.identity.nickname else source_user.username) if source_user else '') }}"
+                 class="{{ field_class }}"
+                 placeholder="{{ _('Aunt Jane') }}">
+        </div>
+        <div>
+          <label for="recipient_email" class="{{ label_class }}">{{ _("Recipient email") }}</label>
+          <input id="recipient_email"
+                 name="recipient_email"
+                 type="email"
+                 maxlength="320"
+                 value="{{ request.form.get('recipient_email', (source_user.email or '') if source_user else '') }}"
+                 class="{{ field_class }}">
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _("For a single-use invitation. Prefills account email; the invitee can correct it and separately confirm their Emby Connect email.") }}</p>
+        </div>
+        <div>
+          <label for="private_note" class="{{ label_class }}">{{ _("Private admin note") }}</label>
+          <textarea id="private_note"
+                    name="private_note"
+                    rows="2"
+                    maxlength="2000"
+                    class="{{ field_class }}">{{ request.form.get('private_note', '') }}</textarea>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _("The name/label and note are visible only to administrators, never in the email or acceptance screen.") }}</p>
+        </div>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox"
+       name="send_email"
+       value="true"
+       {% if request.form.get('send_email') %}checked{% endif %}>{{ _("Email this invitation when created") }}</label>
+        <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Configure the sender in Settings → Invitation email. Otherwise you can copy the link and send it yourself.") }}</p>
+      </fieldset>
       <!-- Invite Code -->
       <div>
         <label for="code" class="{{ label_class }}">
@@ -98,7 +144,7 @@
         <div id="server-grid" class="space-y-3">
           {% for s in servers %}
             <div class="relative rounded-lg border border-gray-200 bg-white transition-colors has-[>input:checked]:border-primary has-[>input:focus-visible]:ring-2 has-[>input:focus-visible]:ring-primary dark:border-gray-700 dark:bg-gray-800">
-              <input type="checkbox"
+              <input type="{{ 'radio' if source_user else 'checkbox' }}"
                      class="sr-only peer"
                      id="srv{{ s.id }}"
                      name="server_ids"
@@ -167,7 +213,7 @@
                             aria-controls="libMenu{{ s.id }}"
                             aria-expanded="false"
                             hx-post="/invite/scan-libraries"
-                            hx-vals='{"server_ids":"{{ s.id }}"}'
+                            hx-vals='{"server_ids":"{{ s.id }}", "enabled_only":"{{ "true" if source_user else "false" }}"}'
                             hx-target="#libMenu{{ s.id }} .dropdown-content"
                             hx-swap="innerHTML"
                             hx-trigger="click[!isLibraryDropdownLoaded('libMenu{{ s.id }}')]"
@@ -195,6 +241,37 @@
         </div>
       </fieldset>
       <!-- Advanced Options Toggle -->
+      {% if servers|selectattr("server_type", "equalto", "emby")|list %}
+        <div>
+          <label for="emby_account_mode" class="{{ label_class }}">{{ _("Emby account mode") }}</label>
+          <select id="emby_account_mode"
+                  name="emby_account_mode"
+                  class="{{ field_class }}">
+            <option value="optional"
+                    {% if config.EMBY_ACCOUNT_MODE_DEFAULT == 'optional' %}selected{% endif %}>{{ _("Let the invitee choose") }}</option>
+            <option value="local"
+                    {% if config.EMBY_ACCOUNT_MODE_DEFAULT == 'local' %}selected{% endif %}>{{ _("Local only") }}</option>
+            <option value="connect"
+                    {% if config.EMBY_ACCOUNT_MODE_DEFAULT == 'connect' %}selected{% endif %}>{{ _("Emby Connect") }}</option>
+          </select>
+          <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ _("Emby Connect uses a separate account for TV/PIN sign-in. Select one Emby server and disable LDAP. Other server types ignore this option.") }}</p>
+          <label for="emby_hide_from_lan" class="{{ label_class }} mt-4">{{ _("Emby LAN login visibility") }}</label>
+          <select id="emby_hide_from_lan"
+                  name="emby_hide_from_lan"
+                  class="{{ field_class }}">
+            <option value="default">{{ _("Use each Emby server's default") }}</option>
+            <option value="hide">{{ _("Hidden on the LAN") }}</option>
+            <option value="show">{{ _("Visible on the LAN — household user") }}</option>
+          </select>
+          <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">{{ _("Hides the account from local login lists without disabling sign-in or Emby Connect. Remote visibility is unchanged. This choice is saved with the invitation.") }}</p>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            {{ _("Server defaults") }}:
+            {% for emby_server in servers|selectattr("server_type", "equalto", "emby") %}
+              {{ emby_server.name }} — {{ _("Hidden") if emby_server.emby_hide_users_from_lan else _("Visible") }}{% if not loop.last %};{% endif %}
+            {% endfor %}
+          </p>
+        </div>
+      {% endif %}
       <div class="border-t border-gray-200 pt-4 dark:border-gray-700">
         <button type="button"
                 class="group flex w-full items-center justify-between py-1 text-sm font-medium text-secondary dark:text-primary"
@@ -215,7 +292,7 @@
           <!-- Invite Settings Section -->
           <div class="space-y-4">
             <h2 class="text-base font-semibold text-gray-800 dark:text-gray-200">{{ _("Invite Settings") }}</h2>
-            {{ toggle("unlimited", "unlimited", _("Unlimited Usages")) }}
+            {% if not source_user %}{{ toggle("unlimited", "unlimited", _("Unlimited Usages")) }}{% endif %}
             <!-- Duration (in days) -->
             <div>
               <label for="duration" class="{{ label_class }}">
@@ -251,7 +328,9 @@
       <button onclick="closeInviteModal()"
               type="button"
               class="{{ secondary_button_class }}">{{ _("Cancel") }}</button>
-      <button type="submit" class="{{ primary_button_class }}">{{ _("Create Invitation") }}</button>
+      <button type="submit"
+              {% if source_user and not servers %}disabled{% endif %}
+              class="{{ primary_button_class }}">{{ _("Create Invitation") }}</button>
     </div>
   </form>
 {% else %}
@@ -267,9 +346,10 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
           </svg>
         </div>
-        <h3 class="text-lg font-semibold text-gray-900 dark:text-white">{{ _("Successfully generated an Invitation!") }}</h3>
+        <h3 class="text-lg font-semibold text-gray-900 dark:text-white">{{ _("Existing invitation") if reused_pending else _("Successfully generated an Invitation!") }}</h3>
       </div>
       <div>
+        {% if reused_pending %}<p role="status" class="mb-3 text-sm text-amber-800 dark:text-amber-200">{{ _("This action already has an invitation. Reusing its original link and permissions; no additional email was sent. Manage delivery or revoke it from Invitations.") }} {{ _("Status") }}: {{ _(reused_state) }}</p>{% endif %}
         <label for="link" class="{{ label_class }}">{{ _("Invitation Link") }}</label>
         <div class="flex gap-2">
           <input readonly
@@ -288,14 +368,21 @@
            class="mt-2 text-sm text-green-600 dark:text-green-500"
            hidden>{{ _("Link has been copied to clipboard!") }}</p>
       </div>
+      {% if created_invite and created_invite.recipient_email %}
+        {% with delivery_context="modal" %}
+          {% include "partials/invitation_delivery.html" %}
+        {% endwith %}
+      {% endif %}
     </div>
     <div class="{{ footer_class }}">
       <button onclick="closeInviteModal()"
               type="button"
               class="{{ secondary_button_class }}">{{ _("Close") }}</button>
-      <button onclick="createAnother()"
-              type="button"
-              class="{{ primary_button_class }}">{{ _("Create Another") }}</button>
+      {% if not source_user %}
+        <button onclick="createAnother()"
+                type="button"
+                class="{{ primary_button_class }}">{{ _("Create Another") }}</button>
+      {% endif %}
     </div>
   </div>
 {% endif %}

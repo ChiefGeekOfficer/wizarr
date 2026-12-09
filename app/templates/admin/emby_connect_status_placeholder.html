@@ -1,0 +1,27 @@
+<div class="emby-account-status mt-3 space-y-2 text-sm"
+     data-request-state="waiting"
+     aria-busy="false"
+     data-loading-label="{{ _('Checking current Emby status…') }}"
+     data-error-label="{{ _('Status check failed. Retry to check Emby again.') }}"
+     data-retry-label="{{ _('Retry status') }}"
+     data-account-id="{{ status_user.id }}"
+     hx-get="{{ url_for('admin.emby_connect_account_status', db_id=status_user.id) }}"
+     hx-trigger="intersect once queue:none, refreshStatus queue:none"
+     hx-request='{"timeout": 15000}'
+     hx-target="this"
+     hx-swap="outerHTML"
+     aria-live="polite"
+     onclick="event.stopPropagation()">
+  <p class="font-medium">{{ _("Emby Connect") }} · {{ status_user.server.name }}</p>
+  <p data-status-note>{{ _("Waiting to check when visible…") }}</p>
+  <button type="button"
+          data-status-refresh
+          onclick="htmx.trigger(this.closest('.emby-account-status'), 'refreshStatus')"
+          class="rounded-lg border border-gray-300 px-3 py-2 disabled:cursor-wait disabled:opacity-50">{{ _("Check status") }}</button>
+  <button type="button"
+          hx-get="{{ url_for('admin.emby_connect_setup', db_id=status_user.id) }}"
+          hx-target="#invite-modal"
+          hx-swap="innerHTML"
+          hx-on::after-request="if (event.detail.successful) document.getElementById('modal')?.classList.add('hidden')"
+          class="rounded-lg border border-gray-300 px-3 py-2">{{ _("View status / history") }}</button>
+</div>

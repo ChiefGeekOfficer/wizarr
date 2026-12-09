@@ -1,0 +1,77 @@
+<div id="emby-diagnostics-{{ diagnostics_invite.id }}"
+     class="sm:col-span-2 space-y-3"
+     aria-live="polite">
+  <h3 class="font-semibold">{{ _("Setup diagnostics") }}</h3>
+  <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Saved setup history. A connection check reads Emby API access only and does not create users, change accounts, or retry onboarding.") }}</p>
+  {% for item in diagnostics %}
+    <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-3 space-y-2">
+      <p class="font-medium">{{ item.reference }}</p>
+      <dl class="space-y-1">
+        <div>
+          <dt class="inline font-medium">{{ _("Saved state") }}:</dt>
+          <dd class="inline">
+            {{ item.state }}
+          </dd>
+        </div>
+        <div>
+          <dt class="inline font-medium">{{ _("Local Emby user ID recorded") }}:</dt>
+          <dd class="inline">
+            {{ _("Yes") if item.has_local_id else _("No") }}
+          </dd>
+        </div>
+        <div>
+          <dt class="inline font-medium">{{ _("Link response pending") }}:</dt>
+          <dd class="inline">
+            {{ _("Yes") if item.link_pending is sameas true else (_("No") if item.link_pending is sameas false else _("Unknown")) }}
+          </dd>
+        </div>
+        <div>
+          <dt class="inline font-medium">{{ _("New Connect account invitation") }}:</dt>
+          <dd class="inline">
+            {{ _("Yes") if item.new_connect_invitation is sameas true else (_("No") if item.new_connect_invitation is sameas false else _("Unknown")) }}
+          </dd>
+        </div>
+        <div>
+          <dt class="inline font-medium">{{ _("Last setup check") }}:</dt>
+          <dd class="inline">
+            {{ item.last_checked_at|local_date("%b %-d, %Y at %-I:%M:%S %p") if item.last_checked_at else _("Not recorded") }}
+          </dd>
+        </div>
+      </dl>
+      {% if item.failure %}
+        <div class="text-amber-800 dark:text-amber-300">
+          <p class="font-medium">{{ _("Last recorded failure") }}: {{ item.stage }}</p>
+          <p>{{ item.failure }}</p>
+          {% if item.http_status %}<p>HTTP {{ item.http_status }}</p>{% endif %}
+          {% if item.failed_at %}<p>{{ item.failed_at|local_date("%b %-d, %Y at %-I:%M:%S %p") }}</p>{% endif %}
+        </div>
+      {% else %}
+        <p>{{ _("No recorded failure. Older setups may not have diagnostic history.") }}</p>
+      {% endif %}
+    </div>
+  {% else %}
+    <p>{{ _("No Emby Connect setup has been recorded for this invitation.") }}</p>
+  {% endfor %}
+  {% if diagnostics_target_error %}
+    <p role="alert" class="text-amber-800 dark:text-amber-300">{{ diagnostics_target_error }}</p>
+  {% else %}
+    <form hx-post="{{ url_for('admin.emby_diagnostics', invite_id=diagnostics_invite.id) }}"
+          hx-target="#emby-diagnostics-{{ diagnostics_invite.id }}"
+          hx-swap="outerHTML"
+          hx-disabled-elt="find button"
+          hx-indicator="find .htmx-indicator">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit"
+              class="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700">{{ _("Check Emby connection") }}</button>
+      <span class="htmx-indicator ml-2">{{ _("Checking…") }}</span>
+    </form>
+  {% endif %}
+  {% if diagnostics_probe %}
+    <div role="status"
+         class="rounded-lg p-3 {{ 'bg-green-50 text-green-800 dark:bg-green-900/20 dark:text-green-300' if diagnostics_probe.ok else 'bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:text-amber-300' }}">
+      <p>{{ diagnostics_probe.message }}</p>
+      {% if diagnostics_probe.http_status %}<p>HTTP {{ diagnostics_probe.http_status }}</p>{% endif %}
+      <p class="text-xs mt-1">{{ _("Connection check") }}: {{ diagnostics_probe.checked_at|local_date("%b %-d, %Y at %-I:%M:%S %p") }}</p>
+    </div>
+  {% endif %}
+</div>

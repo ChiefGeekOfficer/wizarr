@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from flask import (
     Blueprint,
     Response,
+    abort,
     jsonify,
     redirect,
     render_template,
@@ -17,11 +18,13 @@ from flask import (
 from flask_babel import _
 from flask_login import login_required
 from markupsafe import escape
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.extensions import db, limiter
 from app.jinja_filters import local_to_utc
 from app.models import (
+    EmbyConnectOnboarding,
     ExpiredUser,
     Invitation,
     LDAPConfiguration,
@@ -33,6 +36,8 @@ from app.models import (
     invitation_servers,
     invitation_users,
 )
+from app.services import invitation_email, user_server_invites
+from app.services.emby_admin_status import invitation_status
 from app.services.expiry import get_expiring_this_week_users
 from app.services.identity_linking import link_user_accounts, primary_account
 from app.services.invites import create_invite
@@ -59,7 +64,7 @@ admin_bp = Blueprint("admin", __name__)
 
 # Number of identity groups (user cards) on one page of the Users table.
 USERS_PAGE_SIZE = 50
-# Number of invitation cards on one page of the Invitations table.
+# Number of invitation rows on one page of the Invitations table.
 INVITES_PAGE_SIZE = 50
 # Number of rows that the expired-users history loads at one time.
 EXPIRED_USERS_PAGE_SIZE = 25
@@ -73,13 +78,18 @@ _PLACEHOLDER_CODES = ("None", "empty")
 def dashboard():
     __version__ = os.getenv("APP_VERSION", "dev")
     update_available = check_update_available(__version__)
-    sponsors = get_sponsors()
+    banner_setting = Settings.query.filter_by(key="hide_support_banner").first()
+    hide_support_banner = bool(
+        banner_setting and (banner_setting.value or "").lower() == "true"
+    )
+    sponsors = [] if hide_support_banner else get_sponsors()
     manifest_last_fetch = get_manifest_last_fetch()
 
     return render_template(
         "admin.html",
         update_available=update_available,
         sponsors=sponsors,
+        hide_support_banner=hide_support_banner,
         version=__version__,
         manifest_last_fetch=manifest_last_fetch,
     )
@@ -143,8 +153,19 @@ def invite():
     if not request.headers.get("HX-Request"):
         return redirect(url_for(".dashboard"))
 
-    # All servers for dropdown
-    servers = MediaServer.query.order_by(MediaServer.name).all()
+    source_id = (request.form if request.method == "POST" else request.args).get(
+        "source_user_id"
+    )
+    source_user = None
+    if source_id is not None:
+        if not source_id.isdigit():
+            abort(400)
+        source_user = db.get_or_404(User, int(source_id))
+    servers = (
+        user_server_invites.destinations(source_user)
+        if source_user
+        else MediaServer.query.order_by(MediaServer.name).all()
+    )
     first_server = servers[0] if servers else None
 
     # Determine which server is being targeted (id from form or query)
@@ -161,7 +182,9 @@ def invite():
     target_server = None
     for sid in chosen_ids:
         if sid:
-            target_server = db.session.get(MediaServer, int(sid))
+            target_server = next(
+                (server for server in servers if str(server.id) == sid), None
+            )
             break
     if not target_server:
         target_server = first_server
@@ -174,38 +197,167 @@ def invite():
     ldap_config = LDAPConfiguration.query.first()
     ldap_enabled = ldap_config and ldap_config.enabled
 
+    creation_token = request.form.get("creation_token") or invitation_email.token(
+        "create-user" if source_user else "create",
+        source_user.id if source_user else None,
+    )
     if request.method == "POST":
         from app.models import WizardBundle
 
         bundles = WizardBundle.query.order_by(WizardBundle.name).all()
 
         try:
-            invite = create_invite(request.form)
+            key = None
+            source_key = None
+            reused_pending = False
+            if request.form.get("creation_token"):
+                key = invitation_email.token_key(
+                    request.form["creation_token"],
+                    "create-user" if source_user else "create",
+                    source_user.id if source_user else None,
+                )
+            elif source_user or request.form.get("send_email"):
+                raise ValueError(
+                    "Reopen New Invite before sending an email invitation."
+                )
+            # Resolve a consumed source action first: retries preserve the first
+            # outcome even if permissions, destination accounts, or expiry changed.
+            invite = (
+                user_server_invites.resolve_action(source_user, key)
+                if source_user
+                else None
+            )
+            reused_pending = invite is not None
+            if invite is None:
+                invite = (
+                    Invitation.query.filter_by(creation_key=key).first()
+                    if key
+                    else None
+                )
+                if source_user and invite and invite.source_user_id != source_user.id:
+                    raise ValueError("Reopen the invitation from the selected user.")
+            permitted = set()
+            if source_user and invite is None:
+                if len(chosen_ids) != 1 or chosen_ids[0] not in {
+                    str(server.id) for server in servers
+                }:
+                    raise ValueError(
+                        "Choose one destination where this user does not already have a known account."
+                    )
+                if request.form.get("unlimited"):
+                    raise ValueError(
+                        "Invitations from an existing user must be single-use."
+                    )
+                invite, source_key = user_server_invites.prepare(
+                    source_user, int(chosen_ids[0])
+                )
+                reused_pending = invite is not None
+                if invite is None:
+                    # Never accept source-server, disabled, or fabricated library IDs.
+                    libraries = request.form.getlist("libraries")
+                    permitted = {
+                        str(lib.id)
+                        for lib in Library.query.filter_by(
+                            server_id=int(chosen_ids[0]), enabled=True
+                        ).all()
+                    }
+                    if any(library not in permitted for library in libraries):
+                        raise ValueError(
+                            "Choose only enabled libraries on the destination server."
+                        )
+                    if (
+                        target_server.server_type in ("plex", "emby", "jellyfin")
+                        and not permitted
+                    ):
+                        raise ValueError(
+                            "Scan and enable at least one library on the destination server before inviting this user."
+                        )
+            created = invite is None
+            if created:
+                values = request.form.copy()
+                values["_creation_key"] = key
+                if (
+                    source_user
+                    and not values.getlist("libraries")
+                    and not values.get("library_picker_used")
+                ):
+                    # Snapshot this destination's enabled defaults; later settings
+                    # changes must not broaden an already issued invitation.
+                    values.setlist("libraries", sorted(permitted))
+                try:
+                    invite = create_invite(
+                        values,
+                        source_user_id=source_user.id if source_user else None,
+                        source_invite_key=source_key,
+                    )
+                except IntegrityError:
+                    db.session.rollback()
+                    invite = (
+                        Invitation.query.filter_by(creation_key=key).first()
+                        if key
+                        else None
+                    )
+                    if invite is None and source_key:
+                        invite = Invitation.query.filter_by(
+                            source_invite_key=source_key
+                        ).first()
+                        reused_pending = invite is not None
+                    if invite is None:
+                        raise
+                    created = False
+            if source_user:
+                invite = user_server_invites.record_action(source_user, key, invite)
         except ValueError as e:
+            db.session.rollback()
             # Return user-friendly error message
             error_message = str(e)
-            return render_template(
-                "modals/invite.html",
-                error_message=error_message,
-                server_type=server_type,
-                allow_downloads=allow_downloads,
-                allow_live_tv=allow_live_tv,
-                servers=servers,
-                chosen_server_id=target_server.id if target_server else None,
-                bundles=bundles,
-                ldap_enabled=ldap_enabled,
-            ), 400
+            return (
+                render_template(
+                    "modals/invite.html",
+                    error_message=error_message,
+                    source_user=source_user,
+                    creation_token=creation_token,
+                    server_type=server_type,
+                    allow_downloads=allow_downloads,
+                    allow_live_tv=allow_live_tv,
+                    servers=servers,
+                    chosen_server_id=target_server.id if target_server else None,
+                    bundles=bundles,
+                    ldap_enabled=ldap_enabled,
+                ),
+                400,
+                {
+                    # Keep the original draft, including library permissions, when
+                    # displaying an error. Rerendering the form resets its defaults.
+                    "HX-Retarget": "#invite-form-errors",
+                    "HX-Reselect": "#invite-form-errors",
+                    "HX-Reswap": "outerHTML show:top",
+                },
+            )
 
-        current_url = request.headers.get("HX-Current-URL")
+        email_notice = None
+        if created and request.form.get("send_email"):
+            email_notice = invitation_email.send_invitation(invite, key)
+        current_url = request.headers.get("HX-Current-URL") or request.host_url
         parsed_url = urlparse(current_url)
         host_url = f"{parsed_url.scheme}://{parsed_url.netloc}"
-        link = f"{host_url}/j/{invite.code}"
-
-        invitations = Invitation.query.order_by(Invitation.created.desc()).all()
+        mail_config = invitation_email.settings()
+        link = (
+            invitation_email.link(invite, mail_config)
+            if mail_config.get("public_url")
+            else f"{host_url}/j/{invite.code}"
+        )
         return render_template(
             "modals/invite.html",
             link=link,
-            invitations=invitations,
+            source_user=source_user,
+            reused_pending=reused_pending,
+            reused_state=user_server_invites.status(invite) if reused_pending else None,
+            created_invite=invite,
+            email_notice=email_notice,
+            email_state=invitation_email.delivery_state(invite),
+            email_details=invitation_email.delivery_details(invite),
+            email_token=invitation_email.token("email", invite.id),
             server_type=server_type,
             allow_downloads=allow_downloads,
             allow_live_tv=allow_live_tv,
@@ -221,6 +373,10 @@ def invite():
     bundles = WizardBundle.query.order_by(WizardBundle.name).all()
     return render_template(
         "modals/invite.html",
+        creation_token=creation_token,
+        source_user=source_user,
+        source_invites=user_server_invites.history(source_user) if source_user else [],
+        source_invite_status=user_server_invites.status,
         server_type=server_type,
         allow_downloads=allow_downloads,
         allow_live_tv=allow_live_tv,
@@ -245,7 +401,7 @@ def invites():
 @login_required
 def invite_table():
     """
-    HTMX partial that renders the invitation cards grid.
+    HTMX partial with status counts and compact, searchable invitation rows.
 
     Accepts:
       - server filter via POST form data (preferred) or querystring (?server=ID)
@@ -256,7 +412,12 @@ def invite_table():
     # ------------------------------------------------------------------
     # 1. Handle server filter + optional delete action
     # ------------------------------------------------------------------
-    server_filter = request.form.get("server") or request.args.get("server")
+    server_filter = request.values.get("server", "")
+    status_filter = request.values.get("status", "active")
+    if status_filter not in ("active", "used", "expired", "all"):
+        status_filter = "active"
+    query_text = request.values.get("q", "").strip()[:200]
+    now = datetime.datetime.now(datetime.UTC)
 
     if raw_delete_id := request.args.get("delete_id"):
         # Delete by primary key. Deleting by code broke when a code contained a
@@ -293,6 +454,8 @@ def invite_table():
         db.selectinload(Invitation.servers).selectinload(MediaServer.libraries),
         db.selectinload(Invitation.users),
         db.selectinload(Invitation.wizard_bundle),
+        db.joinedload(Invitation.used_by),
+        db.joinedload(Invitation.server),
     ).order_by(Invitation.created.desc(), Invitation.id.desc())
 
     # NOTE: If an invitation can point to *multiple* servers,
@@ -333,9 +496,52 @@ def invite_table():
         server_type_setting = Settings.query.filter_by(key="server_type").first()
         server_type = server_type_setting.value if server_type_setting else None
 
+    if query_text:
+        # Literal substring search: SQL wildcard characters in codes/usernames
+        # must not silently broaden a search. Include legacy recipients too.
+        pattern = (
+            "%"
+            + query_text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            + "%"
+        )
+        query = query.filter(
+            db.or_(
+                Invitation.code.ilike(pattern, escape="\\"),
+                Invitation.recipient_name.ilike(pattern, escape="\\"),
+                Invitation.recipient_email.ilike(pattern, escape="\\"),
+                Invitation.private_note.ilike(pattern, escape="\\"),
+                Invitation.users.any(User.username.ilike(pattern, escape="\\")),
+                Invitation.used_by.has(User.username.ilike(pattern, escape="\\")),
+                db.session.query(EmbyConnectOnboarding.id)
+                .filter(
+                    EmbyConnectOnboarding.invitation_id == Invitation.id,
+                    EmbyConnectOnboarding.username.ilike(pattern, escape="\\"),
+                )
+                .exists(),
+            )
+        )
+
+    # Match redemption rules: expiry takes precedence; unlimited links remain
+    # usable after redemption. Counts use the same server/search scope as rows.
+    expired = db.and_(Invitation.expires.is_not(None), Invitation.expires <= now)
+    not_expired = db.or_(Invitation.expires.is_(None), Invitation.expires > now)
+    consumed = db.and_(Invitation.used.is_(True), Invitation.unlimited.is_not(True))
+    filters = {
+        "active": db.and_(not_expired, ~consumed),
+        "used": db.and_(not_expired, consumed),
+        "expired": expired,
+    }
+    status_counts = {
+        key: query.filter(condition).order_by(None).count()
+        for key, condition in filters.items()
+    }
+    status_counts["all"] = sum(status_counts.values())
+    if status_filter != "all":
+        query = query.filter(filters[status_filter])
+
     # Paginate in SQL. The page number comes from the form (hx-vals) or the URL.
     page = max(request.values.get("page", default=1, type=int) or 1, 1)
-    total = query.order_by(None).count()
+    total = status_counts[status_filter]
     total_pages = max(math.ceil(total / INVITES_PAGE_SIZE), 1)
     page = min(page, total_pages)
     offset = (page - 1) * INVITES_PAGE_SIZE
@@ -354,17 +560,24 @@ def invite_table():
         ).fetchall()
         flags = {(r.invite_id, r.server_id): bool(r.used) for r in raw_flags}
 
-    # ------------------------------------------------------------------
-    # 4. Time context (timezone aware strongly recommended)
-    # ------------------------------------------------------------------
-    # Note: Currently using naive datetime. For timezone-aware implementation,
-    # consider using zoneinfo.ZoneInfo with appropriate timezone.
-    now = datetime.datetime.now(datetime.UTC)
+    # Batch saved journals for the visible page; no Emby API calls here.
+    setup_attempts = defaultdict(list)
+    if invites:
+        for attempt in EmbyConnectOnboarding.query.filter(
+            EmbyConnectOnboarding.invitation_id.in_([inv.id for inv in invites])
+        ).order_by(EmbyConnectOnboarding.id):
+            setup_attempts[attempt.invitation_id].append(attempt)
 
     # ------------------------------------------------------------------
     # 5. Annotate invitations for the template (view-model enrichment)
     # ------------------------------------------------------------------
+    mail_config = invitation_email.settings()
     for inv in invites:
+        inv.public_invitation_link = (
+            invitation_email.link(inv, mail_config)
+            if mail_config.get("public_url")
+            else ""
+        )
         # ---- expiry / expired ----
         if inv.expires:
             if isinstance(inv.expires, str):
@@ -386,7 +599,7 @@ def invite_table():
                     if inv.expires.tzinfo
                     else inv.expires.replace(tzinfo=datetime.UTC)
                 )
-                inv.expired = expires_aware < now
+                inv.expired = expires_aware <= now
                 inv.rel_expiry = _rel_string(expires_aware, now)  # NEW
             else:
                 inv.expired = False
@@ -411,43 +624,24 @@ def invite_table():
             {lib.name for lib in inv.libraries if lib.server}
         )
 
-        # ---- annotate child servers & compute rollups ----
-        any_used = False
-        all_used = True
-        for srv in inv.servers:
-            used = flags.get((inv.id, srv.id), False)
-            srv.used_flag = used  # keep legacy
-            srv.used = used  # NEW: normalised for template
-            if used:
-                any_used = True
-            else:
-                all_used = False
-
-            # Don't modify the shared server object - store on invitation instead
-            # The template will use inv.server_library_map[srv.id]
-            libs = server_libs.get(srv.id, [])
-
-            # Count libraries for display
-            if libs:
-                srv.library_count = len(libs)
-            else:
-                # Count all enabled libraries on this server for default library invitations
-                srv.library_count = len([lib for lib in srv.libraries if lib.enabled])
-
-            # normalise type attr (template looks at srv.type)
-            srv.type = srv.server_type
-
-            # Optional: if you track per-server user redemption, attach here.
-            # setattr(srv, "used_by", <User or None>)
-
-        inv.used = any_used
-        inv.all_used = all_used
-
-        # ---- top-level status dot ----
-        if inv.expired or inv.all_used:
-            inv.top_status = "expired"
-        else:
-            inv.top_status = "ok"
+        inv.display_servers = inv.servers or ([inv.server] if inv.server else [])
+        inv.display_users = inv.users or ([inv.used_by] if inv.used_by else [])
+        inv.has_usage = inv.used or any(
+            flags.get((inv.id, srv.id), False) for srv in inv.display_servers
+        )
+        inv.list_status = (
+            "expired"
+            if inv.expired
+            else "used"
+            if inv.used and not inv.unlimited
+            else "active"
+        )
+        inv.emby_setup_status = invitation_status(inv, setup_attempts[inv.id])
+        inv.delivery_state = invitation_email.delivery_state(inv)
+        inv.delivery_details = invitation_email.delivery_details(inv)
+        inv.delivery_token = (
+            invitation_email.token("email", inv.id) if inv.recipient_email else None
+        )
 
     # ------------------------------------------------------------------
     # 6. Render partial
@@ -457,6 +651,10 @@ def invite_table():
         server_type=server_type,
         invitations=invites,
         rightnow=now,
+        server_filter=server_filter,
+        status_filter=status_filter,
+        status_counts=status_counts,
+        query_text=query_text,
         page=page,
         total=total,
         total_pages=total_pages,
@@ -487,6 +685,36 @@ def _rel_string(target: datetime.datetime, now: datetime.datetime) -> str:
     if mins >= 1:
         return _("in %(n)d m", n=mins)  # in 45 m
     return _("soon")
+
+
+@admin_bp.post("/invite/<int:invite_id>/email")
+@login_required
+@limiter.limit("10 per minute")
+def email_invitation(invite_id):
+    invitation = db.get_or_404(Invitation, invite_id)
+    try:
+        key = invitation_email.token_key(
+            request.form.get("email_token"), "email", invite_id
+        )
+        notice = invitation_email.send_invitation(invitation, key)
+    except ValueError as exc:
+        notice = str(exc)
+    response = Response(
+        render_template(
+            "partials/invitation_delivery.html",
+            created_invite=invitation,
+            email_notice=notice,
+            email_state=invitation_email.delivery_state(invitation),
+            email_details=invitation_email.delivery_details(invitation),
+            email_token=invitation_email.token("email", invite_id),
+            delivery_context="modal"
+            if request.form.get("delivery_context") == "modal"
+            else "list",
+        )
+    )
+    if notice is None:
+        response.headers["HX-Trigger-After-Swap"] = "invitationEmailUpdated"
+    return response
 
 
 @admin_bp.get("/invite/<int:invite_id>/delete-modal")
@@ -956,9 +1184,10 @@ def invite_scan_libraries():
 
         # Flush so the temporary changes are visible for listing
         db.session.flush()
-        server_libs[server.id] = (
-            Library.query.filter_by(server_id=server.id).order_by(Library.name).all()
-        )
+        library_query = Library.query.filter_by(server_id=server.id)
+        if request.form.get("enabled_only") == "true":
+            library_query = library_query.filter_by(enabled=True)
+        server_libs[server.id] = library_query.order_by(Library.name).all()
 
     db.session.commit()
 
@@ -1270,6 +1499,8 @@ def user_details_modal(db_id: int):
         user=details.user,
         join_date=details.join_date,
         accounts_info=details.accounts_info,
+        source_invites=user_server_invites.history(details.user),
+        source_invite_status=user_server_invites.status,
     )
 
 
@@ -1612,3 +1843,370 @@ def sync_users():
 @login_required
 def activity():
     return redirect(url_for("activity.activity_dashboard"))
+
+
+@admin_bp.route("/user/<int:db_id>/emby-lan-visibility", methods=["GET", "POST"])
+@login_required
+@limiter.limit("30 per minute", methods=["POST"])
+def emby_lan_visibility(db_id: int):
+    """Read back the exact Emby account before claiming a visibility change."""
+    from app.services.emby_visibility import EmbyVisibilityError, visibility
+
+    user = db.get_or_404(User, db_id)
+    if not user.server or user.server.server_type != "emby":
+        abort(400)
+    hidden = None
+    error = None
+    saved = False
+    try:
+        desired = None
+        if request.method == "POST":
+            value = request.form.get("hidden")
+            if value not in ("true", "false"):
+                raise EmbyVisibilityError("Choose Hidden or Visible before saving.")
+            desired = value == "true"
+        hidden = visibility(user, desired)
+        saved = request.method == "POST"
+    except EmbyVisibilityError as exc:
+        error = str(exc)
+    return render_template(
+        "admin/emby_lan_visibility.html",
+        visibility_user=user,
+        hidden=hidden,
+        visibility_error=error,
+        visibility_saved=saved,
+    )
+
+
+@admin_bp.route("/invitation/<int:invite_id>/emby-diagnostics", methods=["GET", "POST"])
+@login_required
+@limiter.limit("10 per minute", methods=["POST"])
+def emby_diagnostics(invite_id: int):
+    """Inspect setup journals and optionally probe API access without retrying setup."""
+    from app.services.emby_connect import emby_server
+    from app.services.emby_diagnostics import (
+        probe_server,
+        safe_description,
+        safe_http_status,
+        stage_description,
+    )
+
+    invite = db.get_or_404(Invitation, invite_id)
+    attempts = (
+        EmbyConnectOnboarding.query.filter_by(invitation_id=invite.id)
+        .order_by(EmbyConnectOnboarding.id.desc())
+        .all()
+    )
+    target = None
+    target_error = None
+    try:
+        target = emby_server(invite)
+    except ValueError:
+        target_error = (
+            "Connection checks require an invitation for one Emby server without LDAP."
+        )
+    if target and any(attempt.server_id != target.id for attempt in attempts):
+        target_error = "A saved setup belongs to a different server. Review the invitation configuration before checking or retrying setup."
+    diagnostics = [
+        {
+            "reference": f"EC-{attempt.id}",
+            "state": attempt.state,
+            "has_local_id": bool(attempt.external_user_id),
+            "link_pending": attempt.link_is_pending,
+            "new_connect_invitation": attempt.link_is_new_user_invitation,
+            "stage": stage_description(attempt.diagnostic_stage),
+            "failure": safe_description(
+                attempt.diagnostic_code, attempt.diagnostic_http_status
+            )
+            if attempt.diagnostic_code
+            else None,
+            "http_status": safe_http_status(attempt.diagnostic_http_status),
+            "failed_at": attempt.diagnostic_at,
+            "last_checked_at": attempt.last_checked_at,
+        }
+        for attempt in attempts
+    ]
+    probe = (
+        probe_server(target) if request.method == "POST" and not target_error else None
+    )
+    return render_template(
+        "admin/emby_diagnostics.html",
+        diagnostics_invite=invite,
+        diagnostics=diagnostics,
+        diagnostics_target_error=target_error,
+        diagnostics_probe=probe,
+    )
+
+
+@admin_bp.get("/invitation/<int:invite_id>/emby-status")
+@login_required
+def emby_setup_status(invite_id: int):
+    """Refresh saved invitation progress without contacting a media server."""
+    invite = db.get_or_404(Invitation, invite_id)
+    attempts = (
+        EmbyConnectOnboarding.query.filter_by(invitation_id=invite.id)
+        .order_by(EmbyConnectOnboarding.id)
+        .all()
+    )
+    status = invitation_status(invite, attempts)
+    if status is None:
+        abort(404)
+    response = Response(
+        render_template(
+            "admin/emby_setup_status.html",
+            status_invite=invite,
+            setup_status=status,
+            status_refresh=True,
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _emby_status_subject(db_id, binding):
+    """Do not render controls for a deleted or rebound account after a live read."""
+    from sqlalchemy.orm.exc import ObjectDeletedError
+
+    try:
+        user = db.session.get(User, db_id, populate_existing=True)
+        if user is None:
+            abort(404)
+        server = (
+            db.session.get(MediaServer, user.server_id, populate_existing=True)
+            if user.server_id
+            else None
+        )
+        if (
+            (user.server_id, user.token) != binding
+            or not server
+            or server.server_type != "emby"
+        ):
+            abort(400)
+        return user
+    except ObjectDeletedError:
+        abort(404)
+
+
+@admin_bp.route("/user/<int:db_id>/emby-connect-setup", methods=["GET", "POST"])
+@login_required
+@limiter.limit("20 per minute", methods=["POST"])
+def emby_connect_setup(db_id: int):
+    """Explicit setup issuance, mail, and revocation for an existing Emby user."""
+    from app.models import EmbyConnectSetup
+    from app.services import emby_setup_email, emby_setup_links
+    from app.services.emby_account_status import check_user
+    from app.services.emby_admin_status import attempt_status
+    from app.services.emby_diagnostics import (
+        safe_description,
+        safe_http_status,
+        stage_description,
+    )
+
+    user = db.get_or_404(User, db_id)
+    binding = (user.server_id, user.token)
+    try:
+        current_key = emby_setup_links.target_key(user)
+    except ValueError:
+        abort(400)
+    error = None
+    notice = None
+    selected = None
+    recipient = request.form.get("recipient_email", user.email or "")
+    if request.method == "POST":
+        action = request.form.get("action")
+        try:
+            if action in {"generate", "generate_verify"}:
+                verification = action == "generate_verify"
+                purpose = (
+                    "emby-setup-verify-create" if verification else "emby-setup-create"
+                )
+                key = invitation_email.token_key(
+                    request.form.get("action_token"), purpose, user.id
+                )
+                selected = emby_setup_links.create_or_reuse(
+                    user, key, recipient, verification=verification
+                )
+                notice = "Setup record shown below. Existing account permissions and password are unchanged."
+            elif action in {"send", "send_verify", "revoke"}:
+                selected = db.get_or_404(
+                    EmbyConnectSetup, request.form.get("setup_id", type=int)
+                )
+                if selected not in emby_setup_links.history(user):
+                    abort(404)
+                purpose = {
+                    "send": "emby-setup-email",
+                    "send_verify": "emby-setup-verify-email",
+                    "revoke": "emby-setup-revoke",
+                }[action]
+                key = invitation_email.token_key(
+                    request.form.get("action_token"), purpose, selected.id
+                )
+                if action in {"send", "send_verify"}:
+                    if (
+                        selected.active_key != current_key
+                        or selected.revoked_at
+                        or not emby_setup_links.is_current_target(selected, user)
+                    ):
+                        raise ValueError(
+                            "This setup link is no longer active for the selected account."
+                        )
+                    error = emby_setup_email.send_setup(
+                        selected, key, verification=action == "send_verify"
+                    )
+                    if not error:
+                        notice = "Email submission finished. Check the delivery status below; SMTP acceptance does not confirm inbox delivery."
+                else:
+                    emby_setup_links.revoke(selected)
+                    notice = "Setup link revoked. The Emby account and its Connect link were not changed."
+            else:
+                abort(400)
+        except ValueError as exc:
+            error = str(exc)
+    live_status = check_user(user)
+    user = _emby_status_subject(db_id, binding)
+    entries = []
+    verification_mode = not live_status["can_setup"] and live_status["can_verify"]
+    generation_allowed = live_status["can_setup"] or live_status["can_verify"]
+    generation_error = None
+    for setup in emby_setup_links.history(user):
+        normal_allowed = verification_allowed = False
+        eligibility_errors = {}
+        if setup.active_key == current_key:
+            for verification in (False, True):
+                try:
+                    emby_setup_links.validate_setup(
+                        setup, user, live_status, verification=verification
+                    )
+                except ValueError as exc:
+                    eligibility_errors[verification] = str(exc)
+                    continue
+                if verification:
+                    verification_allowed = True
+                else:
+                    normal_allowed = True
+        if setup.active_key == current_key and generation_allowed:
+            generation_allowed = (
+                verification_allowed if verification_mode else normal_allowed
+            )
+            if not generation_allowed:
+                generation_error = eligibility_errors.get(verification_mode)
+        progress = attempt_status(setup)
+        progress["reference"] = f"ECS-{setup.id}"
+        target_valid = emby_setup_links.is_current_target(setup, user)
+        if not target_valid:
+            progress["label"] = "Account changed — review"
+            progress["detail"] = (
+                "This setup no longer matches an existing account record. Revoke this link before generating a replacement."
+            )
+        elif setup.state == "complete":
+            progress["detail"] = (
+                "Connect access was verified for this existing Emby account."
+            )
+        expired = setup.expires_at and setup.expires_at.replace(
+            tzinfo=datetime.UTC
+        ) <= datetime.datetime.now(datetime.UTC)
+        active = normal_allowed or verification_allowed
+        entries.append(
+            {
+                "setup": setup,
+                "progress": progress,
+                "diagnostic_stage": stage_description(setup.diagnostic_stage),
+                "diagnostic_code": setup.diagnostic_code
+                if setup.diagnostic_code
+                in {
+                    "tls",
+                    "timeout",
+                    "connection",
+                    "http",
+                    "database",
+                    "invalid_response",
+                    "unexpected",
+                    "account_mismatch",
+                    "pin_verification",
+                }
+                else "unexpected",
+                "diagnostic_message": safe_description(
+                    setup.diagnostic_code, setup.diagnostic_http_status
+                )
+                if setup.diagnostic_code
+                else None,
+                "diagnostic_http_status": safe_http_status(
+                    setup.diagnostic_http_status
+                ),
+                "active": active,
+                "expired": expired,
+                "verification": verification_allowed,
+                "send_allowed": active,
+                "url": emby_setup_email.link(setup) if active else None,
+                "mail_state": emby_setup_email.delivery_state(setup),
+                "mail_details": emby_setup_email.delivery_details(setup),
+                "email_token": invitation_email.token(
+                    "emby-setup-verify-email"
+                    if verification_allowed
+                    else "emby-setup-email",
+                    setup.id,
+                ),
+                "revoke_token": invitation_email.token("emby-setup-revoke", setup.id),
+            }
+        )
+    response = Response(
+        render_template(
+            "admin/emby_connect_setup.html",
+            setup_user=user,
+            live_status=live_status,
+            live_error=safe_description(
+                live_status["diagnostic_code"], live_status["http_status"]
+            )
+            if live_status["state"] == "unavailable"
+            else None,
+            verification_mode=verification_mode,
+            generation_allowed=generation_allowed,
+            generation_error=generation_error,
+            entries=entries,
+            recipient_email=recipient,
+            setup_error=error,
+            setup_notice=notice,
+            create_token=invitation_email.token(
+                "emby-setup-verify-create"
+                if not live_status["can_setup"] and live_status["can_verify"]
+                else "emby-setup-create",
+                user.id,
+            ),
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@admin_bp.get("/user/<int:db_id>/emby-connect-status")
+@login_required
+def emby_connect_account_status(db_id: int):
+    """Read the selected account's current Emby Connect status, without caching."""
+    from app.services.emby_account_status import check_user
+    from app.services.emby_diagnostics import safe_description
+    from app.services.emby_setup_links import target_key
+
+    user = db.get_or_404(User, db_id)
+    binding = (user.server_id, user.token)
+    try:
+        target_key(user)
+    except ValueError:
+        abort(400)
+    live_status = check_user(user)
+    user = _emby_status_subject(db_id, binding)
+    response = Response(
+        render_template(
+            "admin/emby_connect_status.html",
+            status_user=user,
+            live_status=live_status,
+            live_error=safe_description(
+                live_status["diagnostic_code"], live_status["http_status"]
+            )
+            if live_status["state"] == "unavailable"
+            else None,
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response

@@ -127,6 +127,8 @@ def get_or_create_secret(key, generator_func):
 
 
 class BaseConfig:
+    # Only new invitations take this default. Old/NULL invitations stay local.
+    EMBY_ACCOUNT_MODE_DEFAULT = os.getenv("EMBY_ACCOUNT_MODE_DEFAULT", "optional")
     # Flask
     SECRET_KEY = get_or_create_secret("SECRET_KEY", generate_secret_key)
     # Sessions

@@ -498,7 +498,7 @@ def test_invite_table_query_count_does_not_grow_with_invites(app, admin_client):
     with count_statements(app) as large:
         response = admin_client.post("/invite/table")
     assert response.status_code == 200
-    assert response.data.decode().count('class="sr-only invite-check"') == 12
+    assert response.data.decode().count('class="invite-row invite-card ') == 12
     small, large = _data_statements(small), _data_statements(large)
     assert len(large) == len(small), (small, large)
     # The used flags come only for the invitations on the page.
@@ -521,7 +521,7 @@ def test_invite_table_paginates(app, admin_client, monkeypatch):
     assert "INV0004" in page1 and "INV0003" in page1 and "INV0002" not in page1
     assert "INV0000" in page3 and "INV0001" not in page3
     assert "1 / 3" in page1 and "3 / 3" in page3
-    assert 'hx-include="#invite_server_filter"' in page1
+    assert 'hx-include="#invite-filters,#invite_status"' in page1
 
     # The server filter still applies with a page number.
     filtered = admin_client.post(
@@ -543,7 +543,7 @@ def test_invite_delete_keeps_the_page_and_the_filter(app, admin_client, monkeypa
     assert 'id="invite_page"' in page2
 
     modal = admin_client.get(f"/invite/{delete_id}/delete-modal").data.decode()
-    assert 'hx-include="#invite_server_filter,#invite_page"' in modal
+    assert 'hx-include="#invite-filters,#invite_status,#invite_page"' in modal
 
     # The delete button sends the values of the included fields.
     body = admin_client.post(

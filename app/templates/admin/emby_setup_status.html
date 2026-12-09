@@ -1,0 +1,27 @@
+<div id="emby-setup-status-{{ status_invite.id }}"
+     class="sm:col-span-2 space-y-3"
+     aria-live="polite">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h3 class="font-semibold">{{ _("Connect progress") }}</h3>
+    <button type="button"
+            class="text-primary underline py-1 text-sm"
+            hx-get="{{ url_for('admin.emby_setup_status', invite_id=status_invite.id) }}"
+            hx-target="#emby-setup-status-{{ status_invite.id }}"
+            hx-swap="outerHTML"
+            hx-disabled-elt="this">{{ _("Refresh status") }}</button>
+  </div>
+  <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Saved invitation progress. Refresh reads Wizarr's records only; it does not check central signup or change any account.") }}</p>
+  {% for recipient in setup_status.rows %}
+    <div class="border-t border-gray-200 dark:border-gray-700 pt-2 space-y-1">
+      <p class="font-medium break-words">{{ recipient.username }} <span class="text-xs text-gray-500 dark:text-gray-400">{{ recipient.reference }}</span></p>
+      <p class="font-medium">{{ _(recipient.label) }}</p>
+      <p>{{ _(recipient.detail) }}</p>
+      <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Last automatic status check") }}: {{ recipient.last_checked_at|local_date("%b %-d, %Y at %-I:%M %p") if recipient.last_checked_at else _("Not recorded") }}</p>
+    </div>
+  {% else %}
+    <p>{{ _("No Connect setup has started. Sending or opening an invitation does not confirm that a Connect account exists.") }}</p>
+  {% endfor %}
+</div>
+{% if status_refresh %}
+  {% include "admin/emby_setup_badge.html" %}
+{% endif %}

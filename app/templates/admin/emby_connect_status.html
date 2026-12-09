@@ -1,0 +1,44 @@
+<div class="emby-account-status mt-3 space-y-2 text-sm"
+     data-request-state="ready"
+     aria-busy="false"
+     data-loading-label="{{ _('Checking current Emby status…') }}"
+     data-error-label="{{ _('Status check failed. Retry to check Emby again.') }}"
+     data-retry-label="{{ _('Retry status') }}"
+     data-account-id="{{ status_user.id }}"
+     data-connect-state="{{ live_status.state }}"
+     hx-get="{{ url_for('admin.emby_connect_account_status', db_id=status_user.id) }}"
+     hx-trigger="refreshStatus queue:none"
+     hx-request='{"timeout": 15000}'
+     hx-target="this"
+     hx-swap="outerHTML"
+     aria-live="polite"
+     onclick="event.stopPropagation()">
+  <p class="font-medium">{{ _("Emby Connect") }} · {{ status_user.server.name }}: {{ _(live_status.label) }}</p>
+  <p data-status-note
+     {% if live_status.state not in ['unavailable', 'review'] %}hidden{% endif %}
+     class="text-xs text-gray-500 dark:text-gray-400">
+    {% if live_status.state == "unavailable" %}{{ _("Unable to check status.") }}{% if live_status.http_status %} HTTP {{ live_status.http_status }}{% endif %}{% elif live_status.state == "review" %}{{ _("Open status / history for details.") }}{% endif %}
+  </p>
+  <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Checked") }}: {{ live_status.checked_at|local_date("%b %-d, %Y at %-I:%M:%S %p") if live_status.checked_at else _("Not available") }}</p>
+  <div class="flex flex-wrap gap-2">
+    {% if live_status.can_setup or live_status.can_verify %}
+      <button type="button"
+              data-connect-action
+              hx-get="{{ url_for('admin.emby_connect_setup', db_id=status_user.id) }}"
+              hx-target="#invite-modal"
+              hx-swap="innerHTML"
+              hx-on::after-request="if (event.detail.successful) document.getElementById('modal')?.classList.add('hidden')"
+              class="rounded-lg border border-primary px-3 py-2 font-medium text-primary disabled:cursor-not-allowed disabled:opacity-50">{{ _("Set up Emby Connect") if live_status.can_setup else _("Verify Connect access") }}</button>
+    {% endif %}
+    <button type="button"
+            data-status-refresh
+            onclick="htmx.trigger(this.closest('.emby-account-status'), 'refreshStatus')"
+            class="rounded-lg border border-gray-300 px-3 py-2 disabled:cursor-wait disabled:opacity-50">{{ _("Retry status") if live_status.state in ['unavailable', 'review'] else _("Refresh status") }}</button>
+    <button type="button"
+            hx-get="{{ url_for('admin.emby_connect_setup', db_id=status_user.id) }}"
+            hx-target="#invite-modal"
+            hx-swap="innerHTML"
+            hx-on::after-request="if (event.detail.successful) document.getElementById('modal')?.classList.add('hidden')"
+            class="rounded-lg border border-gray-300 px-3 py-2">{{ _("View status / history") }}</button>
+  </div>
+</div>

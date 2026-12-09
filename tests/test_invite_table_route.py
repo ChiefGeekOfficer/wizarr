@@ -55,7 +55,7 @@ def invitations(session, server):
 
 
 def _table(client, data=None):
-    response = client.post("/invite/table", data=data)
+    response = client.post("/invite/table", data={"status": "all", **(data or {})})
     assert response.status_code == 200
     return response.data.decode("utf-8")
 
@@ -66,7 +66,7 @@ def test_invite_table_with_stored_expiry_dates(admin_client, invitations):
     for code in CODES:
         assert code in html
     # Only the expired invitation gets the "Expired" badge.
-    assert html.count("Expired") == 1
+    assert html.count("Expired") == 2  # Status tab and the expired row.
 
 
 def test_invite_table_with_filter_by_server(admin_client, session, server, invitations):

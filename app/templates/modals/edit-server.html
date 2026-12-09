@@ -8,7 +8,8 @@
   "allow_downloads": server.allow_downloads,
   "allow_live_tv": server.allow_live_tv,
   "allow_mobile_uploads": server.allow_mobile_uploads,
-  "hide_users_from_login": server.hide_users_from_login
+  "hide_users_from_login": server.hide_users_from_login,
+  "emby_hide_users_from_lan": "true" if server.emby_hide_users_from_lan else "false"
 } %}
 <div class="relative modal-container"
      aria-labelledby="modal-title"
@@ -144,6 +145,7 @@
                   <span class="ms-3 text-sm font-medium text-gray-900 dark:text-gray-300">Allow Mobile Uploads</span>
                 </label>
               </div>
+              {% include "partials/emby_server_visibility.html" %}
               <div id="hide-users-from-login-option-edit" class="mt-2">
                 <label class="inline-flex items-center cursor-pointer">
                   <input id="hide_users_from_login"
@@ -185,7 +187,7 @@
                 Scanning...
               </span>
               <div id="libraries" class="space-y-2 mt-2">
-                {% set libs = server.libraries|sort(attribute='name') %}
+                {% set libs = submitted_libraries if submitted_libraries is defined else server.libraries|sort(attribute='name') %}
                 {% include "partials/library_checkboxes.html" with context %}
               </div>
             </div>
@@ -229,6 +231,10 @@
             allowMobileUploadsOption.style.display = ['plex', 'emby'].includes(type) ? 'block' : 'none';
         }
 
+        const embyLanOption = document.getElementById('emby-lan-visibility-option');
+        if (embyLanOption) {
+            embyLanOption.style.display = type === 'emby' ? 'block' : 'none';
+        }
         // Show "Hide new users from login screens" for Jellyfin only
         const hideUsersOption = document.getElementById('hide-users-from-login-option-edit');
         if (hideUsersOption) {

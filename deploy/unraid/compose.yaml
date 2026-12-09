@@ -1,0 +1,25 @@
+# Paste into Unraid Compose Manager as a new stack: wizarr-connect-dev.
+# GitHub builds this image. There is deliberately no local build section.
+services:
+  wizarr:
+    image: ghcr.io/chiefgeekofficer/wizarr:emby-connect-dev
+    container_name: wizarr-connect-dev
+    restart: unless-stopped
+    ports:
+      - "5691:5690"
+    environment:
+      TZ: America/New_York
+      PUID: "99"
+      PGID: "100"
+      DISABLE_BUILTIN_AUTH: "false"
+      EMBY_ACCOUNT_MODE_DEFAULT: optional
+    volumes:
+      - /mnt/user/appdata/wizarr-connect-dev:/data
+    labels:
+      net.unraid.docker.managed: composeman
+      net.unraid.docker.webui: http://[IP]:[PORT:5690]/
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

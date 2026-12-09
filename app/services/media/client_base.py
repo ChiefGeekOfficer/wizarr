@@ -774,7 +774,10 @@ class RestApiMixin(MediaClient):
         url = f"{self.url.rstrip('/')}{path}"
         timeout = kwargs.pop("timeout", None) or self.timeout
 
-        logging.info("%s %s", method.upper(), url)
+        redact_logs = getattr(self, "redact_request_logs", False)
+        logging.info(
+            "%s %s", method.upper(), "Emby API request" if redact_logs else url
+        )
         try:
             # Some clients get an auth token in _headers(). Count a failure
             # there as a remote error too.
@@ -787,7 +790,10 @@ class RestApiMixin(MediaClient):
             return response
         except Exception as e:
             self.remote_errors += 1
-            logging.error("Request failed: %s", e)
+            if redact_logs:
+                logging.error("Emby API request failed; see setup diagnostics")
+            else:
+                logging.error("Request failed: %s", e)
             raise
 
     # Convenience helpers ------------------------------------------------

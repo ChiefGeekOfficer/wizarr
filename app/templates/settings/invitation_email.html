@@ -1,0 +1,55 @@
+<section class="p-6 space-y-5 text-gray-900 dark:text-white">
+  <h1 class="text-2xl font-bold">{{ _("Invitation email") }}</h1>
+  <p class="text-sm text-gray-500 dark:text-gray-400">{{ _("Configure outgoing mail for individual invitations. Saving settings does not send email.") }}</p>
+  {% if error %}<p role="alert" class="text-red-600 dark:text-red-400">{{ error }}</p>{% endif %}
+  {% if request.method == "POST" and not error %}<p role="status"
+   class="text-green-700 dark:text-green-400">{{ _("Email settings saved. No email was sent.") }}</p>{% endif %}
+  <form hx-post="{{ url_for('settings.invitation_email_settings') }}"
+        hx-target="#tab-body"
+        hx-swap="innerHTML"
+        class="space-y-4 max-w-2xl">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="flex items-center gap-2"><input type="checkbox"
+       name="enabled"
+       value="true"
+       {% if values.get('enabled') == 'true' %}checked{% endif %}>{{ _("Enable invitation email") }}</label>
+    {% set fields = [('public_url', _('Public Wizarr URL'), 'url', 'https://invite.example.com'), ('host', _('SMTP host'), 'text', 'smtp.example.com'), ('port', _('SMTP port'), 'number', '587'), ('username', _('SMTP username'), 'text', ''), ('from_email', _('Sender email'), 'email', 'invites@example.com'), ('from_name', _('Sender name'), 'text', 'Family Media')] %}
+    {% for name, label, kind, placeholder in fields %}
+      <div>
+        <label for="mail_{{ name }}" class="block text-sm font-medium mb-1">{{ label }}</label>
+        <input id="mail_{{ name }}"
+               name="{{ name }}"
+               type="{{ kind }}"
+               value="{{ values.get(name, '587' if name == 'port' else '') }}"
+               placeholder="{{ placeholder }}"
+               class="w-full rounded-lg border border-gray-300 p-2.5 bg-gray-50 dark:bg-gray-700 dark:border-gray-600"
+               {% if name == 'port' %}min="1" max="65535"{% endif %}>
+        {% if name == "public_url" %}<p class="text-xs mt-1 text-gray-500 dark:text-gray-400">{{ _("The address invitees can reach outside your home. Email links always use this address, not the current browser address.") }}</p>{% endif %}
+      </div>
+    {% endfor %}
+    <div>
+      <label for="mail_security" class="block text-sm font-medium mb-1">{{ _("SMTP security") }}</label>
+      <select id="mail_security"
+              name="security"
+              class="w-full rounded-lg border border-gray-300 p-2.5 bg-gray-50 dark:bg-gray-700 dark:border-gray-600">
+        {% for value, label in [('starttls', 'STARTTLS (usually port 587)'), ('ssl', 'TLS (usually port 465)'), ('none', 'Unencrypted trusted relay (no credentials)')] %}
+          <option value="{{ value }}"
+                  {% if values.get('security', 'starttls') == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="mail_password" class="block text-sm font-medium mb-1">{{ _("SMTP password") }}</label>
+      <input id="mail_password"
+             name="password"
+             type="password"
+             autocomplete="new-password"
+             value=""
+             class="w-full rounded-lg border border-gray-300 p-2.5 bg-gray-50 dark:bg-gray-700 dark:border-gray-600">
+      <p class="text-xs mt-1 text-gray-500 dark:text-gray-400">{{ _("A password is saved. Leave blank to keep it.") if password_saved else _('Use your mail provider’s SMTP password or app password.') }}</p>
+      {% if password_saved %}<label class="flex items-center gap-2 mt-2 text-sm"><input type="checkbox" name="clear_password" value="true">{{ _("Remove saved SMTP password") }}</label>{% endif %}
+    </div>
+    <button type="submit" class="px-5 py-2.5 rounded-lg bg-primary text-white">{{ _("Save email settings") }}</button>
+  </form>
+  {% include "partials/invitation_email_test.html" %}
+</section>

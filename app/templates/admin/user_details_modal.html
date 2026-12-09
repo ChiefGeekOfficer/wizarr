@@ -55,6 +55,11 @@
         <span class="font-medium mr-1">{{ _("Joined") }}:</span>
         {{ join_date|default(_('Unknown')) if join_date else _('Unknown') }}
       </div>
+      {% for emby_account in (user.identity.accounts if user.identity else [user]) if emby_account.server and emby_account.server.server_type == "emby" %}
+        {% with status_user=emby_account %}
+          {% include "admin/emby_connect_status_placeholder.html" %}
+        {% endwith %}
+      {% endfor %}
       <!-- Account sections -->
       {% for info in accounts_info %}
         <div class="border border-gray-200 dark:border-gray-600 rounded-lg p-4">
@@ -141,6 +146,13 @@
         </div>
       {% endfor %}
     </div>
+    {% include "partials/user_server_invites.html" %}
+    <button type="button"
+            hx-get="{{ url_for('admin.invite', source_user_id=user.id) }}"
+            hx-target="#invite-modal"
+            hx-swap="innerHTML"
+            onclick="document.getElementById('modal').classList.add('hidden')"
+            class="mt-4 rounded-lg border border-primary px-3 py-2 text-sm font-medium text-primary hover:bg-primary/10">{{ _("Invite to another server") }}</button>
     <!-- Actions -->
     <div class="px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6 dark:bg-gray-800 mt-6">
       <button type="button"

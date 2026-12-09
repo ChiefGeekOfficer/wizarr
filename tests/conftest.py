@@ -103,8 +103,13 @@ def _delete_test_data():
         ActivitySession,
         AdminAccount,
         ApiKey,
+        EmbyConnectSetup,
+        EmbyConnectSetupAction,
+        EmbyConnectSetupMail,
         ExpiredUser,
         Invitation,
+        InvitationEmailTest,
+        InvitationSourceAction,
         Library,
         MediaServer,
         Settings,
@@ -125,7 +130,12 @@ def _delete_test_data():
     db.session.execute(db.text("DELETE FROM invitation_user"))
     db.session.execute(db.text("DELETE FROM invite_library"))
     db.session.query(WizardStep).delete()
+    db.session.query(InvitationEmailTest).delete()
+    db.session.query(InvitationSourceAction).delete()
     db.session.query(Invitation).delete()
+    db.session.query(EmbyConnectSetupMail).delete()
+    db.session.query(EmbyConnectSetupAction).delete()
+    db.session.query(EmbyConnectSetup).delete()
     db.session.query(User).delete()
     db.session.execute(db.text("DELETE FROM identity"))
     db.session.query(Library).delete()

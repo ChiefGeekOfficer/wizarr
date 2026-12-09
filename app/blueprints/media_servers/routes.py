@@ -67,6 +67,29 @@ def _typed_values() -> dict[str, str]:
     return values
 
 
+def _submitted_libraries() -> list[Library]:
+    """Keep the whole displayed inventory, including unchecked libraries.
+
+    Unchecked checkboxes are absent from a form submission. Keeping their IDs
+    alongside the checkboxes prevents the next scan from treating them as new
+    libraries and enabling them again. The inventory belongs to this form, not
+    the shared legacy preview rows (which another admin can rescan).
+    """
+    chosen = set(request.form.getlist("libraries"))
+    ids = request.form.getlist("available_libraries")
+    if not ids:
+        # Compatibility for older forms that submitted only checked IDs.
+        ids = list(chosen)
+    return [
+        Library(
+            external_id=fid,
+            name=request.form.get(f"library_name_{fid}") or fid,
+            enabled=fid in chosen,
+        )
+        for fid in dict.fromkeys(ids)
+    ]
+
+
 @media_servers_bp.route("", methods=["GET"])  # list all
 @login_required
 def list_servers():
@@ -81,6 +104,10 @@ def list_servers():
 def create_server():
     if request.method == "POST":
         data = request.form.to_dict()
+        if data.get("server_type") == "emby" and data.get(
+            "emby_hide_users_from_lan", "true"
+        ) not in ("true", "false"):
+            return "Choose a valid Emby LAN visibility default.", 400
 
         # --- RomM: derive API key from credentials ------------------
         if data.get("server_type") == "romm":
@@ -91,7 +118,12 @@ def create_server():
                     f"{username}:{password}".encode()
                 ).decode()
 
-        ok, error_msg = _check_connection(data)
+        if request.form.getlist("available_libraries") and not request.form.getlist(
+            "libraries"
+        ):
+            ok, error_msg = False, "Select at least one library after scanning."
+        else:
+            ok, error_msg = _check_connection(data)
         if not ok:
             # Re-render modal with error
             resp = make_response(
@@ -99,6 +131,7 @@ def create_server():
                     "modals/create-server.html",
                     error=error_msg,
                     values=_typed_values(),
+                    submitted_libraries=_submitted_libraries(),
                     server_types=server_type_choices(),
                 )
             )
@@ -114,26 +147,18 @@ def create_server():
         server.allow_downloads = bool(data.get("allow_downloads"))
         server.allow_live_tv = bool(data.get("allow_live_tv"))
         server.hide_users_from_login = bool(data.get("hide_users_from_login"))
+        if server.server_type == "emby":
+            server.emby_hide_users_from_lan = (
+                data.get("emby_hide_users_from_lan", "true") == "true"
+            )
         server.verified = True
         db.session.add(server)
+        db.session.flush()
+        # Persist disabled rows too, before any automatic sync can rescan them.
+        for lib in _submitted_libraries():
+            lib.server_id = server.id
+            db.session.add(lib)
         db.session.commit()
-        # attach chosen libraries
-        chosen = request.form.getlist("libraries")
-        if chosen:
-            for fid in chosen:
-                lib = Library.query.filter_by(
-                    external_id=fid, server_id=server.id
-                ).first()
-                if lib:
-                    lib.enabled = True
-                else:
-                    lib = Library()
-                    lib.external_id = fid
-                    lib.name = fid
-                    lib.server_id = server.id
-                    lib.enabled = True
-                    db.session.add(lib)
-            db.session.commit()
 
         # A new server can reuse the id of a deleted one. Forget any state
         # that is kept for that id.
@@ -190,6 +215,10 @@ def edit_server(server_id):
     server = MediaServer.query.get_or_404(server_id)
     if request.method == "POST":
         data = request.form.to_dict()
+        if data.get("server_type") == "emby" and data.get(
+            "emby_hide_users_from_lan", "true"
+        ) not in ("true", "false"):
+            return "Choose a valid Emby LAN visibility default.", 400
 
         if data.get("server_type") == "romm":
             username = data.get("server_username", "").strip()
@@ -199,7 +228,12 @@ def edit_server(server_id):
                     f"{username}:{password}".encode()
                 ).decode()
 
-        ok, error_msg = _check_connection(data)
+        if request.form.getlist("available_libraries") and not request.form.getlist(
+            "libraries"
+        ):
+            ok, error_msg = False, "Select at least one library after scanning."
+        else:
+            ok, error_msg = _check_connection(data)
         if not ok:
             resp = make_response(
                 render_template(
@@ -207,6 +241,7 @@ def edit_server(server_id):
                     server=server,
                     error=error_msg,
                     values=_typed_values(),
+                    submitted_libraries=_submitted_libraries(),
                     server_types=server_type_choices(server.server_type),
                 )
             )
@@ -221,9 +256,11 @@ def edit_server(server_id):
         server.allow_downloads = bool(data.get("allow_downloads"))
         server.allow_live_tv = bool(data.get("allow_live_tv"))
         server.hide_users_from_login = bool(data.get("hide_users_from_login"))
+        if server.server_type == "emby" and "emby_hide_users_from_lan" in data:
+            server.emby_hide_users_from_lan = data["emby_hide_users_from_lan"] == "true"
         # update libraries
         chosen = request.form.getlist("libraries")
-        if chosen:
+        if chosen or request.form.getlist("available_libraries"):
             for lib in Library.query.filter_by(server_id=server.id):
                 lib.enabled = lib.external_id in chosen
         db.session.commit()

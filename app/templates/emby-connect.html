@@ -1,0 +1,269 @@
+{% extends "base.html" %}
+{% block title %}Emby Connect setup{% endblock title %}
+{% block main %}
+  <main class="min-h-screen bg-gradient-to-br from-gray-100 via-emerald-100 to-white px-5 py-10 text-gray-900 dark:from-slate-900 dark:via-green-950 dark:to-slate-900 dark:text-white">
+    <div class="mx-auto max-w-lg">
+      <p class="mb-3 text-sm font-semibold uppercase tracking-wider text-green-700 dark:text-green-400">{{ server.name }} · Emby Connect</p>
+      <h1 class="mb-5 bg-gradient-to-r from-green-800 to-emerald-500 bg-clip-text text-3xl font-extrabold text-transparent dark:from-green-300 dark:to-emerald-400">{{ _("Set up TV sign-in") }}</h1>
+      <div class="rounded-2xl border border-gray-200 bg-white/90 p-6 shadow-xl backdrop-blur-xl dark:border-gray-700 dark:bg-gray-800/80">
+        {% if error %}<p role="alert" class="mb-4 rounded-lg bg-red-50 p-3 text-red-800">{{ error }}</p>{% endif %}
+        {% for field in form %}
+          {% for message in field.errors %}<p role="alert"
+   class="mb-2 text-red-700 dark:text-red-300">{{ field.label.text }}: {{ message }}</p>{% endfor %}
+        {% endfor %}
+        {% if needs_details %}
+          <h2 class="mb-3 text-xl font-semibold">{{ _("Set up your accounts") }}</h2>
+          <p class="mb-5 text-sm text-gray-600 dark:text-gray-300">{{ _("Choose a local username and password to protect direct access to this server. Emby recommends keeping this password as a backup. You will use your separate Emby Connect account for TV sign-in.") }}</p>
+          <form method="post" class="space-y-4" data-connect-submit>
+            {{ form.hidden_tag() }}
+            {{ form.code(type="hidden") }}
+            {% for field in [form.username, form.email, form.password, form.confirm_password] %}
+              <div>
+                <label for="{{ field.id }}" class="mb-1 block text-sm font-medium">
+                  {% if field.name == "password" %}{{ _("Local server password") }}{% elif field.name == "confirm_password" %}{{ _("Confirm local password") }}{% else %}{{ _(field.label.text) }}{% endif %}
+                </label>
+                {{ field(class="block w-full rounded-lg border border-gray-300 bg-gray-50 p-3 text-base text-gray-900", autocomplete="new-password" if 'password' in field.name else 'email' if field.name == 'email' else 'username', readonly=attempt is not none and field.name in ['username', 'email']) }}
+              </div>
+            {% endfor %}
+            {% include "partials/emby_connect_email.html" %}
+            <button class="w-full rounded-lg bg-green-700 px-4 py-3 font-semibold text-white"
+                    type="submit"
+                    data-busy-label="{{ _('Setting up your account…') }}">{{ _("Create local account and link Connect") }}</button>
+            <p hidden
+               data-submit-status
+               role="status"
+               class="text-sm">{{ _("Contacting Emby. Please keep this page open while setup finishes.") }}</p>
+          </form>
+          {% if not attempt %}
+            <script>
+              // Copy once, without overwriting an email the invitee corrected.
+              const email = document.getElementById('email');
+              const connectEmail = document.getElementById('connect_email');
+              let connectEdited = !!connectEmail.value;
+              connectEmail.addEventListener('input', () => { connectEdited = true; });
+              email.addEventListener('input', () => { if (!connectEdited) connectEmail.value = email.value; });
+            </script>
+          {% endif %}
+        {% elif optional_connect and attempt.state == "local_ready" and not attempt.connect_email %}
+          <h2 class="mb-3 text-2xl font-bold">{{ _("Make TV sign-in easier") }}</h2>
+          <p class="mb-5">{{ _("Your server account is ready. Add free Emby Connect for easier TV sign-in?") }}</p>
+          <p class="mb-5 text-sm">{{ _("Use your phone to enter a TV PIN. No server address to type.") }}</p>
+          <p class="mb-5 text-sm text-gray-600 dark:text-gray-300">{{ _("Connect needs a separate account. We’ll show you how to create one next.") }}</p>
+          <form method="post" data-connect-submit>
+            {{ form.hidden_tag() }}
+            <input type="hidden" name="action" value="choose">
+            <button type="submit"
+                    data-busy-label="{{ _('Continuing…') }}"
+                    class="w-full rounded-xl bg-gradient-to-r from-green-700 to-emerald-600 px-4 py-4 font-semibold text-white shadow-lg transition-transform hover:scale-[1.02]">{{ _("Yes, set up Emby Connect") }}</button>
+            <p hidden data-submit-status role="status" class="mt-3 text-sm">{{ _("Opening Connect setup…") }}</p>
+          </form>
+        {% elif optional_connect and attempt.state == "connect_details" %}
+          <h2 class="mb-3 text-2xl font-bold">{{ _("Add Emby Connect") }}</h2>
+          <p class="mb-5 text-sm">{{ _("Use your Connect account, or create a free one for easier TV sign-in.") }}</p>
+          <form method="post"
+                class="space-y-4"
+                data-connect-submit
+                data-connect-handoff
+                data-attempt-id="{{ attempt.id }}">
+            {{ form.hidden_tag() }}
+            {% include "partials/emby_connect_email.html" %}
+            <button type="submit"
+                    name="action"
+                    value="prepare_signup"
+                    data-connect-signup-submit
+                    data-busy-label="{{ _('Opening signup…') }}"
+                    class="w-full rounded-xl bg-green-700 px-4 py-3 font-semibold text-white">{{ _("Create Emby Connect account") }}</button>
+            <p class="text-sm text-gray-600 dark:text-gray-300">{{ _("Signup opens on Emby’s site. Confirm your email there, then return to this invitation. We’ll try to finish setup when you return.") }}</p>
+            <p class="text-sm font-semibold">{{ _("Already have a confirmed Connect account?") }}</p>
+            <button type="submit"
+                    name="action"
+                    value="finish"
+                    data-busy-label="{{ _('Finishing setup…') }}"
+                    class="w-full rounded-xl border border-gray-300 px-4 py-3 font-semibold">{{ _("Finish setup") }}</button>
+            <p hidden
+               data-submit-status
+               role="status"
+               class="mt-3 text-sm">{{ _("Saving your progress. Keep this invitation open.") }}</p>
+          </form>
+        {% elif optional_connect and attempt.state == "connect_waiting" %}
+          <h2 class="mb-3 text-2xl font-bold">{{ _("Finish your Connect signup") }}</h2>
+          <p class="mb-4">{{ _("Create your account on Emby’s site and confirm its email. Then return here; Wizarr will handle linking and start verification.") }}</p>
+          <p class="mb-4 break-words text-sm">{{ _("Connect email:") }} <strong>{{ attempt.connect_email }}</strong></p>
+          <a href="https://emby.media/community/register/"
+             target="_blank"
+             rel="noopener noreferrer"
+             data-connect-signup-link
+             data-attempt-id="{{ attempt.id }}"
+             class="block rounded-xl bg-green-700 px-4 py-3 text-center font-semibold text-white">{{ _("Open Emby signup") }}</a>
+          <p class="mt-2 text-xs text-gray-600 dark:text-gray-300">{{ _("If signup didn’t open, use the button above. Keep this invitation open in this browser.") }}</p>
+          <section class="mt-5 text-sm"
+                   data-connect-return
+                   data-attempt-id="{{ attempt.id }}"
+                   data-resume-url="{{ url_for('emby.connect_resume', code=invitation.code) }}">
+            <p data-return-message
+               role="status">{{ _("After confirming your email, return here. You can also finish setup yourself below.") }}</p>
+          </section>
+          <form method="post" class="mt-5" data-connect-submit data-connect-finish>
+            {{ form.hidden_tag() }}
+            <input type="hidden" name="action" value="finish">
+            <button type="submit"
+                    data-busy-label="{{ _('Finishing setup…') }}"
+                    class="w-full rounded-xl border border-gray-300 px-4 py-3 font-semibold">{{ _("Finish setup") }}</button>
+            <p hidden
+               data-submit-status
+               role="status"
+               class="mt-3 text-sm">{{ _("Linking your account and checking access…") }}</p>
+          </form>
+        {% elif attempt.state == "local_complete" %}
+          <h2 class="mb-3 text-2xl font-bold">{{ _("Your local account is ready") }}</h2>
+          <p class="mb-4">{{ _("Sign in to this server with the local username and password you created.") }}</p>
+          <p class="mb-4 text-sm">{{ _("Local username:") }} <strong>{{ attempt.username }}</strong></p>
+          <p class="mb-4 text-sm">{{ _("Without a verified Connect link, TV apps may ask you for the server address. Contact your administrator if you want to add Connect later.") }}</p>
+          {% if attempt.connect_email %}<p class="mb-4 text-sm">{{ _("Connect was not verified here. Any confirmation email already sent by Emby remains active; skipping does not remove an existing link.") }}</p>{% endif %}
+          <a href="{{ server.external_url or server.url }}"
+             target="_blank"
+             rel="noopener noreferrer"
+             class="block font-semibold underline">{{ _("Open Emby") }}</a>
+          <a href="{{ url_for('emby.connect_continue', code=invitation.code) }}"
+             class="mt-4 block font-semibold underline">{{ _("Continue to the server guide") }}</a>
+        {% elif attempt.state == "complete" %}
+          <h2 class="mb-3 text-xl font-semibold">{{ _("Connect link verified") }}</h2>
+          <p class="mb-5 text-sm">{{ _("Your local account and Emby Connect link are ready. Keep your local password as a backup.") }}</p>
+          <ol class="list-decimal space-y-4 pl-5">
+            <li>{{ _("Open the Emby app on a TV and choose Emby Connect / PIN sign-in.") }}</li>
+            <li>{{ _("On your phone, open the address shown by the TV (usually emby.media/pin). Sign in to your Emby Connect account there and enter the PIN from the TV.") }}</li>
+            <li>{{ _("Choose this server. Repeat these steps on each TV; every TV has its own PIN. You do not need to type the server URL.") }}</li>
+          </ol>
+          <p class="mt-5 text-sm text-gray-600 dark:text-gray-300">{{ _("If the server is missing or unreachable, contact your server administrator. Connect finds the server; it does not relay video or fix remote access.") }}</p>
+          <a class="mt-5 block font-semibold underline"
+             href="{{ url_for('emby.connect_continue', code=invitation.code) }}">{{ _("Continue to the server guide") }}</a>
+        {% else %}
+          {% if attempt.state == "signup" %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Finish your Emby Connect signup") }}</h2>
+            <p class="mb-4 text-sm">{{ _("Emby reports that it sent an invitation email. Your Connect link is not verified yet.") }}</p>
+          {% elif attempt.state == "pending" %}
+            {% if connect_pin %}
+              <h2 class="mb-3 text-xl font-semibold">{{ _("Verify your Connect account") }}</h2>
+              <p>{{ _("Use the PIN below to confirm that your Connect account can access this server.") }}</p>
+            {% else %}
+              <h2 class="mb-3 text-xl font-semibold">{{ _("Check your email") }}</h2>
+              <p>{{ _("Open Emby’s link-confirmation email and accept it. Check spam too. Then return here.") }}</p>
+            {% endif %}
+          {% elif attempt.state == "email_unavailable" %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Check your Connect account") }}</h2>
+            <p class="mb-4 text-sm">{{ _("Emby could not use this email. Create or confirm your Connect account, then try again. Wrong email? Ask your administrator for help.") }}</p>
+          {% elif attempt.state in ["support", "creating"] %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Your administrator needs to check this setup") }}</h2>
+            <p>{{ _("Contact the person who invited you and share the setup reference below. Keep this account and invitation in place.") }}</p>
+          {% elif attempt.state == "link_error" %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Couldn’t finish linking") }}</h2>
+            <p class="mb-4 text-sm">{{ _("Emby could not complete the request. If your Connect account is ready, try again. Otherwise complete the steps below first.") }}</p>
+          {% elif attempt.state == "unverified" %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Finish Connect setup") }}</h2>
+            <p class="mb-4 text-sm">{{ _("Your server account is ready. Your Connect link is not verified yet.") }}</p>
+          {% else %}
+            <h2 class="mb-3 text-xl font-semibold">{{ _("Finish server setup") }}</h2>
+            <p>{{ _("Your progress is saved. Retry below. If it still fails, contact the person who invited you.") }}</p>
+          {% endif %}
+          {% if attempt.state in ["signup", "email_unavailable", "link_error", "unverified"] and not connect_pin %}
+            {% include "partials/emby_connect_signup_steps.html" %}
+          {% endif %}
+          {% if attempt.connect_email %}<p class="mt-4 break-words text-sm">{{ _("Connect email:") }} <strong>{{ attempt.connect_email }}</strong></p>{% endif %}
+          {% if attempt.state in ["pending", "unverified", "link_error"] %}
+            <section data-connect-pin
+                     {% if not connect_pin %}hidden{% endif %}
+                     class="mt-5 rounded-xl border border-green-700 p-4">
+              <h3 class="font-semibold">{{ _("Confirm your Connect account") }}</h3>
+              {% if attempt.link_is_pending %}<p class="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{{ _("If you haven’t already, accept Emby’s server-access confirmation email before entering this PIN.") }}</p>{% endif %}
+              <p class="mt-2 text-sm">{{ _("Open Emby’s PIN page and sign in with the Connect account you linked. Enter this code there, then return to this invitation.") }}</p>
+              <p class="my-4 text-center font-mono text-3xl font-bold tracking-widest"
+                 data-connect-pin-code>{{ connect_pin or '' }}</p>
+              <a href="https://emby.media/pin"
+                 target="_blank"
+                 rel="noopener noreferrer"
+                 class="block rounded-xl bg-green-700 px-4 py-3 text-center font-semibold text-white">{{ _("Open Emby PIN sign-in") }}</a>
+              <p class="mt-3 text-xs">{{ _("Keep this invitation open. We check the confirmation automatically. Your Connect password is entered only on Emby’s site.") }}</p>
+            </section>
+            {% if not optional_connect %}
+              <form method="post"
+                    action="{{ url_for('emby.connect_pin_start', code=invitation.code) }}"
+                    data-connect-submit
+                    data-connect-pin-start
+                    class="mt-5"
+                    {% if connect_pin %}hidden{% endif %}>
+                {{ form.hidden_tag() }}
+                <p class="mb-3 text-sm">{{ _("Email confirmation alone cannot be checked reliably here. Verify with Emby Connect to finish safely.") }}</p>
+                <button type="submit"
+                        data-busy-label="{{ _('Getting a verification code…') }}"
+                        class="w-full rounded-xl bg-green-700 px-4 py-3 font-semibold text-white">{{ _("Finish setup") if optional_connect else _("Verify with Emby Connect") }}</button>
+                <p hidden
+                   data-submit-status
+                   role="status"
+                   class="mt-3 text-sm">{{ _("Requesting a code from Emby…") }}</p>
+              </form>
+            {% endif %}
+          {% endif %}
+          {% if attempt.state not in ["support", "creating"] %}
+            {% if attempt.state in ["pending", "unverified", "signup", "link_error"] %}
+              <section hidden
+                       data-connect-poll
+                       data-status-url="{{ url_for('emby.connect_status', code=invitation.code) }}"
+                       data-state="{{ attempt.state }}"
+                       data-restart-label="{{ _('Finish setup') if optional_connect else _('Verify with Emby Connect') }}"
+                       class="mt-5 rounded-xl bg-green-50 p-4 text-sm text-gray-900">
+                <p class="font-semibold">{{ _("Automatic link checks") }}</p>
+                <p data-poll-message role="status" class="mt-2"></p>
+                <p data-poll-countdown class="mt-2"></p>
+                <p data-poll-last-check class="mt-2 text-xs"></p>
+                <button hidden
+                        type="button"
+                        data-poll-resume
+                        class="mt-3 rounded-lg bg-green-700 px-4 py-3 font-semibold text-white">{{ _("Resume automatic checks") }}</button>
+                <p class="mt-2 text-xs">{% if connect_pin %}{{ _("After you enter the PIN on Emby’s site, this page checks automatically.") }}{% else %}{{ _("Checks do not create accounts or replace existing links. Use the setup button below if confirmation is still pending.") }}{% endif %}</p>
+              </section>
+              <noscript>
+                <p class="mt-5 text-sm">{{ _("Automatic checks need JavaScript. Use the button below to check your link manually.") }}</p>
+              </noscript>
+            {% endif %}
+            <p class="mt-5 text-sm text-gray-600 dark:text-gray-300">{{ _("You can also use the button below when you’re ready.") }}</p>
+            <form method="post"
+                  class="mt-6"
+                  data-connect-submit
+                  data-connect-manual-check
+                  {% if optional_connect %}data-restart-label="{{ _('Finish setup') }}"{% endif %}>
+              {{ form.hidden_tag() }}
+              {% if optional_connect %}<input type="hidden" name="action" value="finish">{% endif %}
+              <button type="submit"
+                      data-busy-label="{{ _('Checking your link…') if attempt.state == 'pending' else _('Retrying setup…') }}"
+                      class="w-full rounded-lg bg-green-700 px-4 py-3 font-semibold text-white">
+                {% if optional_connect and not connect_pin %}{{ _("Finish setup") }}{% elif connect_pin %}{{ _("I've entered the PIN — check now") }}{% elif attempt.state == "pending" %}{{ _("I've confirmed the email — check link") }}{% elif attempt.state in ["signup", "email_unavailable", "link_error", "unverified"] %}{{ _("My Connect account is ready — link it") }}{% else %}{{ _("Retry server setup") }}{% endif %}
+              </button>
+              <p hidden
+                 data-submit-status
+                 role="status"
+                 class="mt-3 text-sm">{{ _("Checking with Emby… Keep this page open.") }}</p>
+            </form>
+          {% endif %}
+          <p class="mt-5 text-sm text-gray-500 dark:text-gray-400">{{ _("Need help? Contact your inviter. Setup reference:") }} EC-{{ attempt.id }}</p>
+        {% endif %}
+        {% if optional_connect and attempt.state in ["local_ready", "connect_details", "connect_waiting", "signup", "pending", "email_unavailable", "link_error", "unverified"] %}
+          <form method="post"
+                class="mt-5 border-t border-gray-200 pt-5 dark:border-gray-700"
+                data-connect-submit>
+            {{ form.hidden_tag() }}
+            <input type="hidden" name="action" value="skip">
+            <button type="submit"
+                    data-busy-label="{{ _('Finishing local setup…') }}"
+                    class="w-full rounded-xl border border-gray-300 px-4 py-3 font-semibold hover:bg-gray-100 dark:hover:bg-gray-700">{{ _("Skip Connect — use local sign-in") }}</button>
+            <p class="mt-2 text-center text-sm text-gray-600 dark:text-gray-300">{{ _("Local sign-in may need the server address.") }}</p>
+            <p hidden
+               data-submit-status
+               role="status"
+               class="mt-3 text-sm">{{ _("Checking your saved local account…") }}</p>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+  </main>
+  <script src="{{ url_for('static', filename='js/emby-connect.js', v=app_version) }}"></script>
+{% endblock main %}

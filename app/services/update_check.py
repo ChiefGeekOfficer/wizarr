@@ -1,6 +1,7 @@
 import json
 import os
 
+from packaging.version import InvalidVersion
 from packaging.version import parse as vparse
 
 
@@ -16,7 +17,8 @@ def _manifest() -> dict:
     try:
         manifest_setting = Settings.query.filter_by(key="cached_manifest").first()
         if manifest_setting and manifest_setting.value:
-            return json.loads(manifest_setting.value)
+            data = json.loads(manifest_setting.value)
+            return data if isinstance(data, dict) else {}
         return {}
     except Exception:
         # on failure, return empty manifest
@@ -24,13 +26,16 @@ def _manifest() -> dict:
 
 
 def check_update_available(current_version: str) -> bool:
-    """True if a newer semantic version exists in the manifest."""
+    """Compare release versions without letting optional metadata break the UI."""
     latest = _manifest().get("latest_version")
-    if not latest:
-        return False  # can't compare
-    return (
-        vparse(latest) > vparse(current_version) if current_version != "dev" else False
-    )
+    if current_version == "dev" or not isinstance(latest, str):
+        return False
+    try:
+        return vparse(latest) > vparse(current_version)
+    except InvalidVersion:
+        # Custom image labels and malformed remote release names are not
+        # comparable versions. Neither should prevent administrator access.
+        return False
 
 
 def get_sponsors() -> list[dict]:

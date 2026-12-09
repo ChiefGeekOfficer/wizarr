@@ -23,6 +23,40 @@ log = structlog.get_logger(__name__)
 class EmbyClient(JellyfinClient):
     """Wrapper around the Emby REST API using credentials from Settings."""
 
+    redact_request_logs = True
+
+    def invitation_login_policy(self, inv: Invitation) -> dict[str, bool]:
+        snapshot = getattr(inv, "emby_lan_visibility", None)
+        if snapshot is None:
+            return {}  # Existing invitations keep Emby's original policy.
+        hidden = (
+            snapshot.get(str(self.server_id)) if isinstance(snapshot, dict) else None
+        )
+        if type(hidden) is not bool:
+            raise ValueError(
+                "The invitation's Emby LAN visibility needs administrator review."
+            )
+        return {"IsHidden": hidden}
+
+    def configure_invited_user(self, user_id: str, inv: Invitation) -> None:
+        visibility = self.invitation_login_policy(inv)
+        super().configure_invited_user(user_id, inv)
+        if visibility:
+            try:
+                user = self.get(f"/Users/{user_id}").json()
+                confirmed = (
+                    isinstance(user, dict)
+                    and str(user.get("Id", "")) == str(user_id)
+                    and isinstance(user.get("Policy"), dict)
+                    and user["Policy"].get("IsHidden") is visibility["IsHidden"]
+                )
+            except Exception:
+                confirmed = False
+            if not confirmed:
+                raise ValueError(
+                    "Emby did not confirm the new user's LAN visibility. Ask the administrator to check this account before retrying."
+                )
+
     @classmethod
     def check_connection(cls, url: str, token: str) -> tuple[bool, str]:
         from app.services.servers import check_emby
@@ -187,15 +221,19 @@ class EmbyClient(JellyfinClient):
 
         return poster_urls[:limit]
 
-    def create_user(self, username: str, password: str) -> str:
+    def create_user(self, username: str, password: str, *, on_created=None) -> str:
         """Create user and set password.
 
-        If the password can't be set, the new user is removed again and the
-        error raised, so no account is left without a password.
+        Without a journal callback, a password failure removes the new user and
+        raises the error, so no account is left without a password.
         """
         # Step 1: Create user without password
         user = self.post("/Users/New", json={"Name": username}).json()
         user_id = user["Id"]
+        if on_created is not None:
+            # Persist the exact ID before the next remote mutation. The Connect
+            # path disables this account until password and policies are set.
+            on_created(user_id)
 
         # Step 2: Set password
         try:
@@ -209,14 +247,15 @@ class EmbyClient(JellyfinClient):
                 },
             )
             logging.info("Password set response: %s", password_response.status_code)
-        except Exception as e:
-            logging.error("Failed to set password for user %s: %s", username, e)
+        except Exception:
+            logging.error("Failed to set Emby local password")
+            if on_created is not None:
+                # The journal owns this ID and can resume it; never create again.
+                raise
             try:
                 self.delete_user(user_id)
-            except Exception as cleanup_exc:
-                logging.error(
-                    "Could not remove passwordless user %s: %s", username, cleanup_exc
-                )
+            except Exception:
+                logging.error("Could not remove passwordless Emby user")
             raise
 
         return user_id
@@ -289,6 +328,9 @@ class EmbyClient(JellyfinClient):
         self, username: str, password: str, confirm: str, email: str, code: str
     ) -> tuple[bool, str]:
         """Override join method to handle universal download and live TV settings."""
+        inv = Invitation.query.filter_by(code=code).first()
+        if inv and inv.emby_account_mode in ("connect", "optional"):
+            return False, "Continue through this invitation's Emby Connect page."
         # Call the parent join method first
         success, message = super().join(username, password, confirm, email, code)
 

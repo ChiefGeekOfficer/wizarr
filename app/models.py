@@ -82,6 +82,25 @@ class Invitation(db.Model):
     __tablename__ = "invitation"
     id = db.Column(db.Integer, primary_key=True)
     code = db.Column(db.String, nullable=False, index=True)
+    # Admin metadata is never included in public invitation templates/emails.
+    recipient_name = db.Column(db.String(120), nullable=True)
+    recipient_email = db.Column(db.String(320), nullable=True)
+    private_note = db.Column(db.Text, nullable=True)
+    creation_key = db.Column(db.String(64), nullable=True, unique=True, index=True)
+    # Admin-only invitation origin; never an account-linking or access grant.
+    source_user_id = db.Column(
+        db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    source_invite_key = db.Column(db.String(64), nullable=True, unique=True, index=True)
+    email_status = db.Column(db.String(24), nullable=True)
+    email_request_key = db.Column(db.String(64), nullable=True)
+    email_attempted_at = db.Column(db.DateTime, nullable=True)
+    email_sent_at = db.Column(db.DateTime, nullable=True)
+    email_error = db.Column(db.String(255), nullable=True)
+    # Snapshot at creation: NULL/old invitations always mean local-only.
+    emby_account_mode = db.Column(db.String(16), nullable=True, default="local")
+    # Per-server snapshot for new invitations. NULL keeps legacy Emby policy.
+    emby_lan_visibility = db.Column(db.JSON, nullable=True)
     used = db.Column(db.Boolean, default=False, nullable=False)
     used_at = db.Column(db.DateTime, nullable=True)
     created = db.Column(db.DateTime, default=lambda: datetime.now(UTC), nullable=False)
@@ -160,6 +179,180 @@ class Invitation(db.Model):
     def get_all_users(self):
         """Get all users who have used this invitation."""
         return list(self.users)  # type: ignore
+
+
+class InvitationSourceAction(db.Model):
+    """Consumed source-user actions survive invitation deletion and retries."""
+
+    __tablename__ = "invitation_source_action"
+    request_key = db.Column(db.String(64), primary_key=True)
+    invitation_id = db.Column(
+        db.Integer, db.ForeignKey("invitation.id", ondelete="SET NULL"), nullable=True
+    )
+    # Kept as historical binding, not a foreign key/account relationship.
+    source_user_id = db.Column(db.Integer, nullable=False)
+
+
+class InvitationEmailAttempt(db.Model):
+    """Consumed send keys survive subsequent resends; never store message content."""
+
+    __tablename__ = "invitation_email_attempt"
+    request_key = db.Column(db.String(64), primary_key=True)
+    sender = db.Column(db.String(320), nullable=True)
+    message_id = db.Column(db.String(512), nullable=True)
+    invitation_id = db.Column(
+        db.Integer, db.ForeignKey("invitation.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+
+class InvitationEmailTest(db.Model):
+    """One diagnostic test send; retains safe results for request replay."""
+
+    __tablename__ = "invitation_email_test"
+    request_key = db.Column(db.String(64), primary_key=True)
+    smtp_host = db.Column(db.String(253), nullable=False)
+    smtp_port = db.Column(db.Integer, nullable=False)
+    smtp_security = db.Column(db.String(16), nullable=False)
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
+    recipient = db.Column(db.String(320), nullable=False)
+    sender = db.Column(db.String(320), nullable=False)
+    message_id = db.Column(db.String(512), nullable=False)
+    state = db.Column(db.String(24), nullable=False, default="sending")
+    stage = db.Column(db.String(24), nullable=False, default="connecting")
+    smtp_code = db.Column(db.Integer, nullable=True)
+    error = db.Column(db.String(255), nullable=True)
+
+
+class EmbyConnectOnboarding(db.Model):
+    """Durable journal; never stores local or Connect passwords/API responses."""
+
+    __tablename__ = "emby_connect_onboarding"
+    id = db.Column(db.Integer, primary_key=True)
+    invitation_id = db.Column(
+        db.Integer, db.ForeignKey("invitation.id", ondelete="CASCADE"), nullable=False
+    )
+    server_id = db.Column(
+        db.Integer, db.ForeignKey("media_server.id", ondelete="CASCADE"), nullable=False
+    )
+    # 'single' reserves a limited invite; unlimited invites use the browser's nonce.
+    slot = db.Column(db.String(64), nullable=False)
+    owner_hash = db.Column(db.String(64), nullable=False)
+    username = db.Column(db.String(255), nullable=False)
+    email = db.Column(db.String(320), nullable=False)
+    connect_email = db.Column(db.String(320), nullable=False)
+    external_user_id = db.Column(db.String(64), nullable=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    state = db.Column(db.String(32), nullable=False, default="new")
+    connect_name = db.Column(db.String(255), nullable=True)
+    diagnostic_stage = db.Column(db.String(32), nullable=True)
+    diagnostic_code = db.Column(db.String(32), nullable=True)
+    diagnostic_http_status = db.Column(db.Integer, nullable=True)
+    diagnostic_at = db.Column(db.DateTime, nullable=True)
+    last_checked_at = db.Column(db.DateTime, nullable=True)
+    link_is_pending = db.Column(db.Boolean, nullable=True)
+    link_is_new_user_invitation = db.Column(db.Boolean, nullable=True)
+    connect_pin_secret = db.Column(db.Text, nullable=True)
+    connect_pin_created_at = db.Column(db.DateTime, nullable=True)
+    connect_verified_at = db.Column(db.DateTime, nullable=True)
+    locked_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
+    __table_args__ = (
+        db.UniqueConstraint("invitation_id", "slot"),
+        db.UniqueConstraint("server_id", "username"),
+    )
+
+
+class EmbyConnectSetup(db.Model):
+    """Purpose-bound linking for one existing account; never a provisioning invite."""
+
+    __tablename__ = "emby_connect_setup"
+    pin_purpose = "existing-user"
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(64), nullable=False, unique=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    server_id = db.Column(
+        db.Integer, db.ForeignKey("media_server.id", ondelete="SET NULL"), nullable=True
+    )
+    external_user_id = db.Column(db.String(64), nullable=False)
+    username = db.Column(db.String(255), nullable=False)
+    email = db.Column(db.String(320), nullable=False, default="")
+    recipient_email = db.Column(db.String(320), nullable=True)
+    owner_hash = db.Column(db.String(64), nullable=True)
+    active_key = db.Column(db.String(64), nullable=True, unique=True)
+    state = db.Column(db.String(32), nullable=False, default="connect_details")
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
+    expires_at = db.Column(db.DateTime, nullable=False)
+    finished_at = db.Column(db.DateTime, nullable=True)
+    revoked_at = db.Column(db.DateTime, nullable=True)
+    locked_at = db.Column(db.DateTime, nullable=True)
+    connect_email = db.Column(db.String(320), nullable=False, default="")
+    connect_name = db.Column(db.String(255), nullable=True)
+    link_is_pending = db.Column(db.Boolean, nullable=True)
+    link_is_new_user_invitation = db.Column(db.Boolean, nullable=True)
+    connect_pin_secret = db.Column(db.Text, nullable=True)
+    connect_pin_created_at = db.Column(db.DateTime, nullable=True)
+    connect_verified_at = db.Column(db.DateTime, nullable=True)
+    last_checked_at = db.Column(db.DateTime, nullable=True)
+    diagnostic_stage = db.Column(db.String(32), nullable=True)
+    diagnostic_code = db.Column(db.String(32), nullable=True)
+    diagnostic_http_status = db.Column(db.Integer, nullable=True)
+    diagnostic_at = db.Column(db.DateTime, nullable=True)
+    email_status = db.Column(db.String(24), nullable=True)
+    email_request_key = db.Column(db.String(64), nullable=True)
+    email_attempted_at = db.Column(db.DateTime, nullable=True)
+    email_sent_at = db.Column(db.DateTime, nullable=True)
+    email_error = db.Column(db.String(255), nullable=True)
+
+
+class EmbyConnectSetupAction(db.Model):
+    """Consumed admin creation keys survive setup deletion and later requests."""
+
+    __tablename__ = "emby_connect_setup_action"
+    request_key = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.Integer, nullable=False)
+    setup_id = db.Column(
+        db.Integer,
+        db.ForeignKey("emby_connect_setup.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+
+class EmbyConnectSetupMail(db.Model):
+    """Durable send receipts without message bodies or authentication secrets."""
+
+    __tablename__ = "emby_connect_setup_mail"
+    request_key = db.Column(db.String(64), primary_key=True)
+    setup_id = db.Column(
+        db.Integer,
+        db.ForeignKey("emby_connect_setup.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )
+    sender = db.Column(db.String(320), nullable=False)
+    recipient = db.Column(db.String(320), nullable=False)
+    message_id = db.Column(db.String(512), nullable=False)
+    smtp_host = db.Column(db.String(253), nullable=False)
+    smtp_port = db.Column(db.Integer, nullable=False)
+    smtp_security = db.Column(db.String(16), nullable=False)
+    state = db.Column(db.String(24), nullable=False, default="sending")
+    stage = db.Column(db.String(24), nullable=False, default="connection")
+    smtp_code = db.Column(db.Integer, nullable=True)
+    error = db.Column(db.String(255), nullable=True)
 
 
 class Settings(db.Model):
@@ -483,6 +676,9 @@ class MediaServer(db.Model):
     # Jellyfin only: hide the users that Wizarr creates from the login screens.
     # Jellyfin hides new users by default, so True keeps that behaviour.
     hide_users_from_login = db.Column(db.Boolean, default=True, nullable=False)
+    emby_hide_users_from_lan = db.Column(
+        db.Boolean, default=True, server_default=db.true(), nullable=False
+    )
 
     # Whether the connection credentials were validated successfully
     verified = db.Column(db.Boolean, default=False, nullable=False)

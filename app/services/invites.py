@@ -4,6 +4,7 @@ import secrets
 import string
 from typing import Any
 
+from flask import current_app
 from sqlalchemy import and_, or_  # type: ignore
 
 from app.extensions import db
@@ -66,8 +67,31 @@ def _get_form_list(form: Any, key: str) -> list[str]:
     return []
 
 
-def create_invite(form: Any) -> Invitation:
+def create_invite(
+    form: Any, *, source_user_id=None, source_invite_key=None
+) -> Invitation:
     """Takes a WTForms or dict-like `form` with the same keys as your old version."""
+    # Metadata stays on the invitation; it is not a media-user name or policy.
+    from app.services.invitation_email import email_address
+
+    recipient_name = (form.get("recipient_name") or "").strip()
+    recipient_email = (form.get("recipient_email") or "").strip()
+    private_note = (form.get("private_note") or "").strip()
+    if (
+        len(recipient_name) > 120
+        or len(private_note) > 2000
+        or len(recipient_email) > 320
+    ):
+        raise ValueError("Recipient name, email or private note is too long.")
+    if recipient_email:
+        recipient_email = email_address(recipient_email)
+        if form.get("unlimited"):
+            raise ValueError(
+                "Use a single-use invitation for a named email recipient. Reusable links must not prefill someone's email."
+            )
+    if form.get("send_email") and not recipient_email:
+        raise ValueError("Enter a recipient email before choosing email delivery.")
+
     # generate or validate provided code
     code = (form.get("code") or _generate_code()).strip().upper()
 
@@ -99,6 +123,43 @@ def create_invite(form: Any) -> Invitation:
     plex_servers = [s for s in servers if s.server_type == "plex"]
     other_servers = [s for s in servers if s.server_type != "plex"]
     servers = plex_servers + other_servers
+
+    emby_servers = [s for s in servers if s.server_type == "emby"]
+    mode = "local"
+    emby_lan_visibility = None
+    if emby_servers:
+        visibility = form.get("emby_hide_from_lan") or "default"
+        if visibility not in ("default", "hide", "show"):
+            raise ValueError("Choose a valid Emby LAN visibility option.")
+        emby_lan_visibility = {
+            str(server.id): (
+                bool(server.emby_hide_users_from_lan)
+                if visibility == "default"
+                else visibility == "hide"
+            )
+            for server in emby_servers
+        }
+    if emby_servers:
+        mode = form.get("emby_account_mode") or current_app.config.get(
+            "EMBY_ACCOUNT_MODE_DEFAULT", "optional"
+        )
+        # Preserve normal mixed-server/LDAP provisioning when no mode was chosen.
+        if (
+            mode == "optional"
+            and not form.get("emby_account_mode")
+            and (len(servers) != 1 or form.get("create_ldap_user"))
+        ):
+            mode = "local"
+        if mode not in ("local", "connect", "optional"):
+            raise ValueError(
+                "Invalid Emby account mode; choose Local only, Emby Connect, or Let the invitee choose."
+            )
+        if mode in ("connect", "optional") and (
+            len(servers) != 1 or form.get("create_ldap_user")
+        ):
+            raise ValueError(
+                "Emby Connect requires a dedicated invitation for one Emby server, without LDAP. Use a separate invitation for other servers."
+            )
 
     # Validate the library selection before creating anything. The invite picker
     # (server_library_picker.html) emits a hidden `library_picker_used` marker; if
@@ -138,6 +199,14 @@ def create_invite(form: Any) -> Invitation:
 
     invite = Invitation(
         code=code,
+        emby_account_mode=mode,
+        emby_lan_visibility=emby_lan_visibility,
+        recipient_name=recipient_name or None,
+        recipient_email=recipient_email or None,
+        private_note=private_note or None,
+        creation_key=form.get("_creation_key") or None,
+        source_user_id=source_user_id,
+        source_invite_key=source_invite_key,
         used=False,
         used_at=None,
         created=now,
@@ -210,6 +279,16 @@ def create_invite(form: Any) -> Invitation:
     # Wire up LDAP user creation flag
     invite.create_ldap_user = bool(form.get("create_ldap_user"))
 
+    if source_user_id is not None:
+        from app.models import InvitationSourceAction
+
+        db.session.add(
+            InvitationSourceAction(
+                request_key=invite.creation_key,
+                invitation_id=invite.id,
+                source_user_id=source_user_id,
+            )
+        )
     db.session.commit()
     return invite
 

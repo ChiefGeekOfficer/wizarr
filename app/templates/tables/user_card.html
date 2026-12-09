@@ -168,6 +168,20 @@
                   </div>
                 {% endif %}
               </div>
+              <button type="button"
+                      title="{{ _('Invite to another server') }}"
+                      hx-get="{{ url_for('admin.invite', source_user_id=user.id) }}"
+                      hx-target="#invite-modal"
+                      hx-swap="innerHTML"
+                      onclick="event.stopPropagation()"
+                      class="mt-4 rounded-lg border border-primary px-3 py-2 text-sm font-medium text-primary hover:bg-primary/10">
+                {{ _("Invite to another server") }}
+              </button>
+              {% for emby_account in accs if emby_account.server and emby_account.server.server_type == "emby" %}
+                {% with status_user=emby_account %}
+                  {% include "admin/emby_connect_status_placeholder.html" %}
+                {% endwith %}
+              {% endfor %}
               <!-- Permissions & Actions -->
               <div class="flex items-center justify-between mt-auto pt-4"
                    onclick="event.stopPropagation()">

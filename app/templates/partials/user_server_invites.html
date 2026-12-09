@@ -1,0 +1,17 @@
+{% if source_invites %}
+  <details class="mt-4 rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-600"
+           open>
+    <summary class="cursor-pointer font-semibold text-gray-900 dark:text-white">{{ _("Invitations to other servers") }}</summary>
+    <ul class="mt-2 max-h-48 space-y-2 overflow-y-auto">
+      {% for item in source_invites %}
+        <li class="break-words text-gray-600 dark:text-gray-300">
+          <span class="font-medium">{{ item.servers|map(attribute='name')|join(', ') }}</span>
+          <span>— {{ _(source_invite_status(item)) }}</span>
+          <code class="block text-xs">{{ item.code }}</code>
+          {% if item.recipient_email %}<span class="block text-xs">{{ item.recipient_email }}</span>{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+    <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">{{ _("Manage delivery, copy links, or revoke these invitations from Invitations. Acceptance records use of the link; it does not verify ownership of the original account.") }}</p>
+  </details>
+{% endif %}

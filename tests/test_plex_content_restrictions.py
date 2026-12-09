@@ -19,7 +19,7 @@ from werkzeug.datastructures import MultiDict
 from app import create_app
 from app.config import BaseConfig
 from app.extensions import db
-from app.models import AdminAccount, ApiKey, Invitation, MediaServer, Settings
+from app.models import AdminAccount, ApiKey, Invitation, Library, MediaServer, Settings
 from app.services.invites import create_invite
 from app.services.media import plex as plex_module
 from app.services.media.plex import PlexClient, PlexInvitationError
@@ -206,6 +206,10 @@ def plex_row(session):
 @pytest.fixture
 def accept(plex_row, monkeypatch):
     """Run _invite_user with a Plex client whose plexapi account is a Mock."""
+    db.session.add(
+        Library(server_id=plex_row.id, external_id="101", name="Movies", enabled=True)
+    )
+    db.session.commit()
     client, admin = _plex_client(plex_row)
     monkeypatch.setattr(plex_module, "get_client_for_media_server", lambda _: client)
 
@@ -299,6 +303,10 @@ def test_existing_share_without_restrictions_skips_the_filter_call(
 
 
 def test_failed_filter_update_does_not_break_the_invite(plex_row):
+    db.session.add(
+        Library(server_id=plex_row.id, external_id="101", name="Movies", enabled=True)
+    )
+    db.session.commit()
     client, admin = _plex_client(plex_row)
     admin.updateFriend.side_effect = RuntimeError("plex.tv is down")
 

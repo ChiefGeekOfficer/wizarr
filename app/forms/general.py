@@ -8,6 +8,9 @@ class GeneralSettingsForm(FlaskForm):
     wizard_acl_enabled = BooleanField(
         "Protect Wizard Access", default=True, validators=[Optional()]
     )
+    hide_support_banner = BooleanField(
+        "Hide support banner", default=False, validators=[Optional()]
+    )
     expiry_action = SelectField(
         "Expiry Action",
         choices=[

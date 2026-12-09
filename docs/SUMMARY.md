@@ -1,5 +1,7 @@
 # Table of contents
 
+* [Emby Connect invitations](using-wizarr/emby-connect.md)
+
 * [Introduction](README.md)
 
 ## Getting-Started

@@ -1816,8 +1816,6 @@ def _invite_user(email: str, code: str, _user_id: int, server: MediaServer) -> N
     if not inv:
         raise ValueError(f"No invitation found with code {code}")
 
-    client = get_client_for_media_server(server)
-
     # Use library names, not IDs (PlexAPI expects names or LibrarySection objects)
     libs = (
         [lib.name for lib in inv.libraries if lib.server_id == server.id]
@@ -1831,6 +1829,15 @@ def _invite_user(email: str, code: str, _user_id: int, server: MediaServer) -> N
             for lib in Library.query.filter_by(enabled=True, server_id=server.id).all()
         ]
 
+    if not libs:
+        # PlexAPI can interpret an empty section list as all libraries. Never
+        # turn an intentionally empty server default into unrestricted access.
+        raise PlexInvitationError(
+            "No libraries are enabled for this invitation. Ask your administrator "
+            "to select at least one library."
+        )
+
+    client = get_client_for_media_server(server)
     allow_sync = bool(inv.allow_downloads)
     allow_tv = bool(inv.allow_live_tv)
     allow_camera_upload = bool(inv.allow_mobile_uploads)

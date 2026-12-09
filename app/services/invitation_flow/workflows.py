@@ -6,7 +6,7 @@ import logging
 from abc import ABC, abstractmethod
 from typing import Any
 
-from flask import session, url_for
+from flask import request, session, url_for
 from flask_babel import gettext as _
 
 from app.models import Invitation, MediaServer
@@ -76,6 +76,8 @@ def _create_join_form_template_data(
     if form is None:
         form = JoinForm()
     form.code.data = invitation.code
+    if request.method == "GET" and not form.email.data and not invitation.unlimited:
+        form.email.data = invitation.recipient_email or ""
 
     primary_server = servers[0] if servers else None
     server_type = primary_server.server_type if primary_server else "jellyfin"

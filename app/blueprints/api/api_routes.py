@@ -702,6 +702,7 @@ class InvitationsListResource(Resource):
                         else "unlimited",
                         "unlimited": invitation.unlimited,
                         "specific_libraries": specific_libraries,
+                        "emby_account_mode": invitation.emby_account_mode or "local",
                         "display_name": display_info["display_name"],
                         "server_names": display_info["server_names"],
                         "uses_global_setting": display_info["uses_global_setting"],
@@ -803,6 +804,7 @@ class InvitationsListResource(Resource):
                     "allow_downloads": data.get("allow_downloads", False),
                     "allow_live_tv": data.get("allow_live_tv", False),
                     "allow_mobile_uploads": data.get("allow_mobile_uploads", False),
+                    "emby_account_mode": data.get("emby_account_mode"),
                     "wizard_bundle_id": data.get("wizard_bundle_id"),
                     **restriction_fields,
                 }
@@ -818,6 +820,7 @@ class InvitationsListResource(Resource):
                         "id": invitation.id,
                         "code": invitation.code,
                         "url": _generate_invitation_url(invitation.code),
+                        "emby_account_mode": invitation.emby_account_mode or "local",
                         "expires": invitation.expires.isoformat()
                         if invitation.expires
                         else None,

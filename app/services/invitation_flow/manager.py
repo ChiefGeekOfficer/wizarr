@@ -131,6 +131,16 @@ class InvitationFlowManager:
 
             # Create appropriate workflow and show initial template
             # (Requirements 7.4, 7.5: Allow access if pre-wizard complete or no pre-invite steps)
+            if invitation.emby_account_mode in ("connect", "optional"):
+                return InvitationResult(
+                    status=ProcessingStatus.REDIRECT_REQUIRED,
+                    message="Continue Emby Connect setup",
+                    successful_servers=[],
+                    failed_servers=[],
+                    redirect_url=url_for(
+                        "emby.connect_onboarding", code=invitation.code
+                    ),
+                )
             workflow = WorkflowFactory.create_workflow(servers)
             result = workflow.show_initial_form(invitation, servers)
             if bundle_id:
@@ -175,6 +185,21 @@ class InvitationFlowManager:
 
             servers = self._get_invitation_servers(invitation)
             server_ids = [server.id for server in servers]
+
+            if invitation.emby_account_mode in ("connect", "optional"):
+                session["emby_prefill_email"] = {
+                    "code": invitation.code,
+                    "email": form_data.get("email", "")[:320],
+                }
+                return InvitationResult(
+                    status=ProcessingStatus.REDIRECT_REQUIRED,
+                    message="Confirm your Emby Connect email",
+                    successful_servers=[],
+                    failed_servers=[],
+                    redirect_url=url_for(
+                        "emby.connect_onboarding", code=invitation.code
+                    ),
+                )
 
             # Only one redemption of a limited invitation may make accounts.
             claim = claim_invitation(invitation, server_ids)

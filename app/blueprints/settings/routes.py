@@ -19,7 +19,7 @@ from app.services import outbound
 from app.services.expiry import disable_or_delete_user_if_expired
 from app.services.media.service import scan_libraries as scan_media
 
-from ...extensions import db
+from ...extensions import db, limiter
 from ...forms.general import GeneralSettingsForm
 from ...forms.settings import SettingsForm
 from ...models import Library, MediaServer, Settings
@@ -33,7 +33,12 @@ def _load_settings() -> dict:
     settings = {s.key: s.value for s in Settings.query.all()}
 
     # Convert specific boolean fields from strings to booleans
-    boolean_fields = ["allow_downloads", "allow_live_tv", "wizard_acl_enabled"]
+    boolean_fields = [
+        "allow_downloads",
+        "allow_live_tv",
+        "wizard_acl_enabled",
+        "hide_support_banner",
+    ]
     for field in boolean_fields:
         if field in settings and settings[field] is not None:
             settings[field] = str(settings[field]).lower() == "true"
@@ -245,7 +250,9 @@ def scan_libraries():
     db.session.commit()
 
     # 4) render checkboxes off our Library.enabled
-    all_libs = Library.query.order_by(Library.name).all()
+    # This unsaved-server scan owns only the unbound preview rows. Including
+    # saved servers here mixes their libraries into the add-server dialog.
+    all_libs = Library.query.filter_by(server_id=None).order_by(Library.name).all()
     return render_template("partials/library_checkboxes.html", libs=all_libs)
 
 
@@ -255,11 +262,15 @@ def general_settings():
     import os
 
     current = _load_settings()
+    banner_changed = False
     form = GeneralSettingsForm(
         formdata=request.form if request.method == "POST" else None, data=current
     )
     if form.validate_on_submit():
         data = form.data.copy()
+        banner_changed = bool(data["hide_support_banner"]) != bool(
+            current.get("hide_support_banner", False)
+        )
         _save_settings(data)
         flash(_("Settings saved successfully!"), "success")
         # Reload settings from database and create a fresh form to display updated values
@@ -269,9 +280,13 @@ def general_settings():
     app_version = os.getenv("APP_VERSION", "dev")
 
     if request.headers.get("HX-Request"):
-        return render_template(
-            "settings/general.html", form=form, app_version=app_version
+        response = make_response(
+            render_template("settings/general.html", form=form, app_version=app_version)
         )
+        if banner_changed:
+            # The banner belongs to the outer admin shell, not the settings tab.
+            response.headers["HX-Refresh"] = "true"
+        return response
     return redirect(url_for("settings.page"))
 
 
@@ -585,4 +600,71 @@ def sync_all_ldap_users():
         imported_count=imported_count,
         skipped_count=skipped_count,
         errors=errors,
+    )
+
+
+@settings_bp.route("/invitation-email", methods=["GET", "POST"])
+@login_required
+def invitation_email_settings():
+    from app.services import invitation_email
+
+    error = None
+    if request.method == "POST":
+        try:
+            invitation_email.save_settings(request.form)
+            flash(_("Invitation email settings saved."), "success")
+        except ValueError as exc:
+            error = str(exc)
+    values = invitation_email.settings()
+    password_saved = bool(values.pop("password", ""))
+    if error:
+        # Preserve ordinary entries, but never echo a submitted/stored password.
+        for key in (
+            "host",
+            "port",
+            "security",
+            "username",
+            "from_email",
+            "from_name",
+            "public_url",
+        ):
+            values[key] = request.form.get(key, "")
+        values["enabled"] = "true" if request.form.get("enabled") else "false"
+    return render_template(
+        "settings/invitation_email.html",
+        values=values,
+        password_saved=password_saved,
+        error=error,
+        test_token=invitation_email.token("test-email"),
+        test_receipt=db.session.get(
+            invitation_email.InvitationEmailTest, session["last_invitation_email_test"]
+        )
+        if session.get("last_invitation_email_test")
+        else None,
+        test_state=invitation_email.test_state,
+    ), 400 if error else 200
+
+
+@settings_bp.post("/invitation-email/test")
+@login_required
+@limiter.limit("5 per minute")
+def invitation_email_test():
+    from app.services import invitation_email
+
+    receipt = None
+    error = None
+    recipient = request.form.get("email_to", "")
+    try:
+        key = invitation_email.token_key(request.form.get("test_token"), "test-email")
+        receipt = invitation_email.send_test(recipient, key)
+        session["last_invitation_email_test"] = key
+    except ValueError as exc:
+        error = str(exc)
+    return render_template(
+        "partials/invitation_email_test.html",
+        test_token=invitation_email.token("test-email"),
+        test_recipient=recipient,
+        test_receipt=receipt,
+        test_error=error,
+        test_state=invitation_email.test_state,
     )
