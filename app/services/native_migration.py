@@ -146,6 +146,77 @@ def approve(job):
         raise ValueError("This preview has changed. Reload its current status.")
 
 
+def resume_reason(job):
+    """Return an actionable local eligibility error; never probe or write remotely."""
+    now = utcnow()
+    if job.state != "review":
+        return "Only a paused copy needing review can be resumed."
+    if not job.preview_at or now - job.preview_at > timedelta(hours=24):
+        return "This preview is older than 24 hours. Close this result and prepare a fresh preview."
+    if not job.active_key:
+        return "This migration no longer reserves its target. Prepare a fresh preview."
+    if job.lease and (not job.lease_until or job.lease_until > now):
+        return "Wait for the current worker to stop before resuming."
+    try:
+        _validate_bindings(job)
+    except ValueError as exc:
+        return str(exc)
+    counts = summary(job)
+    if counts["writing"] or counts["uncertain"]:
+        return "Verify interrupted updates before resuming the remaining copy."
+    if not counts["pending"]:
+        return "There are no remaining eligible items to copy."
+    return None
+
+
+def resume(job):
+    """Explicitly queue only the untouched portion of a still-valid preview."""
+    db.session.expire_all()
+    db.session.refresh(job)
+    if reason := resume_reason(job):
+        raise ValueError(reason)
+    now = utcnow()
+    unresolved = db.exists().where(
+        NativeMigrationItem.job_id == job.id,
+        NativeMigrationItem.state.in_(("writing", "uncertain")),
+    )
+    pending = db.exists().where(
+        NativeMigrationItem.job_id == job.id,
+        NativeMigrationItem.state == "pending",
+    )
+    changed = NativeMigrationJob.query.filter(
+        NativeMigrationJob.id == job.id,
+        NativeMigrationJob.state == "review",
+        NativeMigrationJob.updated_at == job.updated_at,
+        NativeMigrationJob.source_user_id == job.source_user_id,
+        NativeMigrationJob.target_user_id == job.target_user_id,
+        NativeMigrationJob.identity_id == job.identity_id,
+        NativeMigrationJob.source_config == job.source_config,
+        NativeMigrationJob.target_config == job.target_config,
+        NativeMigrationJob.source_ref == job.source_ref,
+        NativeMigrationJob.target_ref == job.target_ref,
+        NativeMigrationJob.active_key == job.active_key,
+        NativeMigrationJob.preview_at >= now - timedelta(hours=24),
+        or_(NativeMigrationJob.lease.is_(None), NativeMigrationJob.lease_until <= now),
+        ~unresolved,
+        pending,
+    ).update(
+        {
+            "state": "queued",
+            "lease": None,
+            "lease_until": None,
+            "message": "Remaining copy queued. Verified items stay saved; only untouched eligible items will be checked and copied.",
+            "updated_at": now,
+        },
+        synchronize_session=False,
+    )
+    db.session.commit()
+    if changed != 1:
+        raise ValueError(
+            "This migration changed. Reload its current status before resuming."
+        )
+
+
 def discard(job):
     now = utcnow()
     if job.state not in ("preview", "blocked", "review") or (
@@ -211,12 +282,16 @@ def _own(job, token):
         raise ValueError(
             "The job lease expired. Saved write intentions will be checked before any further changes."
         )
-    pair(current.source_user, current.target_user)
-    if current.source_user.identity_id != current.identity_id:
+    _validate_bindings(current)
+
+
+def _validate_bindings(job):
+    pair(job.source_user, job.target_user)
+    if job.source_user.identity_id != job.identity_id:
         raise ValueError("The person association changed. Review this migration.")
     for user, ref, config_hash in (
-        (current.source_user, current.source_ref, current.source_config),
-        (current.target_user, current.target_ref, current.target_config),
+        (job.source_user, job.source_ref, job.source_config),
+        (job.target_user, job.target_ref, job.target_config),
     ):
         remote_id = user.remote_user_id or (
             user.token if user.server.server_type != "plex" else None
@@ -339,11 +414,15 @@ def process_job(job_id):
     try:
         _own(job, token)
         with ExitStack() as stack:
-            stage = "Verifying Plex access"
-            src = _open(stack, job.source_user)
+            src = None
+            if job.state != "rechecking":
+                stage = "Verifying Plex access"
+                src = _open(stack, job.source_user)
             stage = "Verifying destination access"
             dst = _open(stack, job.target_user)
-            if src.ref != job.source_ref or dst.ref != job.target_ref:
+            if (
+                src is not None and src.ref != job.source_ref
+            ) or dst.ref != job.target_ref:
                 raise ValueError(
                     "A server or account ID changed. No further updates will be sent."
                 )
@@ -381,8 +460,28 @@ def process_job(job_id):
                 if not changed:
                     raise ValueError("The job lease changed.")
                 db.session.refresh(job)
+                interrupted = NativeMigrationItem.query.filter_by(
+                    job_id=job.id, state="writing"
+                ).count()
+                if not checking and not interrupted:
+                    if NativeMigrationItem.query.filter_by(
+                        job_id=job.id, state="uncertain"
+                    ).count():
+                        raise ValueError(
+                            "Verify interrupted updates before copying any remaining items."
+                        )
+                    if not job.preview_at or utcnow() - job.preview_at > timedelta(
+                        hours=24
+                    ):
+                        raise ValueError(
+                            "Prepare a fresh preview before copying remaining items."
+                        )
                 states = (
-                    ("writing", "uncertain") if checking else ("pending", "writing")
+                    ("writing", "uncertain")
+                    if checking
+                    else ("writing",)
+                    if interrupted
+                    else ("pending",)
                 )
                 items_query = NativeMigrationItem.query.filter(
                     NativeMigrationItem.job_id == job.id,
@@ -395,6 +494,8 @@ def process_job(job_id):
                 items = items_query.limit(10).all()
                 for item in items:
                     _apply_item(job, item, src, dst, token)
+                    if not checking and item.state == "uncertain":
+                        break
                     if checking:
                         _own(job, token)
                         advanced = NativeMigrationJob.query.filter(
@@ -423,7 +524,10 @@ def process_job(job_id):
                         ("writing", "uncertain", "failed", "stale")
                     ),
                 ).count()
-                if not recheck_remaining and (checking or not remaining):
+                uncertain = NativeMigrationItem.query.filter_by(
+                    job_id=job.id, state="uncertain"
+                ).count()
+                if not recheck_remaining and (checking or not remaining or uncertain):
                     job.state = "review" if unsettled or remaining else "completed"
                     job.message = (
                         "Some items need review. No uncertain update will be sent again automatically."

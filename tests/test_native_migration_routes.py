@@ -170,7 +170,7 @@ def test_native_routes_require_admin_session(client, native_pair, suffix):
     assert NativeMigrationJob.query.count() == 0 and not writes
 
 
-@pytest.mark.parametrize("action", ["preview", "apply", "discard", "recheck"])
+@pytest.mark.parametrize("action", ["preview", "apply", "resume", "discard", "recheck"])
 def test_every_native_write_requires_csrf(
     app, admin_client, native_pair, monkeypatch, action
 ):
@@ -201,7 +201,7 @@ def test_preview_requires_explicit_person_confirmation(admin_client, native_pair
     assert source.identity_id is None and target.identity_id is None
 
 
-@pytest.mark.parametrize("action", ["apply", "discard", "recheck"])
+@pytest.mark.parametrize("action", ["apply", "resume", "discard", "recheck"])
 def test_job_mutations_are_scoped_to_route_account(
     admin_client, native_pair, session, action
 ):
@@ -406,3 +406,56 @@ def test_account_probe_does_not_render_unrecognized_adapter_error(
     assert b"SECRET" not in response.data
     assert not writes
     assert NativeMigrationJob.query.count() == 0
+
+
+def test_resume_requires_confirmation_and_keeps_same_job(
+    admin_client, native_pair, session
+):
+    source, target, _stores, writes = native_pair
+    assert preview(admin_client, source, target).status_code == 302
+    job = NativeMigrationJob.query.one()
+    migration.process_job(job.id)
+    job.state = "review"
+    session.commit()
+    path = f"/users/{source.id}/migration"
+    response = admin_client.get(path)
+    assert b"Resume remaining copy" in response.data
+    response = admin_client.post(path, data={"action": "resume", "job_id": job.id})
+    assert b"Confirm other watch-history sync tools" in response.data
+    session.refresh(job)
+    assert job.state == "review" and not writes
+    response = admin_client.post(
+        path, data={"action": "resume", "job_id": job.id, "other_sync_paused": "yes"}
+    )
+    assert response.status_code == 302 and not writes
+    session.refresh(job)
+    assert job.state == "queued" and NativeMigrationJob.query.count() == 1
+    migration.process_job(job.id)
+    session.refresh(job)
+    assert job.state == "completed" and len(writes) == 1
+
+
+def test_expired_review_explains_why_resume_is_unavailable(
+    admin_client, native_pair, session
+):
+    from datetime import timedelta
+
+    from app.native_models import utcnow
+
+    source, target, _stores, writes = native_pair
+    preview(admin_client, source, target)
+    job = NativeMigrationJob.query.one()
+    migration.process_job(job.id)
+    job.state = "review"
+    job.preview_at = utcnow() - timedelta(hours=25)
+    session.commit()
+    path = f"/users/{source.id}/migration"
+    response = admin_client.get(path)
+    assert b"Resume remaining copy" not in response.data
+    assert b"older than 24 hours" in response.data
+    response = admin_client.post(
+        path, data={"action": "resume", "job_id": job.id, "other_sync_paused": "yes"}
+    )
+    assert b"older than 24 hours" in response.data
+    session.refresh(job)
+    assert job.state == "review" and not writes

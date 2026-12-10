@@ -72,6 +72,9 @@ def context(db_id, error=None):
             .all()
             for j in jobs
         },
+        "resume_errors": {
+            j.id: service.resume_reason(j) for j in jobs if j.state == "review"
+        },
         "labels": service.LABELS,
         "error": error,
         "active": any(j.state in (*service.ACTIVE, "rechecking") for j in jobs),
@@ -116,12 +119,15 @@ def user(db_id):
                 )
                 if db_id not in (job.source_user_id, job.target_user_id):
                     abort(404)
-                if action == "apply":
+                if action in ("apply", "resume"):
                     if request.form.get("other_sync_paused") != "yes":
                         raise ValueError(
                             "Confirm other watch-history sync tools are paused for these accounts."
                         )
-                    service.approve(job)
+                    if action == "resume":
+                        service.resume(job)
+                    else:
+                        service.approve(job)
                 elif action == "discard":
                     service.discard(job)
                 elif action == "recheck":

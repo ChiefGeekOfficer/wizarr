@@ -43,10 +43,26 @@
                     class="rounded-xl border border-gray-300 px-4 py-3 dark:text-white">{{ _("Check uncertain updates again") }}</button>
             <p class="mt-2 text-sm text-gray-500">{{ _("Reads the target state only. It never repeats an uncertain update.") }}</p>
           {% else %}
-            <button name="action"
-                    value="discard"
-                    class="rounded-xl border border-gray-300 px-4 py-3 dark:text-white">{{ _("Close result and allow a new preview") }}</button>
+            {% if job.state == "review" and counts[job.id]["pending"] %}
+              {% if not resume_errors[job.id] %}
+                <p class="mb-3 text-sm text-gray-600 dark:text-gray-300">{{ _("Verified items are saved. Resume checks and copies only the remaining eligible items; it does not repeat saved updates.") }}</p>
+                <label class="mb-3 flex items-start gap-3 text-sm dark:text-gray-200">
+                  <input name="other_sync_paused"
+                         value="yes"
+                         type="checkbox"
+                         required
+                         class="mt-1">{{ _("Other watch-history sync tools and playback are paused for these accounts.") }}
+                </label>
+                <button name="action"
+                        value="resume"
+                        class="mb-2 rounded-xl bg-primary px-5 py-3 font-semibold text-white">{{ _("Resume remaining copy") }}</button>
+            {% else %}<p class="mb-3 text-sm text-gray-600 dark:text-gray-300">{{ _(resume_errors[job.id]) }}</p>{% endif %}
           {% endif %}
+          <button name="action"
+                  value="discard"
+                  formnovalidate
+                  class="rounded-xl border border-gray-300 px-4 py-3 dark:text-white">{{ _("Close result and allow a new preview") }}</button>
+        {% endif %}
         </form>
       {% endif %}
       {% if items[job.id] %}

@@ -231,3 +231,44 @@ def test_expired_admin_session_stops_polling_and_explains_sign_in(native_browser
     page.wait_for_timeout(5500)
     assert len(calls) == 1
     assert not writes
+
+
+def test_access_outage_can_resume_same_preview_after_confirmation(
+    native_browser, monkeypatch
+):
+    from app.services.native_media_state import NativeStateError
+
+    page, base, source, target, _stores, writes = native_browser
+    job_id = start_preview(page, base, source, target)
+    migration.process_job(job_id)
+    expect(page.get_by_text("Preview ready", exact=True)).to_be_visible(timeout=15_000)
+    page.locator('input[name="other_sync_paused"]').check()
+    page.get_by_role("button", name="Copy eligible watched states", exact=True).click()
+    expect(page.get_by_text("Queued", exact=True)).to_be_visible()
+    real_open = migration.open_account
+
+    def unavailable(_user):
+        raise NativeStateError("The server could not be reached.")
+
+    monkeypatch.setattr(migration, "open_account", unavailable)
+    migration.process_job(job_id)
+    expect(page.get_by_text("Needs review", exact=True)).to_be_visible(timeout=15_000)
+    resume_button = page.get_by_role("button", name="Resume remaining copy", exact=True)
+    expect(resume_button).to_be_visible()
+    assert not writes
+    capture(page, "native-resume-after-outage.png")
+    resume_button.click()
+    expect(page.get_by_text("Needs review", exact=True)).to_be_visible()
+    assert page.locator('input[name="other_sync_paused"]').evaluate(
+        "element => !element.validity.valid"
+    )
+    monkeypatch.setattr(migration, "open_account", real_open)
+    page.locator('input[name="other_sync_paused"]').check()
+    resume_button.click()
+    expect(page.get_by_text("Queued", exact=True)).to_be_visible()
+    assert NativeMigrationJob.query.count() == 1 and not writes
+    migration.process_job(job_id)
+    expect(page.get_by_text("Finished", exact=True)).to_be_visible(timeout=15_000)
+    assert len(writes) == 1
+    expect(resume_button).to_have_count(0)
+    assert_streams_closed(page)

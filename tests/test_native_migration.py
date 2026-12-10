@@ -730,3 +730,224 @@ def test_new_metadata_conflict_after_preview_never_writes(accounts):
     db.session.refresh(job)
     assert job.state == "review" and item(job).state == "stale"
     assert store["writes"] == []
+
+
+def test_resume_preserves_verified_items_and_copies_only_remaining(
+    accounts, monkeypatch
+):
+    source, _target, store = accounts
+    for i in range(12):
+        store["source"][f"s{i}"] = media(f"s{i}", providers={"tmdb": str(200 + i)})
+        store["target"][f"t{i}"] = media(
+            f"t{i}", providers={"tmdb": str(200 + i)}, watched=False
+        )
+    job = preview(accounts)
+    service.approve(job)
+    service.process_job(job.id)
+    assert len(store["writes"]) == 10
+    verified_before = set(store["writes"])
+    real_open = service.open_account
+
+    def unavailable(user):
+        if user.id == source.id:
+            raise NativeStateError("The server could not be reached.")
+        return real_open(user)
+
+    monkeypatch.setattr(service, "open_account", unavailable)
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "review" and service.summary(job)["pending"] == 3
+    assert service.resume_reason(job) is None
+    monkeypatch.setattr(service, "open_account", real_open)
+    service.resume(job)
+    assert len(store["writes"]) == 10
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "completed" and len(store["writes"]) == 13
+    assert len(set(store["writes"])) == 13
+    assert verified_before <= set(store["writes"])
+    assert service.summary(job)["verified"] == 13
+    with pytest.raises(ValueError, match="paused copy"):
+        service.resume(job)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "old",
+        "no_preview",
+        "unreserved",
+        "lease",
+        "unknown_lease",
+        "writing",
+        "uncertain",
+        "verified",
+        "person",
+        "server",
+        "remote",
+    ],
+)
+def test_resume_blocks_unsafe_or_expired_state(accounts, change):
+    source, target, store = accounts
+    job = preview(accounts)
+    job.state = "review"
+    if change == "old":
+        job.preview_at = utcnow() - timedelta(hours=25)
+    elif change == "no_preview":
+        job.preview_at = None
+    elif change == "unreserved":
+        job.active_key = None
+    elif change in ("lease", "unknown_lease"):
+        job.lease = "worker"
+        job.lease_until = utcnow() + timedelta(minutes=1) if change == "lease" else None
+    elif change in ("writing", "uncertain", "verified"):
+        item(job).state = change
+    elif change == "person":
+        target.identity_link_source = "email"
+    elif change == "server":
+        target.server.url = "http://changed.invalid"
+    elif change == "remote":
+        source.remote_user_id = "456"
+    db.session.commit()
+    with pytest.raises(ValueError):
+        service.resume(job)
+    db.session.refresh(job)
+    assert job.state == "review" and not store["writes"]
+
+
+@pytest.mark.parametrize(
+    "change", ["lease", "write_intent", "expiry", "binding", "no_pending"]
+)
+def test_resume_cas_rechecks_racing_changes(accounts, monkeypatch, change):
+    from sqlalchemy.orm import Query
+
+    job = preview(accounts)
+    job.state = "review"
+    job.lease = "dead-worker"
+    job.lease_until = utcnow() - timedelta(minutes=1)
+    db.session.commit()
+    original_update = Query.update
+
+    def interleave(query, values, **kwargs):
+        if values.get("state") == "queued":
+            if change in ("write_intent", "no_pending"):
+                original_update(
+                    NativeMigrationItem.query.filter_by(job_id=job.id),
+                    {"state": "writing" if change == "write_intent" else "verified"},
+                    synchronize_session=False,
+                )
+            else:
+                changes = (
+                    {
+                        "lease": "new-worker",
+                        "lease_until": utcnow() + timedelta(minutes=5),
+                    }
+                    if change == "lease"
+                    else {"preview_at": utcnow() - timedelta(hours=25)}
+                    if change == "expiry"
+                    else {"source_config": "changed"}
+                )
+                original_update(
+                    NativeMigrationJob.query.filter_by(id=job.id),
+                    changes,
+                    synchronize_session=False,
+                )
+        return original_update(query, values, **kwargs)
+
+    monkeypatch.setattr(Query, "update", interleave)
+    with pytest.raises(ValueError, match="migration changed"):
+        service.resume(job)
+    db.session.refresh(job)
+    assert job.state == "review" and not accounts[2]["writes"]
+
+
+def test_resume_rechecks_freshness_at_worker_time(accounts):
+    job = preview(accounts)
+    job.state = "review"
+    db.session.commit()
+    service.resume(job)
+    job.preview_at = utcnow() - timedelta(hours=25)
+    db.session.commit()
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "review" and not accounts[2]["writes"]
+    assert item(job).state == "pending"
+
+
+def test_interrupted_update_is_reconciled_before_lower_id_pending_item(accounts):
+    _source, _target, store = accounts
+    store["source"]["s2"] = media("s2", providers={"tmdb": "200"})
+    store["target"]["t2"] = media("t2", providers={"tmdb": "200"}, watched=False)
+    job = preview(accounts)
+    service.approve(job)
+    items = (
+        NativeMigrationItem.query.filter_by(job_id=job.id)
+        .order_by(NativeMigrationItem.id)
+        .all()
+    )
+    items[1].state = "writing"
+    db.session.commit()
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "review" and not store["writes"]
+    assert items[0].state == "pending" and items[1].state == "uncertain"
+    assert (
+        service.resume_reason(job)
+        == "Verify interrupted updates before resuming the remaining copy."
+    )
+
+
+def test_resume_refreshes_cached_account_bindings(accounts):
+    source, _target, store = accounts
+    job = preview(accounts)
+    job.state = "review"
+    db.session.commit()
+    assert job.source_user.remote_user_id == "123"
+    User.query.filter_by(id=source.id).update(
+        {"remote_user_id": "987"}, synchronize_session=False
+    )
+    with pytest.raises(ValueError, match="binding"):
+        service.resume(job)
+    assert job.state == "review" and not store["writes"]
+
+
+def test_readonly_recheck_can_verify_target_during_plex_outage(accounts, monkeypatch):
+    source, _target, store = accounts
+    job = preview(accounts)
+    item(job).state = "uncertain"
+    job.state = "review"
+    store["target"]["t"]["watched"] = True
+    db.session.commit()
+    real_open = service.open_account
+    opened = []
+
+    def only_target(user):
+        opened.append(user.id)
+        if user.id == source.id:
+            raise AssertionError("Plex must not be contacted for target readback")
+        return real_open(user)
+
+    monkeypatch.setattr(service, "open_account", only_target)
+    service.recheck(job)
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "completed" and item(job).state == "verified"
+    assert opened == [job.target_user_id] and not store["writes"]
+
+
+@pytest.mark.parametrize(
+    "saved_state", ["verified", "already", "failed", "stale", "progress"]
+)
+def test_resume_never_resets_nonpending_item_states(accounts, saved_state):
+    _source, _target, store = accounts
+    store["source"]["s2"] = media("s2", providers={"tmdb": "200"})
+    store["target"]["t2"] = media("t2", providers={"tmdb": "200"}, watched=False)
+    job = preview(accounts)
+    first = NativeMigrationItem.query.filter_by(job_id=job.id, target_id="t").one()
+    first.state = saved_state
+    job.state = "review"
+    db.session.commit()
+    service.resume(job)
+    service.process_job(job.id)
+    db.session.refresh(first)
+    assert first.state == saved_state and store["writes"] == ["t2"]

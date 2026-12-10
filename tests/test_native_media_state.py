@@ -845,3 +845,280 @@ def test_legacy_plex_series_guid_conflict_with_parent_is_a_safe_item_skip():
     )
     assert row["metadata_conflict"] is True
     assert row["provider_candidates"] == {"tvdb": ["300"]}
+
+
+@pytest.mark.parametrize(
+    "context",
+    ["Configured Plex server", "Plex cloud sharing lookup", "Configured Emby server"],
+)
+@pytest.mark.parametrize(
+    "error,expected",
+    [
+        (media.requests.ConnectTimeout("SECRET-URL-TOKEN"), "connection timed out"),
+        (media.requests.ReadTimeout("SECRET-URL-TOKEN"), "response timed out"),
+        (media.requests.Timeout("SECRET-URL-TOKEN"), "request timed out"),
+        (
+            media.requests.exceptions.SSLError("SECRET-URL-TOKEN"),
+            "secure TLS connection",
+        ),
+        (
+            media.requests.exceptions.ProxyError("SECRET-URL-TOKEN"),
+            "proxy connection failed",
+        ),
+        (
+            media.requests.ConnectionError("SECRET-URL-TOKEN"),
+            "connection failed or was interrupted",
+        ),
+        (
+            media.requests.exceptions.ChunkedEncodingError("SECRET-URL-TOKEN"),
+            "response transfer was interrupted",
+        ),
+    ],
+)
+def test_transport_diagnostics_identify_service_and_error_type_without_raw_details(
+    context, error, expected
+):
+    result = media._transport_error(error, context)
+    assert str(result).startswith(context + ": ")
+    assert expected in str(result)
+    assert "SECRET-URL-TOKEN" not in str(result)
+    assert media.safe_error_message(result) == str(result)
+
+
+def test_streamed_read_timeout_is_not_misreported_as_connect_failure():
+    nested = media.urllib3_errors.ReadTimeoutError(
+        None, "SECRET-URL-TOKEN", "SECRET-URL-TOKEN"
+    )
+    error = media.requests.ConnectionError(nested)
+    result = media._transport_error(error, "Plex cloud sharing lookup")
+    assert str(result) == "Plex cloud sharing lookup: response timed out."
+
+
+def test_nested_dns_and_connection_refused_have_distinct_safe_diagnostics():
+    import socket
+
+    dns = media.urllib3_errors.NameResolutionError(
+        "SECRET-HOST", None, socket.gaierror("SECRET-DETAIL")
+    )
+    wrapped = media.urllib3_errors.MaxRetryError(None, "SECRET-URL", reason=dns)
+    result = media._transport_error(
+        media.requests.ConnectionError(wrapped), "Configured Plex server"
+    )
+    assert str(result) == "Configured Plex server: DNS resolution failed."
+    refused = media.urllib3_errors.NewConnectionError(None, "SECRET-DETAIL")
+    result = media._transport_error(
+        media.requests.ConnectionError(refused), "Configured Plex server"
+    )
+    assert (
+        str(result) == "Configured Plex server: connection failed or was interrupted."
+    )
+
+
+@pytest.mark.parametrize(
+    "absolute,expected",
+    [(False, "Configured Plex server"), (True, "Plex cloud sharing lookup")],
+)
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_adapter_transport_failures_are_contextual_and_never_retry_writes(
+    monkeypatch, absolute, expected, method
+):
+    calls = []
+
+    def fail(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise media.requests.ReadTimeout("https://SECRET-HOST/?token=SECRET-TOKEN")
+
+    monkeypatch.setattr(
+        media,
+        "guarded_session",
+        lambda: SimpleNamespace(request=fail, close=lambda: None),
+    )
+    adapter = media._HTTP(account("http://synthetic.test", "plex", "42").server)
+    adapter.headers = {}
+    with pytest.raises(media.NativeStateError) as error:
+        adapter._request(
+            method,
+            "https://plex.tv/api/sharing" if absolute else "/",
+            absolute=absolute,
+        )
+    assert str(error.value) == expected + ": response timed out."
+    assert media.safe_error_message(error.value) == str(error.value)
+    assert len(calls) == (2 if method == "GET" else 1)
+
+
+@pytest.mark.parametrize(
+    "step,expected",
+    [("account", "Plex cloud account lookup"), ("users", "Plex cloud user list")],
+)
+def test_plexapi_transport_errors_keep_cloud_step_without_sensitive_error_text(
+    monkeypatch, step, expected
+):
+    def fail(*_args):
+        raise media.requests.exceptions.SSLError(
+            "https://SECRET-HOST/?token=SECRET-TOKEN"
+        )
+
+    owner = SimpleNamespace(id=99, users=fail)
+    monkeypatch.setattr(
+        "app.services.media.plex._get_plex_account",
+        fail if step == "account" else lambda _: owner,
+    )
+    adapter = object.__new__(media.PlexAccount)
+    adapter.server = SimpleNamespace(api_key=ADMIN)
+    with pytest.raises(media.NativeStateError) as error:
+        adapter._user_token("42", "plex-uuid")
+    assert (
+        str(error.value)
+        == expected + ": a secure TLS connection could not be established."
+    )
+    assert media.safe_error_message(error.value) == str(error.value)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Plex cloud sharing lookup: HTTP 503. Check this account's access before continuing.",
+        "Configured Plex server: HTTP 401. Check this account's access before continuing.",
+    ],
+)
+def test_contextual_http_status_is_allowlisted_without_arbitrary_messages(message):
+    assert media.safe_error_message(media.NativeStateError(message)) == message
+    assert "SECRET" not in media.safe_error_message(
+        media.NativeStateError(message + " SECRET")
+    )
+    assert "SECRET" not in media.safe_error_message(
+        media.NativeStateError(message.replace("Plex", "SECRET"))
+    )
+
+
+def test_transport_unknown_context_cannot_leak_supplied_details():
+    error = media._transport_error(
+        media.requests.ReadTimeout("SECRET"), "SECRET-CONTEXT"
+    )
+    assert str(error) == "Configured media server: response timed out."
+    assert media.safe_error_message(error) == str(error)
+
+
+@pytest.mark.parametrize("failure_stage", ["connect", "read_body"])
+def test_idempotent_get_retries_once_with_fresh_body_and_same_timeout(
+    monkeypatch, failure_stage
+):
+    calls = []
+
+    class Response:
+        status_code = 200
+
+        def __init__(self, interrupted=False):
+            self.interrupted = interrupted
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def iter_content(self, _size):
+            if self.interrupted:
+                yield b"SECRET-PARTIAL-RESPONSE"
+                raise media.requests.ConnectionError(
+                    media.urllib3_errors.ReadTimeoutError(
+                        None, "SECRET-URL", "SECRET-DETAIL"
+                    )
+                )
+            yield b'{"successful": true}'
+
+    def request(*args, **kwargs):
+        calls.append((args, kwargs))
+        assert kwargs["timeout"] == (2, 8)
+        if len(calls) == 1 and failure_stage == "connect":
+            raise media.requests.ConnectTimeout("SECRET-URL")
+        return Response(interrupted=len(calls) == 1 and failure_stage == "read_body")
+
+    monkeypatch.setattr(
+        media,
+        "guarded_session",
+        lambda: SimpleNamespace(request=request, close=lambda: None),
+    )
+    adapter = media._HTTP(account("http://synthetic.test", "plex", "42").server)
+    adapter.headers = {}
+    assert adapter._json("GET", "/") == {"successful": True}
+    assert len(calls) == 2
+    assert calls[0] == calls[1]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        media.requests.exceptions.SSLError("SECRET"),
+        media.requests.exceptions.ProxyError("SECRET"),
+        media.requests.exceptions.InvalidURL("SECRET"),
+        media.requests.ConnectionError(
+            media.urllib3_errors.NameResolutionError("SECRET", None, OSError("SECRET"))
+        ),
+    ],
+)
+def test_get_never_retries_tls_dns_proxy_or_policy_failure(monkeypatch, error):
+    calls = []
+
+    def request(*args, **_kwargs):
+        calls.append(args)
+        raise error
+
+    monkeypatch.setattr(
+        media,
+        "guarded_session",
+        lambda: SimpleNamespace(request=request, close=lambda: None),
+    )
+    adapter = media._HTTP(account("http://synthetic.test", "plex", "42").server)
+    adapter.headers = {}
+    with pytest.raises(media.NativeStateError) as caught:
+        adapter._request("GET", "/")
+    assert len(calls) == 1
+    assert "SECRET" not in media.safe_error_message(caught.value)
+
+
+def test_post_response_read_timeout_is_never_replayed(monkeypatch):
+    calls = []
+
+    class Response:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def iter_content(self, _size):
+            yield b"SECRET-RESPONSE"
+            raise media.requests.ReadTimeout("SECRET")
+
+    def request(*args, **_kwargs):
+        calls.append(args)
+        return Response()
+
+    monkeypatch.setattr(
+        media,
+        "guarded_session",
+        lambda: SimpleNamespace(request=request, close=lambda: None),
+    )
+    adapter = media._HTTP(account("http://synthetic.test", "emby").server)
+    adapter.headers = {}
+    with pytest.raises(
+        media.NativeStateError, match="Configured Emby server: response timed out"
+    ):
+        adapter._request("POST", "/Users/user-42/PlayedItems/film-1")
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("status", [401, 429, 502, 503, 504])
+def test_get_http_error_status_is_never_automatically_retried(status):
+    with wire(lambda *_: (status, {"secret": ADMIN})) as (url, requests):
+        adapter = media._HTTP(account(url, "plex", "42").server)
+        adapter.headers = {}
+        with pytest.raises(
+            media.NativeStateError, match=f"Configured Plex server: HTTP {status}"
+        ):
+            adapter._request("GET", "/")
+        adapter.close()
+        assert len(requests) == 1

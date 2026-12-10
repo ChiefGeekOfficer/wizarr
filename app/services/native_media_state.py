@@ -14,6 +14,7 @@ from xml.etree import ElementTree
 
 import plexapi
 import requests
+from urllib3 import exceptions as urllib3_errors
 
 from app.services.media.auth_headers import media_browser_auth_headers
 from app.services.outbound import guarded_session, url_error
@@ -30,6 +31,90 @@ ITEM_FIELDS = {
 
 class NativeStateError(Exception):
     """Only controlled messages escape an adapter; never raw HTTP responses."""
+
+
+_TRANSPORT_CONTEXTS = frozenset(
+    {
+        "Configured Plex server",
+        "Configured Emby server",
+        "Configured Jellyfin server",
+        "Configured media server",
+        "Plex cloud account lookup",
+        "Plex cloud user list",
+        "Plex cloud sharing lookup",
+        "Plex cloud Home sign-in",
+        "Plex cloud server access",
+    }
+)
+_TRANSPORT_REASONS = {
+    "connect_timeout": "connection timed out.",
+    "read_timeout": "response timed out.",
+    "timeout": "request timed out.",
+    "dns": "DNS resolution failed.",
+    "tls": "a secure TLS connection could not be established.",
+    "proxy": "the configured proxy connection failed.",
+    "connection": "connection failed or was interrupted.",
+    "incomplete": "the response transfer was interrupted.",
+    "request": "the request could not be completed.",
+}
+_SAFE_TRANSPORT_MESSAGES = frozenset(
+    f"{context}: {reason}"
+    for context in _TRANSPORT_CONTEXTS
+    for reason in _TRANSPORT_REASONS.values()
+)
+
+
+def _transport_reason(exc):
+    """Classify exception types only; never inspect text containing URLs/tokens."""
+    # A streamed requests response wraps urllib3 ReadTimeoutError inside a
+    # ConnectionError. DNS failures are similarly nested in MaxRetryError.
+    pending, visited, types = [exc], set(), []
+    while pending and len(visited) < 16:
+        error = pending.pop()
+        if not isinstance(error, BaseException) or id(error) in visited:
+            continue
+        visited.add(id(error))
+        types.append(error)
+        pending.extend(
+            (error.__cause__, error.__context__, getattr(error, "reason", None))
+        )
+        pending.extend(
+            value for value in error.args if isinstance(value, BaseException)
+        )
+
+    def has(*classes):
+        return any(isinstance(error, classes) for error in types)
+
+    if has(requests.exceptions.SSLError, urllib3_errors.SSLError):
+        reason = "tls"
+    elif has(requests.exceptions.ProxyError, urllib3_errors.ProxyError):
+        reason = "proxy"
+    elif has(urllib3_errors.NameResolutionError):
+        reason = "dns"
+    elif has(requests.exceptions.ConnectTimeout):
+        reason = "connect_timeout"
+    elif has(urllib3_errors.NewConnectionError):
+        # urllib3's refused-connection error inherits ConnectTimeoutError too.
+        reason = "connection"
+    elif has(urllib3_errors.ConnectTimeoutError):
+        reason = "connect_timeout"
+    elif has(requests.exceptions.ReadTimeout, urllib3_errors.ReadTimeoutError):
+        reason = "read_timeout"
+    elif has(requests.exceptions.Timeout, TimeoutError):
+        reason = "timeout"
+    elif has(requests.exceptions.ChunkedEncodingError):
+        reason = "incomplete"
+    elif has(requests.exceptions.ConnectionError, ConnectionError):
+        reason = "connection"
+    else:
+        reason = "request"
+    return reason
+
+
+def _transport_error(exc, context):
+    if context not in _TRANSPORT_CONTEXTS:
+        context = "Configured media server"
+    return NativeStateError(f"{context}: {_TRANSPORT_REASONS[_transport_reason(exc)]}")
 
 
 def _id(value):
@@ -207,34 +292,56 @@ class _HTTP:
 
     def _request(self, method, path, *, params=None, headers=None, absolute=False):
         url = path if absolute else self.base + path
-        try:
-            with self._session.request(
-                method,
-                url,
-                params=params,
-                headers=headers or self.headers,
-                timeout=TIMEOUT,
-                allow_redirects=False,
-                stream=True,
-            ) as response:
-                if not 200 <= response.status_code < 300:
-                    raise NativeStateError(
-                        f"The media server returned HTTP {response.status_code}. Check this account's access before continuing."
-                    )
-                body = bytearray()
-                for chunk in response.iter_content(65_536):
-                    body.extend(chunk)
-                    if len(body) > MAX_RESPONSE_BYTES:
+        context = (
+            "Plex cloud sharing lookup"
+            if absolute
+            else {
+                "plex": "Configured Plex server",
+                "emby": "Configured Emby server",
+                "jellyfin": "Configured Jellyfin server",
+            }.get(self.server.server_type, "Configured media server")
+        )
+        # Retry only a failed idempotent read, once. A write is never replayed.
+        for attempt in range(2 if method.upper() == "GET" else 1):
+            try:
+                with self._session.request(
+                    method,
+                    url,
+                    params=params,
+                    headers=headers or self.headers,
+                    timeout=TIMEOUT,
+                    allow_redirects=False,
+                    stream=True,
+                ) as response:
+                    if not 200 <= response.status_code < 300:
                         raise NativeStateError(
-                            "The media server response exceeded the migration safety limit."
+                            f"{context}: HTTP {response.status_code}. Check this account's access before continuing."
                         )
-                return bytes(body)
-        except NativeStateError:
-            raise
-        except requests.RequestException:
-            raise NativeStateError(
-                "The media server could not be reached. Check its connection and retry the status check."
-            ) from None
+                    body = bytearray()
+                    for chunk in response.iter_content(65_536):
+                        body.extend(chunk)
+                        if len(body) > MAX_RESPONSE_BYTES:
+                            raise NativeStateError(
+                                "The media server response exceeded the migration safety limit."
+                            )
+                    return bytes(body)
+            except NativeStateError:
+                raise
+            except requests.RequestException as exc:
+                if (
+                    attempt == 0
+                    and method.upper() == "GET"
+                    and _transport_reason(exc)
+                    in {
+                        "connect_timeout",
+                        "read_timeout",
+                        "connection",
+                        "incomplete",
+                    }
+                ):
+                    continue
+                raise _transport_error(exc, context) from None
+        raise NativeStateError("The media server returned an unreadable response.")
 
     def _json(self, method, path, **kwargs):
         body = self._request(method, path, **kwargs)
@@ -299,12 +406,14 @@ class PlexAccount(_HTTP):
     def _user_token(self, remote_id, machine):
         from app.services.media.plex import _get_plex_account
 
+        cloud_step = "Plex cloud account lookup"
         try:
             account = _get_plex_account(self.server.api_key)
             if str(account.id) == remote_id:
                 return (
                     self.server.api_key
                 )  # Explicitly selected owner, never a fallback.
+            cloud_step = "Plex cloud user list"
             matches = [
                 member for member in account.users() if str(member.id) == remote_id
             ]
@@ -345,15 +454,19 @@ class PlexAccount(_HTTP):
                 raise NativeStateError(
                     "Plex could not provide this user's server access. Protected Home accounts need working account access before migration; Wizarr does not collect their PIN."
                 )
+            cloud_step = "Plex cloud Home sign-in"
             switched = account.switchHomeUser(member)
             if str(switched.id) != remote_id:
                 raise NativeStateError("Plex did not confirm the exact Home account.")
+            cloud_step = "Plex cloud server access"
             resource = switched.resource(machine)
             if resource.clientIdentifier != machine:
                 raise NativeStateError("Plex returned access to a different server.")
             return resource.accessToken
         except NativeStateError:
             raise
+        except (requests.RequestException, ConnectionError, TimeoutError) as exc:
+            raise _transport_error(exc, cloud_step) from None
         except Exception:
             raise NativeStateError(
                 "Plex account access could not be verified. Check its sharing or Home-user access; no owner-account fallback was used."
@@ -798,6 +911,18 @@ def safe_error_message(exc):
     """Expose controlled diagnostics without trusting arbitrary exception text."""
     if type(exc) is NativeStateError:
         message = str(exc)
+        if message in _SAFE_TRANSPORT_MESSAGES:
+            return message
+        context, separator, remainder = message.partition(": ")
+        if (
+            separator
+            and context in _TRANSPORT_CONTEXTS
+            and re.fullmatch(
+                r"HTTP [1-5][0-9]{2}\. Check this account's access before continuing\.",
+                remainder,
+            )
+        ):
+            return message
         if message in _SAFE_ERROR_MESSAGES or re.fullmatch(
             r"The media server returned HTTP [1-5][0-9]{2}\. Check this account's access before continuing\.",
             message,
