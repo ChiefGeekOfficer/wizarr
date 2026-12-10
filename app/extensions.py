@@ -212,6 +212,20 @@ def register_scheduled_jobs(app, target_scheduler, now: datetime | None = None):
         **JOB_OPTIONS,
     )
 
+    from app.services.native_migration import (
+        process_pending as process_native_migrations,
+    )
+
+    target_scheduler.add_job(
+        id="native_migration_pending",
+        func=process_native_migrations,
+        args=[app],
+        trigger="interval",
+        seconds=15,
+        next_run_time=now + timedelta(seconds=25),
+        **JOB_OPTIONS,
+    )
+
     # Note: WAL auto-checkpoints every 1000 pages (~4MB) automatically.
     # Manual checkpoint jobs can be added here if needed for large .db-wal files.
 

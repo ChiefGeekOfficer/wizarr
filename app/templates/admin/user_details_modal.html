@@ -157,6 +157,10 @@
       <a href="{{ url_for('watchstate.user', db_id=user.id) }}"
          class="mt-4 inline-block rounded-lg border border-primary px-3 py-2 text-sm font-medium text-primary hover:bg-primary/10">{{ _("Watch history") }}</a>
     {% endif %}
+    {% if user.server and user.server.server_type in ("plex", "emby", "jellyfin") %}
+      <a href="{{ url_for('native_migration.user', db_id=user.id) }}"
+         class="mt-4 inline-block rounded-lg border border-primary px-3 py-2 text-sm font-medium text-primary hover:bg-primary/10">{{ _("Copy watch history (native)") }}</a>
+    {% endif %}
     <!-- Actions -->
     <div class="px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6 dark:bg-gray-800 mt-6">
       <button type="button"

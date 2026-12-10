@@ -87,7 +87,7 @@ class Invitation(db.Model):
     recipient_email = db.Column(db.String(320), nullable=True)
     private_note = db.Column(db.Text, nullable=True)
     creation_key = db.Column(db.String(64), nullable=True, unique=True, index=True)
-    # Admin-only invitation origin; never an account-linking or access grant.
+    # Admin-selected source person; accepted invitations may attach the exact new account.
     source_user_id = db.Column(
         db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True
     )
@@ -386,6 +386,9 @@ class User(db.Model, UserMixin):
     )
     identity_id = db.Column(db.Integer, db.ForeignKey("identity.id"), nullable=True)
     identity = db.relationship("Identity", backref=db.backref("accounts", lazy=True))
+    identity_link_source = db.Column(db.String(16), nullable=True)
+    remote_user_id = db.Column(db.String(255), nullable=True)
+    remote_server_id = db.Column(db.String(255), nullable=True)
     notes = db.Column(db.Text, nullable=True)
     is_disabled = db.Column(db.Boolean, nullable=False, default=False)
 
@@ -413,6 +416,9 @@ class User(db.Model, UserMixin):
         db.Index("ix_user_server_token", "server_id", "token"),
         db.Index("ix_user_server_lower_username", "server_id", db.func.lower(username)),
         db.Index("ix_user_identity_id", "identity_id"),
+        db.Index(
+            "uq_user_server_remote_id", "server_id", "remote_user_id", unique=True
+        ),
     )
 
     def __init__(self, **kwargs):

@@ -1238,6 +1238,7 @@ def unlink_account():
 
     for user in users:
         user.identity = None
+        user.identity_link_source = None
 
     db.session.commit()
 

@@ -43,6 +43,12 @@ class InvitationManager:
         if not invitation:
             return None
 
+        from app.services.identity_linking import invitation_identity
+
+        source_identity = invitation_identity(invitation)
+        if source_identity is not None:
+            return source_identity
+
         if invitation.unlimited:
             # For UNLIMITED invitations: only link users with the same EMAIL (same person)
             if not email or "@" not in email:

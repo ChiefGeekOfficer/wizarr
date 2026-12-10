@@ -1310,32 +1310,71 @@ class PlexClient(MediaClient):
         if self._skip_prune_on_empty_remote(not plex_users_by_email, known_users):
             return known_users
 
-        # Remove users no longer in Plex, add new users
-        users_to_sync = []
-        for db_user in known_users:
-            if db_user.email not in plex_users_by_email:
-                db.session.delete(db_user)
-            else:
-                users_to_sync.append(db_user)
+        from app.services.identity_linking import bind_remote_id, canonical_remote_id
 
-        known_emails = {db_user.email for db_user in known_users}
-        for email, plex_user in plex_users_by_email.items():
-            if email not in known_emails:
-                new_user = User(
-                    email=email,
-                    username=getattr(plex_user, "title", "Unknown"),
-                    token="None",  # noqa: S106  # Placeholder string, not actual password
-                    code="None",
-                    server_id=self.server_id,
-                )
-                db.session.add(new_user)
-                users_to_sync.append(new_user)
+        if any(
+            u.remote_server_id and u.remote_server_id != machine_id for u in known_users
+        ):
+            logging.warning("Plex user sync needs review: server identifier changed")
+            return known_users
 
-        # Sync all permissions and library access (no network calls here)
-        for user in users_to_sync:
-            self._sync_user_permissions(
-                user, plex_users_by_email[user.email], library_access
+        # Once learned, the platform ID is authoritative even if the email or
+        # display name changes. Email only bootstraps old rows without an ID.
+        profiles = list(plex_users_by_email.values())
+        remote_ids = [
+            canonical_remote_id(getattr(p, "id", None), "plex") for p in profiles
+        ]
+        if any(u.remote_user_id for u in known_users) and any(
+            value is None for value in remote_ids
+        ):
+            logging.warning(
+                "Plex user sync needs review: incomplete platform identifiers"
             )
+            return known_users
+        ids = [value for value in remote_ids if value is not None]
+        if len(ids) != len(set(ids)):
+            logging.warning(
+                "Plex user sync needs review: duplicate platform identifiers"
+            )
+            return known_users
+        by_id = {
+            value: p for value, p in zip(remote_ids, profiles, strict=True) if value
+        }
+        users_to_sync = []
+        consumed = set()
+        for user in known_users:
+            profile = (
+                by_id.get(user.remote_user_id)
+                if user.remote_user_id
+                else plex_users_by_email.get(user.email)
+            )
+            if profile is None:
+                db.session.delete(user)
+                continue
+            if id(profile) in consumed:
+                db.session.rollback()
+                logging.warning("Plex user sync needs review: duplicate local accounts")
+                return self._get_server_users()
+            consumed.add(id(profile))
+            users_to_sync.append((user, profile))
+        for profile in profiles:
+            if id(profile) in consumed:
+                continue
+            user = User(
+                email=profile.email,
+                username=getattr(profile, "title", "Unknown"),
+                token="None",  # noqa: S106 - legacy non-credential placeholder
+                code="None",
+                server_id=self.server_id,
+            )
+            db.session.add(user)
+            users_to_sync.append((user, profile))
+        for user, profile in users_to_sync:
+            bind_remote_id(
+                user, getattr(profile, "id", None), "plex", server_remote_id=machine_id
+            )
+            user.email = profile.email
+            self._sync_user_permissions(user, profile, library_access)
 
         try:
             db.session.commit()
@@ -1743,23 +1782,63 @@ def handle_oauth_token(app, token: str, code: str) -> list[int]:
         for server in servers:
             server_id = server.id
 
-            db.session.query(User).filter(
-                User.email == email, User.server_id == server_id
-            ).delete(synchronize_session=False)
-            db.session.commit()
+            from app.services.identity_linking import (
+                IdentityLinkConflict,
+                attach_invitation_user,
+                bind_remote_id,
+                canonical_remote_id,
+            )
 
+            remote_id = canonical_remote_id(getattr(account, "id", None), "plex")
+            if remote_id is None:
+                raise IdentityLinkConflict(
+                    "Plex did not return a valid account identifier."
+                )
+            candidates = (
+                User.query.filter_by(server_id=server_id)
+                .filter((User.remote_user_id == remote_id) | (User.email == email))
+                .all()
+            )
+            if len(candidates) > 1 or (
+                candidates and candidates[0].remote_user_id not in (None, remote_id)
+            ):
+                raise IdentityLinkConflict(
+                    "The Plex account needs administrator review."
+                )
             expires = calculate_user_expiry(inv, server_id) if inv else None
-
             client = PlexClient(media_server=server)
-            new_user = client._create_user_with_identity_linking(
-                {
-                    "token": token,
-                    "email": email,
-                    "username": account.username,
-                    "code": code,
-                    "expires": expires,
-                    "server_id": server_id,
-                }
+            if candidates:
+                new_user = candidates[0]
+                if inv:
+                    attach_invitation_user(new_user, inv)
+                bind_remote_id(
+                    new_user,
+                    remote_id,
+                    "plex",
+                    server_remote_id=client.server.machineIdentifier,
+                )
+                new_user.token = token
+                new_user.email = email
+                new_user.username = account.username
+                new_user.code = code
+                new_user.expires = expires
+            else:
+                new_user = client._create_user_with_identity_linking(
+                    {
+                        "token": token,
+                        "remote_user_id": remote_id,
+                        "email": email,
+                        "username": account.username,
+                        "code": code,
+                        "expires": expires,
+                        "server_id": server_id,
+                    }
+                )
+            bind_remote_id(
+                new_user,
+                remote_id,
+                "plex",
+                server_remote_id=client.server.machineIdentifier,
             )
             db.session.commit()
             created_user_ids.append(new_user.id)

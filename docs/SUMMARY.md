@@ -11,6 +11,8 @@
 
 ## Using Wizarr
 
+* [Local people and native watch-history migration](using-wizarr/native-migration.md)
+
 * [Single-Sign-On (SSO)](using-wizarr/single-sign-on-sso.md)
 * [Discord Integration](using-wizarr/discord-integration.md)
 * [Customise The Wizard](using-wizarr/customise-steps.md)

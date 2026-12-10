@@ -1,0 +1,488 @@
+"""Previewed, one-way watched-state copies. No authentication or WatchState dependency."""
+
+import hashlib
+import json
+import uuid
+from contextlib import ExitStack, suppress
+from datetime import timedelta
+
+from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
+
+from app.extensions import db
+from app.models import WatchStateLink
+from app.native_models import NativeMigrationItem, NativeMigrationJob, utcnow
+from app.services.identity_linking import canonical_remote_id
+from app.services.native_matching import fingerprint, plan, protected
+from app.services.native_media_state import NativeStateError, open_account
+from app.services.watchstate import ACTIVE as WATCHSTATE_ACTIVE
+
+ACTIVE = ("preparing", "queued", "applying")
+EXPLICIT = ("manual", "invitation")
+LABELS = {
+    "pending": "Ready to copy",
+    "verified": "Updated and verified",
+    "already": "Already watched",
+    "unmatched": "No exact media match",
+    "ambiguous": "Ambiguous match",
+    "unsupported": "Edition or version needs review",
+    "progress": "Playback progress preserved",
+    "stale": "Changed since preview",
+    "failed": "Could not check item",
+    "writing": "Checking interrupted update",
+    "uncertain": "Update needs verification",
+}
+
+
+def pair(source, target):
+    if not source or not target or not source.server or not target.server:
+        raise ValueError("Both server accounts must still exist.")
+    if source.server.server_type != "plex" or target.server.server_type not in (
+        "emby",
+        "jellyfin",
+    ):
+        raise ValueError("Choose a Plex source and an Emby or Jellyfin target.")
+    if source.is_disabled or target.is_disabled:
+        raise ValueError("Enable both server accounts before preparing a migration.")
+    if (
+        not source.identity_id
+        or source.identity_id != target.identity_id
+        or any(u.identity_link_source not in EXPLICIT for u in (source, target))
+    ):
+        raise ValueError(
+            "Confirm these accounts belong to the same person before preparing a migration."
+        )
+
+
+def competing_sync(source, target):
+    # Never silently disable an existing external writer. Manual configurations
+    # outside Wizarr also require the administrator's acknowledgement in the UI.
+    rows = WatchStateLink.query.filter(
+        or_(
+            WatchStateLink.plex_user_id == source.id,
+            WatchStateLink.emby_user_id == target.id,
+        )
+    ).all()
+    if any(
+        row.mode == "two_way"
+        or row.state in WATCHSTATE_ACTIVE
+        or row.original_flags
+        or row.phase in ("import", "export", "uncertain")
+        for row in rows
+    ):
+        raise ValueError(
+            "Pause the existing WatchState sync for these accounts before using native migration."
+        )
+
+
+def _open(stack, user):
+    adapter = open_account(user)
+    stack.callback(adapter.close)
+    ref = adapter.ref
+    if (
+        not isinstance(ref, dict)
+        or set(ref) != {"server_id", "user_id"}
+        or any(not isinstance(v, str) or not v for v in ref.values())
+    ):
+        raise ValueError("The exact server account could not be verified.")
+    if user.remote_server_id and user.remote_server_id != ref["server_id"]:
+        raise ValueError(
+            "This account belongs to a different server installation. Refresh and review its binding."
+        )
+    return adapter
+
+
+def _configuration(user):
+    return hashlib.sha256(
+        json.dumps(
+            [user.server_id, user.server.server_type, user.server.url],
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+
+
+def queue_preview(source, target):
+    pair(source, target)
+    competing_sync(source, target)
+    with ExitStack() as stack:
+        src = _open(stack, source)
+        dst = _open(stack, target)
+        key = hashlib.sha256(json.dumps(dst.ref, sort_keys=True).encode()).hexdigest()
+        current = NativeMigrationJob.query.filter_by(active_key=key).first()
+        if current:
+            if (
+                current.source_user_id != source.id
+                or current.target_user_id != target.id
+            ):
+                raise ValueError(
+                    "This target account already has an unfinished migration. Review that job first."
+                )
+            return current
+        # An explicit admin association and exact account probe authorize the
+        # first immutable server binding for older Emby/Jellyfin accounts.
+        source.remote_server_id = src.ref["server_id"]
+        target.remote_server_id = dst.ref["server_id"]
+        job = NativeMigrationJob(
+            source_user_id=source.id,
+            target_user_id=target.id,
+            identity_id=source.identity_id,
+            source_ref=dict(src.ref),
+            target_ref=dict(dst.ref),
+            source_config=_configuration(source),
+            target_config=_configuration(target),
+            active_key=key,
+            state="preparing",
+            message="Reading both libraries to prepare a preview. No watched states have been changed.",
+        )
+        db.session.add(job)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            raise ValueError(
+                "A migration for this target account was just started. Reload the page."
+            ) from None
+        return job
+
+
+def approve(job):
+    pair(job.source_user, job.target_user)
+    competing_sync(job.source_user, job.target_user)
+    if (
+        job.state != "preview"
+        or not job.preview_at
+        or utcnow() - job.preview_at > timedelta(hours=24)
+    ):
+        raise ValueError("Prepare a fresh preview before copying watched states.")
+    changed = NativeMigrationJob.query.filter_by(id=job.id, state="preview").update(
+        {
+            "state": "queued",
+            "message": "Copy queued. Each change will be checked against the preview.",
+            "updated_at": utcnow(),
+        }
+    )
+    db.session.commit()
+    if changed != 1:
+        raise ValueError("This preview has changed. Reload its current status.")
+
+
+def discard(job):
+    if job.state not in ("preview", "blocked", "review") or job.lease:
+        raise ValueError("Wait for this migration to stop before closing its preview.")
+    if NativeMigrationItem.query.filter(
+        NativeMigrationItem.job_id == job.id,
+        NativeMigrationItem.state.in_(("writing", "uncertain")),
+    ).count():
+        raise ValueError(
+            "An uncertain write must be verified before this target can be released."
+        )
+    NativeMigrationJob.query.filter(
+        NativeMigrationJob.id == job.id,
+        NativeMigrationJob.state == job.state,
+        NativeMigrationJob.lease.is_(None),
+    ).update({"state": "discarded", "active_key": None, "updated_at": utcnow()})
+    db.session.commit()
+
+
+def recheck(job):
+    """Only verify uncertain writes; never retry a remote mutation here."""
+    if job.state != "review":
+        raise ValueError("Only a result needing review can be checked again.")
+    changed = NativeMigrationJob.query.filter_by(id=job.id, state="review").update(
+        {"state": "rechecking", "recheck_cursor": 0, "updated_at": utcnow()}
+    )
+    db.session.commit()
+    if not changed:
+        raise ValueError("This job changed. Reload the page.")
+
+
+def _own(job, token):
+    db.session.expire_all()
+    current = db.session.get(NativeMigrationJob, job.id)
+    if (
+        current.lease != token
+        or not current.lease_until
+        or current.lease_until <= utcnow()
+    ):
+        raise ValueError(
+            "The job lease expired. Saved write intentions will be checked before any further changes."
+        )
+    pair(current.source_user, current.target_user)
+    if current.source_user.identity_id != current.identity_id:
+        raise ValueError("The person association changed. Review this migration.")
+    for user, ref, config_hash in (
+        (current.source_user, current.source_ref, current.source_config),
+        (current.target_user, current.target_ref, current.target_config),
+    ):
+        remote_id = user.remote_user_id or (
+            user.token if user.server.server_type != "plex" else None
+        )
+        if (
+            canonical_remote_id(remote_id, user.server.server_type) != ref["user_id"]
+            or user.remote_server_id != ref["server_id"]
+            or _configuration(user) != config_hash
+        ):
+            raise ValueError(
+                "An account binding or server connection changed. Review this migration."
+            )
+    competing_sync(current.source_user, current.target_user)
+
+
+def _lease_guard(job_id, token):
+    return db.exists().where(
+        NativeMigrationJob.id == job_id,
+        NativeMigrationJob.lease == token,
+        NativeMigrationJob.lease_until > utcnow(),
+    )
+
+
+def _item_done(job, item, token, state, message=None):
+    _own(job, token)
+    changed = NativeMigrationItem.query.filter(
+        NativeMigrationItem.id == item.id,
+        NativeMigrationItem.job_id == job.id,
+        _lease_guard(job.id, token),
+    ).update({"state": state, "message": message}, synchronize_session=False)
+    db.session.commit()
+    if changed != 1:
+        raise ValueError("The job lease changed. Reload its saved result.")
+    db.session.refresh(item)
+
+
+def _reconcile(job, item, dst, token):
+    try:
+        current = dst.item_state(item.target_id)
+    except (NativeStateError, ValueError):
+        _item_done(
+            job,
+            item,
+            token,
+            "uncertain",
+            "Could not read the saved update's result. No second write was attempted.",
+        )
+        return
+    if fingerprint(current) == item.target_fingerprint and current["watched"]:
+        _item_done(job, item, token, "verified")
+    else:
+        _item_done(
+            job,
+            item,
+            token,
+            "uncertain",
+            "The saved update could not be confirmed. No second write was attempted.",
+        )
+
+
+def _apply_item(job, item, src, dst, token):
+    _own(job, token)
+    if item.state in ("writing", "uncertain"):
+        _reconcile(job, item, dst, token)
+        return
+    try:
+        source = src.item_state(item.source_id)
+        target = dst.item_state(item.target_id)
+        if (
+            fingerprint(source) != item.source_fingerprint
+            or fingerprint(target) != item.target_fingerprint
+            or not source["watched"]
+        ):
+            _item_done(job, item, token, "stale")
+            return
+        if protected(source) or protected(target):
+            _item_done(job, item, token, "unsupported")
+            return
+        if target["watched"]:
+            _item_done(job, item, token, "already")
+            return
+        if target.get("progress_ms", 0) or target.get("playing"):
+            _item_done(job, item, token, "progress")
+            return
+    except (NativeStateError, ValueError):
+        _item_done(
+            job,
+            item,
+            token,
+            "failed",
+            "The item could not be checked. No update was sent.",
+        )
+        return
+    _own(job, token)
+    # Commit intent BEFORE POST. Reclaimed jobs only reconcile this state.
+    _item_done(job, item, token, "writing")
+    with suppress(NativeStateError, ValueError):
+        dst.mark_watched(item.target_id)
+    _reconcile(job, item, dst, token)
+
+
+def process_job(job_id):
+    token = uuid.uuid4().hex
+    now = utcnow()
+    changed = NativeMigrationJob.query.filter(
+        NativeMigrationJob.id == job_id,
+        NativeMigrationJob.state.in_((*ACTIVE, "rechecking")),
+        or_(
+            NativeMigrationJob.lease_until.is_(None),
+            NativeMigrationJob.lease_until < now,
+        ),
+    ).update(
+        {"lease": token, "lease_until": now + timedelta(minutes=10)},
+        synchronize_session=False,
+    )
+    db.session.commit()
+    if not changed:
+        return
+    job = db.session.get(NativeMigrationJob, job_id)
+    try:
+        _own(job, token)
+        with ExitStack() as stack:
+            src = _open(stack, job.source_user)
+            dst = _open(stack, job.target_user)
+            if src.ref != job.source_ref or dst.ref != job.target_ref:
+                raise ValueError(
+                    "A server or account ID changed. No further updates will be sent."
+                )
+            if job.state == "preparing":
+                entries = plan(src.snapshot(), dst.snapshot())
+                _own(job, token)
+                NativeMigrationItem.query.filter_by(job_id=job.id).delete()
+                db.session.add_all(
+                    NativeMigrationItem(job_id=job.id, **entry) for entry in entries
+                )
+                job.state = "preview"
+                job.preview_at = utcnow()
+                job.message = (
+                    "Preview ready. Review the results before copying watched states."
+                )
+            else:
+                checking = job.state == "rechecking"
+                _own(job, token)
+                changed = NativeMigrationJob.query.filter(
+                    NativeMigrationJob.id == job.id,
+                    NativeMigrationJob.lease == token,
+                    NativeMigrationJob.lease_until > utcnow(),
+                ).update(
+                    {"state": "rechecking" if checking else "applying"},
+                    synchronize_session=False,
+                )
+                db.session.commit()
+                if not changed:
+                    raise ValueError("The job lease changed.")
+                db.session.refresh(job)
+                states = (
+                    ("writing", "uncertain") if checking else ("pending", "writing")
+                )
+                items_query = NativeMigrationItem.query.filter(
+                    NativeMigrationItem.job_id == job.id,
+                    NativeMigrationItem.state.in_(states),
+                ).order_by(NativeMigrationItem.id)
+                if checking:
+                    items_query = items_query.filter(
+                        NativeMigrationItem.id > job.recheck_cursor
+                    )
+                items = items_query.limit(10).all()
+                for item in items:
+                    _apply_item(job, item, src, dst, token)
+                    if checking:
+                        _own(job, token)
+                        advanced = NativeMigrationJob.query.filter(
+                            NativeMigrationJob.id == job.id,
+                            NativeMigrationJob.lease == token,
+                            NativeMigrationJob.lease_until > utcnow(),
+                        ).update({"recheck_cursor": item.id}, synchronize_session=False)
+                        if not advanced:
+                            raise ValueError("The job lease changed.")
+                        db.session.commit()
+                        db.session.refresh(job)
+                recheck_remaining = (
+                    checking
+                    and NativeMigrationItem.query.filter(
+                        NativeMigrationItem.job_id == job.id,
+                        NativeMigrationItem.state.in_(("writing", "uncertain")),
+                        NativeMigrationItem.id > job.recheck_cursor,
+                    ).count()
+                )
+                remaining = NativeMigrationItem.query.filter_by(
+                    job_id=job.id, state="pending"
+                ).count()
+                unsettled = NativeMigrationItem.query.filter(
+                    NativeMigrationItem.job_id == job.id,
+                    NativeMigrationItem.state.in_(
+                        ("writing", "uncertain", "failed", "stale")
+                    ),
+                ).count()
+                if not recheck_remaining and (checking or not remaining):
+                    job.state = "review" if unsettled or remaining else "completed"
+                    job.message = (
+                        "Some items need review. No uncertain update will be sent again automatically."
+                        if job.state == "review"
+                        else "Migration finished. Updated items were read back from the target account."
+                    )
+                    if job.state == "completed":
+                        job.active_key = None
+            final = {
+                key: getattr(job, key)
+                for key in ("state", "preview_at", "message", "active_key")
+            }
+            _own(job, token)
+            # ORM finalization follows an atomic fenced update in the same
+            # transaction, preventing a lease claimant from interleaving.
+            fenced = NativeMigrationJob.query.filter(
+                NativeMigrationJob.id == job.id,
+                NativeMigrationJob.lease == token,
+                NativeMigrationJob.lease_until > utcnow(),
+            ).update({**final, "updated_at": utcnow()}, synchronize_session=False)
+            if not fenced:
+                raise ValueError("The job lease changed.")
+            db.session.commit()
+    except Exception:
+        # Exceptions may contain credentials or third-party response data.
+        db.session.rollback()
+        job = db.session.get(NativeMigrationJob, job_id)
+        if job:
+            state = "blocked" if job.state == "preparing" else "review"
+            values = {
+                "state": state,
+                "message": "Could not verify the accounts or read the servers. Check their connections and person links. Saved write intentions will not be repeated.",
+                "updated_at": utcnow(),
+            }
+            if state == "blocked":
+                values["active_key"] = None
+            NativeMigrationJob.query.filter(
+                NativeMigrationJob.id == job_id,
+                NativeMigrationJob.lease == token,
+                NativeMigrationJob.lease_until > utcnow(),
+            ).update(values, synchronize_session=False)
+            db.session.commit()
+    finally:
+        NativeMigrationJob.query.filter_by(id=job_id, lease=token).update(
+            {"lease": None, "lease_until": None}, synchronize_session=False
+        )
+        db.session.commit()
+
+
+def process_pending(app):
+    with app.app_context():
+        try:
+            ids = [
+                row.id
+                for row in NativeMigrationJob.query.filter(
+                    NativeMigrationJob.state.in_((*ACTIVE, "rechecking"))
+                )
+                .order_by(NativeMigrationJob.id)
+                .limit(2)
+                .all()
+            ]
+            for job_id in ids:
+                process_job(job_id)
+        finally:
+            db.session.remove()
+
+
+def summary(job):
+    counts = dict(
+        db.session.query(NativeMigrationItem.state, func.count(NativeMigrationItem.id))
+        .filter(NativeMigrationItem.job_id == job.id)
+        .group_by(NativeMigrationItem.state)
+        .all()
+    )
+    return {key: counts.get(key, 0) for key in LABELS}

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.models import Invitation, MediaServer, Settings, User, WatchStateLink
+from app.models import Identity, Invitation, MediaServer, Settings, User, WatchStateLink
 from app.services import watchstate as service
 from app.services.watchstate_client import WatchStateError
 from app.services.watchstate_identity import BackendAccount
@@ -607,14 +607,13 @@ def test_invite_snapshot_preserves_mode_and_does_not_enable_old_invites(pair):
     )
 
 
-@pytest.mark.parametrize(
-    "extra", [{"recipient_email": "someoneelse@example.com"}, {"unlimited": "on"}]
-)
-def test_auto_matching_rejects_unlimited_or_changed_recipient_invites(pair, extra):
+def test_auto_matching_rejects_unlimited_invites(pair):
     source, destination, _fake = pair
     with pytest.raises(ValueError, match="single-use"):
         service.snapshot_invitation(
-            {"recipient_email": source.email, **extra}, source.id, [destination.server]
+            {"recipient_email": source.email, "unlimited": "on"},
+            source.id,
+            [destination.server],
         )
 
 
@@ -1321,3 +1320,223 @@ def test_export_worker_persists_confirmed_operations_and_never_hides_failure(
     service.process_pending(app)
     assert refreshed(session, link).result_details == saved
     assert len(fake.jobs) == 2
+
+
+@pytest.mark.parametrize("source_email", ["family@example.com", None])
+def test_new_invite_snapshot_uses_selected_person_not_email_equality(
+    pair, source_email
+):
+    source, destination, _fake = pair
+    source.email = source_email
+    fields = service.snapshot_invitation(
+        {"recipient_email": "separate-account@example.com"},
+        source.id,
+        [destination.server],
+    )
+    assert fields["watchstate_mode"] == "map"
+    assert fields["watchstate_source_email"] == source_email
+
+
+@pytest.mark.parametrize("mode,action", [("map", "create"), ("two_way", "two_way")])
+def test_new_invitation_provenance_matches_exact_accounts_with_different_emails(
+    session, pair, mode, action
+):
+    from app.services.identity_linking import attach_invitation_user
+
+    source, destination, fake = pair
+    destination.email = "separate-account@example.com"
+    invitation = Invitation(
+        code="EXPLICIT-PERSON",
+        source_user_id=source.id,
+        watchstate_mode=mode,
+        watchstate_source_email=source.email,
+        used=True,
+    )
+    invitation.servers = [destination.server]
+    invitation.users = [destination]
+    session.add(invitation)
+    session.flush()
+    attach_invitation_user(destination, invitation)
+    session.commit()
+    # Contact details can change after a durable, explicit person association.
+    source.email = "changed-contact@example.com"
+    session.commit()
+    service.discover_invites()
+    service.discover_invites()
+    link = WatchStateLink.query.one()
+    assert link.state == "queued" and link.action == action
+    assert link.plex_user_id == source.id and link.emby_user_id == destination.id
+    assert fake.jobs == [] and fake.writes == []
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "different_identity",
+        "missing_source_provenance",
+        "missing_destination_provenance",
+        "untrusted_provenance",
+    ],
+)
+def test_explicit_invite_does_not_fall_back_to_email_when_provenance_conflicts(
+    session, pair, problem
+):
+    source, destination, fake = pair
+    identity = Identity(primary_username="Synthetic Person")
+    session.add(identity)
+    source.identity = identity
+    destination.identity = identity
+    source.identity_link_source = "invitation"
+    destination.identity_link_source = "invitation"
+    if problem == "different_identity":
+        destination.identity = Identity(primary_username="Another Person")
+    elif problem == "missing_source_provenance":
+        source.identity_link_source = None
+    elif problem == "missing_destination_provenance":
+        destination.identity_link_source = None
+    else:
+        destination.identity_link_source = "email"
+    invitation = Invitation(
+        code="CONFLICT-PERSON",
+        source_user_id=source.id,
+        watchstate_mode="two_way",
+        watchstate_source_email=source.email,
+        used=True,
+    )
+    invitation.servers = [destination.server]
+    invitation.users = [destination]
+    session.add(invitation)
+    session.commit()
+    service.discover_invites()
+    link = WatchStateLink.query.one()
+    assert link.state == "review"
+    assert fake.jobs == [] and fake.writes == []
+
+
+def _hold_native_migration(session, source, destination):
+    from app.native_models import NativeMigrationJob
+
+    job = NativeMigrationJob(
+        source_user_id=source.id,
+        target_user_id=destination.id,
+        identity_id=1,
+        source_ref={"server_id": "plex-uuid", "user_id": "42"},
+        target_ref={"server_id": "emby-uuid", "user_id": "exact-emby-id"},
+        source_config="synthetic",
+        target_config="synthetic",
+        active_key="synthetic-target",
+        state="preview",
+    )
+    session.add(job)
+    session.commit()
+    return job
+
+
+@pytest.mark.parametrize("action", ["create", "copy", "two_way"])
+def test_watchstate_mutations_refuse_active_native_migration(session, pair, action):
+    source, destination, fake = pair
+    _hold_native_migration(session, source, destination)
+    with pytest.raises(service.NativeMigrationConflict, match="native watched-state"):
+        service.queue_pair(source, destination, action)
+    assert WatchStateLink.query.count() == 0
+    assert fake.jobs == [] and fake.writes == [] and fake.patch_calls == []
+
+
+@pytest.mark.parametrize("action", ["inspect", "pause"])
+def test_native_migration_still_allows_watchstate_inspection_and_pause(
+    app, session, pair, action
+):
+    source, destination, fake = pair
+    _hold_native_migration(session, source, destination)
+    link = service.queue_pair(source, destination, action)
+    service.process_pending(app)
+    assert refreshed(session, link).state == "ready"
+    assert fake.jobs == []
+    assert all(call[2:] == (False, False) for call in fake.patch_calls)
+
+
+def test_watchstate_worker_rechecks_native_lock_before_remote_mutation(
+    app, session, pair
+):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "copy")
+    _hold_native_migration(session, source, destination)
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "review"
+    assert "native watched-state" in link.message
+    assert fake.jobs == [] and fake.writes == [] and fake.patch_calls == []
+
+
+def test_import_completion_cannot_enable_or_start_export_during_native_migration(
+    app, session, pair
+):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "two_way")
+    service.process_pending(app)
+    assert refreshed(session, link).state == "importing"
+    prior_writes = len(fake.patch_calls)
+    _hold_native_migration(session, source, destination)
+    fake.complete()
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "review" and link.phase == "import"
+    assert link.original_flags is not None
+    assert len(fake.jobs) == 1 and len(fake.patch_calls) == prior_writes
+
+
+def test_native_lock_release_allows_watchstate_queue_again(session, pair):
+    source, destination, _fake = pair
+    job = _hold_native_migration(session, source, destination)
+    job.active_key = None
+    session.commit()
+    assert service.queue_pair(source, destination, "copy").state == "queued"
+
+
+def test_watchstate_queue_rechecks_native_lock_in_atomic_update(
+    session, pair, monkeypatch
+):
+    source, destination, fake = pair
+    original = service._native_lock
+    calls = 0
+
+    def native_lock(plex_id, emby_id):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            # Another transaction claimed this pair after the initial check.
+            _hold_native_migration(session, source, destination)
+        return original(plex_id, emby_id)
+
+    monkeypatch.setattr(service, "_native_lock", native_lock)
+    with pytest.raises(service.NativeMigrationConflict):
+        service.queue_pair(source, destination, "copy")
+    assert WatchStateLink.query.one().state == "ready"
+    assert fake.jobs == [] and fake.writes == [] and fake.patch_calls == []
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_native_lock_preserves_enabled_restore_flags_but_allows_safe_cleanup(
+    app, session, pair, enabled
+):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "inspect")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    flags = {
+        link.plex_backend: {"import": enabled, "export": False},
+        link.emby_backend: {"import": False, "export": False},
+    }
+    link.original_flags = flags
+    session.commit()
+    _hold_native_migration(session, source, destination)
+    if enabled:
+        with pytest.raises(service.NativeMigrationConflict):
+            service._restore(fake, link)
+        assert link.original_flags == flags
+        assert fake.patch_calls == []
+    else:
+        service._restore(fake, link)
+        assert link.original_flags is None
+        assert len(fake.patch_calls) == 2
+        assert all(call[2:] == (False, False) for call in fake.patch_calls)

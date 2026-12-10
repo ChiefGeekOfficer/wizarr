@@ -119,9 +119,8 @@ def test_renaming_reuses_the_existing_identity(admin_client, app, server):
         assert _load(Identity, identity_id).nickname == "Pat"
 
 
-def test_auto_link_keeps_a_named_identity(app, server):
-    """A second account with the same email joins the named person, whichever
-    account the database returns first."""
+def test_auto_link_keeps_a_named_identity_without_absorbing_email_matches(app, server):
+    """Email refresh preserves a named person without assuming account ownership."""
     with app.app_context():
         unnamed = _user(server, "second", "pat@example.com")
         named_account = _user(server, "first", "pat@example.com")
@@ -133,5 +132,6 @@ def test_auto_link_keeps_a_named_identity(app, server):
 
         _auto_link_identities()
 
-        assert _load(User, unnamed.id).identity_id == named_id
+        assert _load(User, unnamed.id).identity_id is None
+        assert _load(User, named_account.id).identity_id == named_id
         assert _load(Identity, named_id).nickname == "Pat"

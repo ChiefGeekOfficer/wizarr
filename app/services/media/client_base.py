@@ -299,6 +299,12 @@ class MediaClient(ABC):
 
         new_user = User(**user_kwargs)
         db.session.add(new_user)
+        if code:
+            from app.services.identity_linking import attach_invitation_user
+
+            invitation = Invitation.query.filter_by(code=code).first()
+            if invitation is not None:
+                attach_invitation_user(new_user, invitation)
         return new_user
 
     @abstractmethod

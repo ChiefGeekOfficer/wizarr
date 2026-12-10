@@ -799,18 +799,30 @@ def _auto_link_identities():
         if len(same) < 2:
             continue  # nothing to link
 
-        # Keep an existing Identity (it may carry a nickname) whichever
-        # account in the group holds it.
+        # Email is only a suggestion, never authority to merge established people.
+        # Keep legacy groups stable and never absorb an account into an explicit
+        # manual/invitation group during a background refresh.
+        same = [
+            u
+            for u in same
+            if u.identity_id is None or u.identity_link_source == "email"
+        ]
+        existing_ids = {u.identity_id for u in same if u.identity_id is not None}
+        if len(same) < 2 or len(existing_ids) > 1:
+            continue
         existing = next((u.identity for u in same if u.identity), None)
+        if existing and any(
+            u.identity_link_source != "email" for u in existing.accounts
+        ):
+            continue
         identity = existing or Identity(
-            primary_email=same[0].email,
-            primary_username=same[0].username,
+            primary_email=same[0].email, primary_username=same[0].username
         )
         db.session.add(identity)
         db.session.flush()
-
         for u in same:
-            u.identity_id = identity.id
+            u.identity = identity
+            u.identity_link_source = "email"
 
     db.session.commit()
 

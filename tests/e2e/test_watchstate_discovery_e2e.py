@@ -1,6 +1,7 @@
 """Browser-driven discovery and live updates without page navigation."""
 
 import copy
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -308,7 +309,32 @@ def test_expired_discovery_during_sync_checks_once_and_keeps_streaming(
     assert api.writes == api.jobs == []
 
 
-def test_delayed_fallback_cannot_replace_newer_terminal_stream_state(discovery_page):
+def test_delayed_fallback_cannot_replace_newer_terminal_stream_state(
+    discovery_page, monkeypatch
+):
+    from app.services import watchstate_events
+
+    # This test needs its second stream to connect while withholding every HTTP
+    # fallback. Other threaded test servers can still be releasing their SSE
+    # leases; unrelated capacity pressure would invalidate that precondition.
+    # Keep production capacity tests separate and capture this private pool in
+    # its release callback (patching the global pool would affect old streams).
+    slots = threading.BoundedSemaphore(2)
+
+    def acquire_test_slot():
+        if not slots.acquire(blocking=False):
+            return None
+        released = False
+
+        def release():
+            nonlocal released
+            if not released:
+                released = True
+                slots.release()
+
+        return release
+
+    monkeypatch.setattr(watchstate_events, "acquire", acquire_test_slot)
     page, base, user_id, _target_id, api = discovery_page
     attempts = []
     delayed = []

@@ -13,6 +13,7 @@ from .jellyfin.routes import jellyfin_bp
 from .kavita.routes import kavita_bp
 from .komga.routes import komga_bp
 from .media_servers.routes import media_servers_bp
+from .native_migration.routes import native_migration_bp
 from .notifications.routes import notify_bp
 from .plex.routes import plex_bp
 from .public.routes import public_bp
@@ -51,4 +52,5 @@ all_blueprints = (
     admin_accounts_bp,
     webauthn_bp,
     watchstate_bp,
+    native_migration_bp,
 )

@@ -95,7 +95,9 @@ def test_genuine_removal_still_prunes(session):
     server = _make_server(session, "plex")
     _seed(session, server, ["keep", "gone"])
 
-    with _plex_remote({"keep@example.com": Mock(title="keep")}):
+    with _plex_remote(
+        {"keep@example.com": Mock(title="keep", id=101, email="keep@example.com")}
+    ):
         _client(PlexClient, server).list_users()
 
     assert _usernames(server) == {"keep"}

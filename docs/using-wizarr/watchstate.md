@@ -117,17 +117,22 @@ The invitation form also allows an explicit choice. The selected behavior is
 saved on the invitation so later default changes do not change it.
 
 Automatic matching applies to an **existing Plex user invited to one Emby
-server**, using a single-use invitation addressed to that Plex user's saved
-email. Generic invitations, unlimited invitations, other media platforms, and
+server**, using a single-use invitation that records the selected source
+account. New invitations preserve that explicit person association even when
+the recipient uses a different email. Generic invitations, unlimited invitations, other media platforms, and
 Emby-to-Plex invitations do not automatically establish a watch-history match.
 Use the Users action for those accounts once both exist.
 
 After the local Emby account has been successfully provisioned, the background
 worker discovers its exact saved Emby user ID and queues matching. Emby Connect
 signup or PIN verification is not required for WatchState. A failed media-account
-creation does not queue synchronization. If the source or recipient email changed,
-or the accounts cannot be established unambiguously, the pair needs administrator
-review; the invitee's Emby account remains usable.
+creation does not queue synchronization. The exact provisioned account must belong
+to the explicitly selected source person. Older invitations without this saved
+provenance retain their original email checks. Missing or conflicting associations
+need administrator review; the invitee's Emby account remains usable.
+
+Native Plex → Emby/Jellyfin watched-state copying is also available separately
+without WatchState; see [native migration](native-migration.md).
 
 Existing complete WatchState mappings retain their settings during automatic
 matching, even if the new-pair default is two-way sync. Explicitly change the pair

@@ -9,6 +9,7 @@ in the Plex step and in the password step.
 import datetime
 import threading
 from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -36,12 +37,16 @@ class FakePlexAccount:
             hook()
         self.username = token.removeprefix("token-")
         self.email = f"{self.username}@example.com"
+        self.id = {"alice": 101, "bob": 102}[self.username]
 
 
 class FakePlexClient:
     def __init__(self, media_server):
         self.url = media_server.url
         self.token = media_server.api_key
+        self.server = SimpleNamespace(
+            machineIdentifier=f"synthetic-plex-{media_server.id}"
+        )
 
     def _create_user_with_identity_linking(self, user_data):
         user = User(

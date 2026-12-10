@@ -405,6 +405,10 @@ def _provision(client, invitation, attempt, password):
             local_user.code = invitation.code
             local_user.email = attempt.email
             local_user.expires = calculate_user_expiry(invitation, attempt.server_id)
+        from app.services.identity_linking import attach_invitation_user, bind_remote_id
+
+        attach_invitation_user(local_user, invitation)
+        bind_remote_id(local_user, uid, "emby")
         db.session.flush()
         attempt.user_id = local_user.id
         _save(attempt, "local_ready")

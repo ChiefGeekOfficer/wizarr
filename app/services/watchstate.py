@@ -175,6 +175,34 @@ def can_choose_plex(link):
     )
 
 
+class NativeMigrationConflict(ValueError):
+    """A native migration owns this account pair until its review is finished."""
+
+
+def _native_lock(plex_user_id, emby_user_id):
+    # Lazy model import avoids coupling the two orchestration modules.
+    from app.native_models import NativeMigrationJob
+
+    return (
+        db.session.query(NativeMigrationJob.id)
+        .filter(
+            NativeMigrationJob.active_key.is_not(None),
+            or_(
+                NativeMigrationJob.source_user_id == plex_user_id,
+                NativeMigrationJob.target_user_id == emby_user_id,
+            ),
+        )
+        .exists()
+    )
+
+
+def _assert_no_native_migration(plex_user_id, emby_user_id):
+    if db.session.query(_native_lock(plex_user_id, emby_user_id)).scalar():
+        raise NativeMigrationConflict(
+            "Finish or discard the native watched-state migration for these accounts before starting WatchState matching or sync."
+        )
+
+
 def queue_pair(source, destination, action, plex_remote_id=None, *, automatic=False):
     if not config()["enabled"]:
         raise ValueError("Enable the WatchState integration in Settings first.")
@@ -183,6 +211,8 @@ def queue_pair(source, destination, action, plex_remote_id=None, *, automatic=Fa
     plex, emby = _pair(
         source, destination, allow_disabled=action in ("pause", "inspect")
     )
+    if action in ("create", "copy", "two_way"):
+        _assert_no_native_migration(plex.id, emby.id)
     link = WatchStateLink.query.filter_by(
         plex_user_id=plex.id, emby_user_id=emby.id
     ).first()
@@ -216,9 +246,12 @@ def queue_pair(source, destination, action, plex_remote_id=None, *, automatic=Fa
             raise ValueError(
                 "This mapping already belongs to a different Plex user ID."
             )
-    changed = WatchStateLink.query.filter(
+    queued = WatchStateLink.query.filter(
         WatchStateLink.id == link.id, WatchStateLink.state.notin_(ACTIVE)
-    ).update(
+    )
+    if action in ("create", "copy", "two_way"):
+        queued = queued.filter(~_native_lock(plex.id, emby.id))
+    changed = queued.update(
         {
             "state": "queued",
             "action": action,
@@ -239,8 +272,8 @@ def queue_pair(source, destination, action, plex_remote_id=None, *, automatic=Fa
     )
     db.session.commit()
     db.session.refresh(link)
-    if not changed:
-        return link
+    if not changed and action in ("create", "copy", "two_way"):
+        _assert_no_native_migration(plex.id, emby.id)
     return link
 
 
@@ -270,15 +303,13 @@ def snapshot_invitation(form, source_user_id, servers):
     if not cfg["enabled"] or not cfg["configured"]:
         raise ValueError("Configure and enable WatchState first.")
     email = (source.email or "").strip().casefold()
-    if (
-        form.get("unlimited")
-        or not email
-        or (form.get("recipient_email") or "").strip().casefold() != email
-    ):
+    if form.get("unlimited"):
         raise ValueError(
-            "Automatic watch-history matching requires a single-use invite addressed to the Plex user's saved email. Otherwise choose Off and map the accounts from Users."
+            "Automatic watch-history matching requires a single-use invitation for this selected Plex account."
         )
-    return {"watchstate_mode": mode, "watchstate_source_email": email}
+    # The durable source account and provisioning provenance bind new invites.
+    # Keep this snapshot only for the compatibility checks on older invitations.
+    return {"watchstate_mode": mode, "watchstate_source_email": email or None}
 
 
 def discover_invites():
@@ -318,31 +349,47 @@ def discover_invites():
             }:
                 continue
             expected = inv.watchstate_source_email
+            explicit_pair = (
+                source.identity_id is not None
+                and source.identity_id == destination.identity_id
+                and source.identity_link_source in ("manual", "invitation")
+                and destination.identity_link_source in ("manual", "invitation")
+            )
+            legacy_pair = (
+                source.identity_link_source is None
+                and destination.identity_link_source is None
+                and bool(expected)
+                and (source.email or "").strip().casefold() == expected
+                and (destination.email or "").strip().casefold() == expected
+            )
             if (
-                not expected
-                or source.is_disabled
+                source.is_disabled
                 or destination.is_disabled
                 or inv.unlimited
+                or len(inv.servers) != 1
                 or len(destinations) != 1
-                or (source.email or "").strip().casefold() != expected
-                or (destination.email or "").strip().casefold() != expected
+                or not (explicit_pair or legacy_pair)
             ):
                 db.session.add(
                     WatchStateLink(
                         plex_user_id=source.id,
                         emby_user_id=destination.id,
                         state="review",
-                        message="The accepted account differs from the invitation's saved recipient. Confirm the account pair in Users before connecting watch history.",
+                        message="The accepted account could not be verified as the selected person. Confirm the account pair in Users before connecting watch history.",
                     )
                 )
                 db.session.commit()
                 continue
-            queue_pair(
-                source,
-                destination,
-                "two_way" if inv.watchstate_mode == "two_way" else "create",
-                automatic=True,
-            )
+            try:
+                queue_pair(
+                    source,
+                    destination,
+                    "two_way" if inv.watchstate_mode == "two_way" else "create",
+                    automatic=True,
+                )
+            except NativeMigrationConflict:
+                # Revisit this invitation after the native migration releases it.
+                continue
 
 
 def _save(link, state, message):
@@ -379,6 +426,8 @@ def _backends(api, link):
 def _restore(api, link):
     if not link.original_flags:
         return
+    if any(any(flags.values()) for flags in link.original_flags.values()):
+        _assert_no_native_migration(link.plex_user_id, link.emby_user_id)
     _backends(api, link)
     for name, flags in link.original_flags.items():
         api.update_sync(
@@ -452,6 +501,7 @@ def _command(link, kind, names):
 
 
 def _submit(api, link, kind, names):
+    _assert_no_native_migration(link.plex_user_id, link.emby_user_id)
     # No fallback to all users or a prefix that also matches unrelated backends.
     backends = _backends(api, link)
     for name in names:
@@ -488,6 +538,8 @@ def _submit(api, link, kind, names):
 
 
 def _begin(api, link):
+    if link.action in ("create", "copy", "two_way"):
+        _assert_no_native_migration(link.plex_user_id, link.emby_user_id)
     # A failed cleanup must not replace the original settings snapshot.
     if link.original_flags:
         _restore(api, link)
@@ -565,6 +617,7 @@ def _begin(api, link):
 
 
 def _prepare_import(api, link):
+    _assert_no_native_migration(link.plex_user_id, link.emby_user_id)
     _backends(api, link)
     if link.action == "two_way":
         # Import both histories before enabling exports. Normal WatchState
@@ -884,6 +937,7 @@ def _poll(api, link):
         )
         raise ValueError(stage + reason)
     if link.phase == "import":
+        _assert_no_native_migration(link.plex_user_id, link.emby_user_id)
         if link.action == "two_way":
             _backends(api, link)
             for name in (link.plex_backend, link.emby_backend):
@@ -1093,6 +1147,9 @@ def process_pending(app):
                 _step(api, link)
             except Exception as exc:
                 db.session.rollback()
+                if isinstance(exc, NativeMigrationConflict):
+                    _save(link, "review", str(exc))
+                    continue
                 if link.state in ("recovering", "abandoning"):
                     link.phase = "uncertain"
                     _save(

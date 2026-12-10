@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Copy watch history") }}{% endblock %}
+{% block main %}
+  <main class="mx-auto max-w-5xl space-y-6 p-4 sm:p-6">
+    <a href="{{ url_for('admin.users') }}" class="text-primary">← {{ _("Users") }}</a>
+    <h1 class="text-3xl font-bold dark:text-white">{{ _("Copy watch history") }}</h1>
+    <p class="text-gray-600 dark:text-gray-300">{{ _("Copy watched movies and episodes from Plex to Emby or Jellyfin. Preview first, then choose when to apply. No WatchState installation is needed.") }}</p>
+    <p class="text-sm text-gray-500 dark:text-gray-400">{{ _("Wizarr only manages this migration. People sign in directly to their media servers and can keep using them when Wizarr is offline.") }}</p>
+    {% if error %}<p role="alert"
+   class="rounded-xl border border-red-300 bg-red-50 p-4 text-red-800">{{ error }}</p>{% endif %}
+    {% if jobs %}<details><summary class="cursor-pointer font-medium dark:text-white">{{ _("Prepare another migration") }}</summary>{% endif %}
+    <section class="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
+      <h2 class="mb-4 text-xl font-semibold dark:text-white">{{ user.username }} · {{ user.server.name }}</h2>
+      {% if candidates %}
+        <form method="post" class="space-y-4">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label for="target_id"
+                 class="block font-medium dark:text-white">{{ _("This person's account on the other server") }}</label>
+          <select id="target_id"
+                  name="target_id"
+                  required
+                  class="w-full rounded-lg border-gray-300 dark:bg-gray-700 dark:text-white">
+            <option value="">{{ _("Choose an account") }}</option>
+            {% for candidate in candidates %}<option value="{{ candidate.id }}">{{ candidate.username }} · {{ candidate.server.name }}{% if candidate.identity_id and candidate.identity_id == user.identity_id %} — {{ _("same Wizarr person") }}{% endif %}</option>{% endfor %}
+          </select>
+          <label class="flex items-start gap-3 text-sm dark:text-gray-200">
+            <input type="checkbox" name="same_person" value="yes" required class="mt-1">{{ _("These accounts belong to the same person. Save that association in Wizarr, even if their email addresses differ.") }}
+          </label>
+          <button name="action"
+                  value="preview"
+                  class="rounded-xl bg-primary px-5 py-3 font-semibold text-white">{{ _("Prepare preview") }}</button>
+          <p class="text-sm text-gray-500">{{ _("This step reads the libraries; it does not change watched states. Existing linked account groups are kept together.") }}</p>
+        </form>
+{% else %}<p class="dark:text-gray-300">{{ _("Add or refresh the person's Plex and Emby/Jellyfin accounts in Users first.") }}</p>{% endif %}
+  </section>
+  {% if jobs %}</details>{% endif %}
+  <div id="native-results"
+       data-status-url="{{ url_for('native_migration.status', db_id=user.id) }}"
+       data-events-url="{{ url_for('native_migration.events', db_id=user.id) }}">
+    {% include "native_migration/_results.html" %}
+  </div>
+  </main>
+  <script src="{{ url_for('static', filename='js/native-migration.js') }}"
+          defer></script>
+{% endblock %}

@@ -1,9 +1,11 @@
-from app.extensions import db
+from types import SimpleNamespace
+
 from app.models import Invitation, MediaServer, User, invitation_servers
 from app.services.media import plex as plex_service
 
 
 class FakePlexAccount:
+    id = 42
     email = "viewer@example.com"
     username = "viewer"
 
@@ -16,19 +18,12 @@ class FakePlexClient:
         self.media_server = media_server
         self.url = media_server.url
         self.token = media_server.api_key
+        self.server = SimpleNamespace(machineIdentifier=f"server-{media_server.id}")
 
     def _create_user_with_identity_linking(self, user_data):
-        user = User(
-            token=user_data["token"],
-            username=user_data["username"],
-            email=user_data["email"],
-            code=user_data["code"],
-            server_id=user_data["server_id"],
-            expires=user_data["expires"],
-        )
-        db.session.add(user)
-        db.session.flush()
-        return user
+        from app.services.media.client_base import MediaClient
+
+        return MediaClient._create_user_with_identity_linking(self, user_data)
 
 
 class ImmediateThread:
@@ -82,6 +77,9 @@ def test_plex_oauth_invites_every_plex_server_on_multi_server_invite(
     users = User.query.filter_by(email="viewer@example.com").all()
     assert {user.server_id for user in users} == {plex_primary.id, plex_secondary.id}
     assert invited_server_ids == [plex_primary.id, plex_secondary.id]
+    assert len({user.identity_id for user in users}) == 1
+    assert all(user.identity_link_source == "invitation" for user in users)
+    assert all(user.remote_user_id == "42" for user in users)
 
     usage_rows = session.execute(
         invitation_servers.select().where(

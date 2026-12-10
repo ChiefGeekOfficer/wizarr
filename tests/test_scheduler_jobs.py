@@ -37,6 +37,7 @@ def test_all_maintenance_jobs_are_registered(app, session):
         "sync_ldap_users",
         "sqlite_optimize",
         "watchstate_pending",
+        "native_migration_pending",
     }
     for job in jobs.values():
         assert job["max_instances"] == 1
@@ -58,6 +59,10 @@ def test_jobs_have_sensible_first_run_times(app):
     # The startup thread runs the first optimize, so the job waits one day.
     assert "next_run_time" not in jobs["sqlite_optimize"]
     assert jobs["sqlite_optimize"]["hours"] == 24
+    assert jobs["native_migration_pending"]["seconds"] == 15
+    assert jobs["native_migration_pending"]["next_run_time"] == now + timedelta(
+        seconds=25
+    )
     assert jobs["watchstate_pending"]["seconds"] == 15
     assert jobs["watchstate_pending"]["next_run_time"] == now + timedelta(seconds=20)
 

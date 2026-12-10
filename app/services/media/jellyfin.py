@@ -492,6 +492,12 @@ class JellyfinClient(RestApiMixin):
         if self._skip_prune_on_empty_remote(not jf_users_by_id, known_users):
             return known_users
 
+        if len({u.token for u in known_users}) != len(known_users):
+            logging.warning(
+                "Media user sync needs review: duplicate local account identifiers"
+            )
+            return known_users
+
         # Read the library rows one time for all users.
         library_names_by_id = self._library_names_by_external_id()
 
@@ -517,8 +523,16 @@ class JellyfinClient(RestApiMixin):
                 db.session.add(new_user)
                 synced_users.append(new_user)
 
+        from app.services.identity_linking import bind_remote_id
+
         # Sync all permissions and library access
         for user in synced_users:
+            bind_remote_id(
+                user,
+                jf_users_by_id[user.token]["Id"],
+                "jellyfin",
+                check_duplicates=False,
+            )
             self._sync_user_permissions(
                 user, jf_users_by_id[user.token], library_names_by_id
             )
@@ -682,11 +696,14 @@ class JellyfinClient(RestApiMixin):
                 else None
             )
 
+            from app.services.identity_linking import canonical_remote_id
+
             self._create_user_with_identity_linking(
                 {
                     "username": username,
                     "email": email,
                     "token": user_id,
+                    "remote_user_id": canonical_remote_id(user_id, "jellyfin"),
                     "code": code,
                     "expires": expires,
                     "server_id": server_id,

@@ -1,0 +1,546 @@
+"""Native migration checkpoints with isolated, exact-account fake adapters."""
+
+import copy
+from datetime import timedelta
+
+import pytest
+
+from app.extensions import db
+from app.models import Identity, MediaServer, User, WatchStateLink
+from app.native_models import NativeMigrationItem, NativeMigrationJob, utcnow
+from app.services import native_migration as service
+from app.services.native_media_state import NativeStateError
+from tests.test_native_matching import media
+
+
+class FakeAccount:
+    def __init__(self, store, role):
+        self.store, self.role = store, role
+        self.ref = copy.deepcopy(store[role + "_ref"])
+
+    def close(self):
+        self.store["closed"].append(self.role)
+
+    def snapshot(self):
+        self.store["reads"].append((self.role, "snapshot"))
+        return copy.deepcopy(list(self.store[self.role].values()))
+
+    def item_state(self, item_id):
+        self.store["reads"].append((self.role, item_id))
+        hook = self.store.get("read_hook")
+        if hook:
+            hook(self.role, item_id)
+        if item_id not in self.store[self.role]:
+            raise NativeStateError("Item not available")
+        return copy.deepcopy(self.store[self.role][item_id])
+
+    def mark_watched(self, item_id):
+        assert self.role == "target", "Plex must remain read only"
+        checkpoint = NativeMigrationItem.query.filter_by(target_id=item_id).one()
+        assert checkpoint.state == "writing", "A durable intention must precede POST"
+        self.store["writes"].append(item_id)
+        if self.store.get("write_hook"):
+            self.store["write_hook"](item_id)
+        if self.store.get("failure") == "before":
+            raise NativeStateError("PRIVATE-REMOTE-ERROR-TOKEN")
+        self.store[self.role][item_id]["watched"] = True
+        if self.store.get("failure") == "after":
+            raise NativeStateError("PRIVATE-REMOTE-ERROR-TOKEN")
+
+
+@pytest.fixture
+def accounts(session, monkeypatch):
+    person = Identity(primary_username="Family")
+    plex = MediaServer(
+        name="Plex",
+        server_type="plex",
+        url="http://source.test",
+        api_key="DUMMY-PRIVATE-SOURCE",
+    )
+    emby = MediaServer(
+        name="Emby",
+        server_type="emby",
+        url="http://target.test",
+        api_key="DUMMY-PRIVATE-TARGET",
+    )
+    source = User(
+        username="family_plex",
+        email="a@example.test",
+        token="None",
+        code="source",
+        server=plex,
+        identity=person,
+        identity_link_source="manual",
+        remote_user_id="123",
+        remote_server_id="plex-server",
+    )
+    target = User(
+        username="family_emby",
+        email="b@example.test",
+        token="target-user",
+        code="target",
+        server=emby,
+        identity=person,
+        identity_link_source="manual",
+        remote_user_id="target-user",
+        remote_server_id="emby-server",
+    )
+    session.add_all([person, plex, emby, source, target])
+    session.commit()
+    store = {
+        "source_ref": {"server_id": "plex-server", "user_id": "123"},
+        "target_ref": {"server_id": "emby-server", "user_id": "target-user"},
+        "source": {"s": media("s")},
+        "target": {"t": media("t", watched=False)},
+        "reads": [],
+        "writes": [],
+        "closed": [],
+    }
+
+    def open_fake(user):
+        assert user.id in (source.id, target.id)
+        return FakeAccount(store, "source" if user.id == source.id else "target")
+
+    monkeypatch.setattr(service, "open_account", open_fake)
+    return source, target, store
+
+
+def preview(accounts):
+    source, target, _ = accounts
+    job = service.queue_preview(source, target)
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "preview"
+    return job
+
+
+def item(job):
+    return NativeMigrationItem.query.filter_by(job_id=job.id).one()
+
+
+def test_preview_has_no_remote_writes_and_requires_explicit_approval(accounts):
+    source, target, store = accounts
+    job = preview(accounts)
+    assert service.summary(job)["pending"] == 1
+    assert store["writes"] == []
+    service.process_job(job.id)
+    assert store["writes"] == []
+    assert service.queue_preview(source, target).id == job.id
+    service.approve(job)
+    assert store["writes"] == []
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "completed" and job.active_key is None
+    assert item(job).state == "verified" and store["writes"] == ["t"]
+    assert "PRIVATE" not in (job.message or "")
+
+
+@pytest.mark.parametrize("provenance", [None, "email", "legacy"])
+def test_unconfirmed_person_matches_cannot_prepare_or_write(accounts, provenance):
+    source, target, store = accounts
+    target.identity_link_source = provenance
+    db.session.commit()
+    with pytest.raises(ValueError, match="same person"):
+        service.queue_preview(source, target)
+    assert store["reads"] == store["writes"] == []
+    assert NativeMigrationJob.query.count() == 0
+
+
+def test_person_change_after_preview_blocks_approval(accounts):
+    _, target, store = accounts
+    job = preview(accounts)
+    target.identity = Identity(primary_username="Somebody else")
+    db.session.commit()
+    with pytest.raises(ValueError, match="same person"):
+        service.approve(job)
+    assert store["writes"] == []
+
+
+@pytest.mark.parametrize("changed", ["person", "server", "account"])
+def test_changed_exact_scope_after_queue_never_writes(accounts, changed):
+    source, target, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+    if changed == "person":
+        new = Identity(primary_username="Other person")
+        source.identity = target.identity = new
+        db.session.commit()
+    else:
+        store["target_ref"]["server_id" if changed == "server" else "user_id"] = (
+            "different"
+        )
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "review" and store["writes"] == []
+
+
+@pytest.mark.parametrize(
+    "change,state",
+    [
+        ("source_unwatched", "stale"),
+        ("provider", "stale"),
+        ("watched", "already"),
+        ("progress", "progress"),
+        ("playing", "progress"),
+    ],
+)
+def test_items_are_revalidated_against_preview_before_writing(accounts, change, state):
+    _, _, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+    if change == "source_unwatched":
+        store["source"]["s"]["watched"] = False
+    elif change == "provider":
+        store["target"]["t"]["providers"] = {"tmdb": "999"}
+    else:
+        field = {"watched": "watched", "progress": "progress_ms", "playing": "playing"}[
+            change
+        ]
+        store["target"]["t"][field] = True if change != "progress" else 400
+    service.process_job(job.id)
+    assert item(job).state == state and store["writes"] == []
+
+
+@pytest.mark.parametrize(
+    "failure,state", [("before", "uncertain"), ("after", "verified")]
+)
+def test_timeout_is_reconciled_without_repeating_post(accounts, failure, state, caplog):
+    _, _, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+    store["failure"] = failure
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert item(job).state == state and store["writes"] == ["t"]
+    if state == "uncertain":
+        assert job.active_key is not None
+        for _ in range(2):
+            service.recheck(job)
+            service.process_job(job.id)
+            db.session.refresh(job)
+    assert store["writes"] == ["t"]
+    assert "PRIVATE-REMOTE-ERROR-TOKEN" not in caplog.text
+    assert "PRIVATE" not in (job.message or "")
+
+
+def test_interrupted_writing_checkpoint_never_resends_when_reclaimed(accounts):
+    _, _, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+    saved = item(job)
+    saved.state = "writing"
+    job.state = "applying"
+    job.lease = "dead-worker"
+    job.lease_until = utcnow() - timedelta(seconds=1)
+    db.session.commit()
+    service.process_job(job.id)
+    assert item(job).state == "uncertain" and store["writes"] == []
+
+
+def test_active_lease_prevents_second_worker(accounts):
+    _, _, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+    job.lease = "another-worker"
+    job.lease_until = utcnow() + timedelta(minutes=5)
+    db.session.commit()
+    service.process_job(job.id)
+    assert store["writes"] == [] and item(job).state == "pending"
+
+
+def test_expired_preview_requires_fresh_approval(accounts):
+    job = preview(accounts)
+    job.preview_at = utcnow() - timedelta(days=2)
+    db.session.commit()
+    with pytest.raises(ValueError, match="fresh preview"):
+        service.approve(job)
+    assert accounts[2]["writes"] == []
+
+
+@pytest.mark.parametrize(
+    "mode,state",
+    [
+        ("two_way", "ready"),
+        ("map", "processing"),
+        ("map", "submitting"),
+        ("map", "abandoning"),
+    ],
+)
+def test_existing_watchstate_writer_blocks_native_preview(accounts, mode, state):
+    source, target, store = accounts
+    db.session.add(
+        WatchStateLink(
+            plex_user=source, emby_user=target, mode=mode, state=state, action="copy"
+        )
+    )
+    db.session.commit()
+    with pytest.raises(ValueError, match="WatchState"):
+        service.queue_preview(source, target)
+    assert store["writes"] == []
+
+
+def test_new_native_preview_cannot_bypass_unresolved_write_journal(accounts):
+    source, target, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+    store["failure"] = "before"
+    service.process_job(job.id)
+    assert service.queue_preview(source, target).id == job.id
+    assert store["writes"] == ["t"]
+
+
+@pytest.mark.parametrize(
+    "field", ["remote_user_id", "remote_server_id", "url", "person"]
+)
+def test_scope_change_during_remote_read_stops_before_post(accounts, field):
+    source, target, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+
+    def change_scope(role, _item_id):
+        if role != "target":
+            return
+        if field == "url":
+            target.server.url = "http://replacement.test"
+        elif field == "person":
+            person = Identity(primary_username="Replacement person")
+            source.identity = target.identity = person
+        else:
+            setattr(target, field, "replacement")
+        db.session.commit()
+
+    store["read_hook"] = change_scope
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert store["writes"] == []
+    assert item(job).state == "pending"
+    assert job.state == "review"
+
+
+def test_lease_takeover_during_post_preserves_new_owner_and_write_intent(accounts):
+    _, _, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+
+    def take_over(_item_id):
+        NativeMigrationJob.query.filter_by(id=job.id).update(
+            {
+                "lease": "replacement-worker",
+                "lease_until": utcnow() + timedelta(minutes=5),
+                "message": "Replacement owns this job",
+            },
+            synchronize_session=False,
+        )
+        db.session.commit()
+
+    store["write_hook"] = take_over
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert store["writes"] == ["t"]
+    assert item(job).state == "writing"
+    assert job.lease == "replacement-worker"
+    assert job.state == "applying"
+    assert job.message == "Replacement owns this job"
+
+
+def test_expired_lease_during_readback_cannot_checkpoint_or_release_target(accounts):
+    _, _, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+
+    def expire(_item_id):
+        NativeMigrationJob.query.filter_by(id=job.id).update(
+            {"lease_until": utcnow() - timedelta(seconds=1)}, synchronize_session=False
+        )
+        db.session.commit()
+
+    store["write_hook"] = expire
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert item(job).state == "writing"
+    assert job.active_key is not None
+    store.pop("write_hook")
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert item(job).state == "verified"
+    assert job.state == "completed"
+    assert store["writes"] == ["t"]
+
+
+@pytest.mark.parametrize("read_error", [False, True])
+def test_recheck_reconciles_more_than_one_batch_without_any_post(accounts, read_error):
+    _, _, store = accounts
+    store["source"] = {
+        f"s{i}": media(f"s{i}", providers={"tmdb": str(i + 1)}) for i in range(13)
+    }
+    store["target"] = {
+        f"t{i}": media(f"t{i}", watched=False, providers={"tmdb": str(i + 1)})
+        for i in range(13)
+    }
+    job = preview(accounts)
+    NativeMigrationItem.query.filter_by(job_id=job.id).update({"state": "uncertain"})
+    job.state = "review"
+    db.session.commit()
+    service.recheck(job)
+    if read_error:
+
+        def fail_read(_role, _item_id):
+            raise NativeStateError("Synthetic read failure")
+
+        store["read_hook"] = fail_read
+    store["reads"].clear()
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "rechecking"
+    assert len(store["reads"]) == 10
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "review"
+    assert store["writes"] == []
+    assert sorted(store["reads"]) == sorted(("target", f"t{i}") for i in range(13))
+
+
+@pytest.mark.parametrize(
+    "extra", [{"original_flags": {"restore": True}}, {"phase": "uncertain"}]
+)
+def test_unresolved_watchstate_journal_blocks_native_preview(accounts, extra):
+    source, target, store = accounts
+    db.session.add(
+        WatchStateLink(
+            plex_user=source,
+            emby_user=target,
+            mode="map",
+            state="failed",
+            action="copy",
+            **extra,
+        )
+    )
+    db.session.commit()
+    with pytest.raises(ValueError, match="WatchState"):
+        service.queue_preview(source, target)
+    assert store["reads"] == [] and store["writes"] == []
+
+
+def test_native_upgrade_and_rollback_preserve_legacy_people_and_watchstate(tmp_path):
+    from flask_migrate import downgrade, upgrade
+    from sqlalchemy import create_engine, inspect, text
+
+    from app import create_app
+    from app.config import BaseConfig
+
+    database_url = f"sqlite:///{tmp_path / 'native-upgrade.db'}"
+
+    class Config(BaseConfig):
+        TESTING = True
+        SQLALCHEMY_DATABASE_URI = database_url
+
+    app = create_app(Config)
+    engine = create_engine(database_url)
+    with app.app_context():
+        upgrade(revision="20261211_ws_results")
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO identity (id,primary_username,created_at) VALUES (1,'Existing family','2026-12-01')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO user (id,username,token,code,identity_id,is_disabled,is_ldap_user) VALUES (1,'existing','None','existing',1,0,0)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invitation (id,code,used,created) VALUES (1,'KEEP',0,'2026-12-01')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO watchstate_link (id,plex_user_id,automatic,state,action,mode,identity,message,created_at,updated_at) VALUES (1,1,0,'ready','map','two_way','family','Keep existing sync','2026-12-01','2026-12-01')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invitation_user (invite_id,user_id,used_at) VALUES (1,1,'2026-12-01')"
+                )
+            )
+        upgrade(revision="20261213_native_migration")
+        with engine.connect() as conn:
+            assert conn.execute(
+                text(
+                    "SELECT identity_id,identity_link_source,remote_user_id,remote_server_id FROM user WHERE id=1"
+                )
+            ).one() == (1, None, None, None)
+            assert (
+                conn.execute(text("SELECT count(*) FROM native_migration_job")).scalar()
+                == 0
+            )
+            assert (
+                conn.execute(
+                    text("SELECT count(*) FROM native_migration_item")
+                ).scalar()
+                == 0
+            )
+            assert conn.execute(
+                text("SELECT mode,state FROM watchstate_link WHERE id=1")
+            ).one() == ("two_way", "ready")
+        for model in (NativeMigrationJob, NativeMigrationItem):
+            columns = {
+                c["name"] for c in inspect(engine).get_columns(model.__tablename__)
+            }
+            assert columns == set(model.__table__.columns.keys())
+        db.session.remove()
+        db.engine.dispose()
+        with db.engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys")).scalar() == 1
+        downgrade(revision="20261211_ws_results")
+        assert "native_migration_job" not in inspect(engine).get_table_names()
+        assert "remote_user_id" not in {
+            c["name"] for c in inspect(engine).get_columns("user")
+        }
+        with engine.connect() as conn:
+            assert conn.execute(
+                text("SELECT username,identity_id FROM user WHERE id=1")
+            ).one() == ("existing", 1)
+            assert conn.execute(
+                text("SELECT plex_user_id,mode,state FROM watchstate_link WHERE id=1")
+            ).one() == (1, "two_way", "ready")
+            assert (
+                conn.execute(text("SELECT code FROM invitation WHERE id=1")).scalar()
+                == "KEEP"
+            )
+            assert conn.execute(
+                text("SELECT invite_id,user_id FROM invitation_user")
+            ).one() == (1, 1)
+    engine.dispose()
+
+
+def test_safe_failed_precheck_can_be_closed_for_fresh_preview(accounts):
+    source, target, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+    saved_target = store["target"].pop("t")
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "review" and item(job).state == "failed"
+    assert store["writes"] == []
+    service.discard(job)
+    db.session.refresh(job)
+    assert job.state == "discarded" and job.active_key is None
+    store["target"]["t"] = saved_target
+    new_job = service.queue_preview(source, target)
+    assert new_job.id != job.id
+    assert store["writes"] == []
+
+
+def test_uncertain_update_cannot_be_closed_or_release_target_lock(accounts):
+    _, _, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+    store["failure"] = "before"
+    service.process_job(job.id)
+    db.session.refresh(job)
+    with pytest.raises(ValueError, match="uncertain write"):
+        service.discard(job)
+    assert job.active_key is not None and item(job).state == "uncertain"
+    assert store["writes"] == ["t"]
