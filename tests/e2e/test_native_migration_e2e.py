@@ -1,6 +1,7 @@
 """Real browser/SSE native migration with in-memory media-server adapters."""
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from app.services import native_migration as migration
 from tests.e2e.stream_helpers import assert_streams_closed, observe_streams
 from tests.e2e.test_invite_delete_e2e import invite_admin  # noqa: F401
 from tests.e2e.test_user_server_invites_e2e import no_external_services  # noqa: F401
-from tests.test_native_migration_routes import native_pair  # noqa: F401
+from tests.test_native_migration_routes import media_item, native_pair  # noqa: F401
 
 
 def capture(page, name):
@@ -40,6 +41,28 @@ def capture(page, name):
         )
         page.screenshot(path=str(Path(directory) / name), animations="disabled")
         page.set_viewport_size(viewport)
+
+
+def assert_green_finished_badge(page):
+    """Check rendered CSS, so missing compiled Tailwind rules cannot pass."""
+    badge = page.get_by_text("Finished", exact=True)
+    expect(badge).to_be_visible()
+    colors = badge.evaluate("""element => {
+        const css = getComputedStyle(element);
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext('2d');
+        return [css.color, css.backgroundColor].map(color => {
+            context.clearRect(0, 0, 1, 1);
+            context.fillStyle = color;
+            context.fillRect(0, 0, 1, 1);
+            return {css: color, rgba: Array.from(context.getImageData(0, 0, 1, 1).data)};
+        });
+    }""")
+    for color in colors:
+        red, green, blue, alpha = color["rgba"]
+        assert alpha == 255, colors
+        assert green > red + 10 and green > blue + 10, colors
 
 
 @pytest.fixture
@@ -72,18 +95,55 @@ def start_preview(page, base, source, target):
 def test_preview_copy_and_verified_results_arrive_over_real_sse(
     native_browser, platform
 ):
-    page, base, source, target, _stores, writes = native_browser
+    page, base, source, target, stores, writes = native_browser
+    destination = "Emby" if platform == "emby" else "Jellyfin"
+    stores[source.id]["source-already"] = media_item(
+        "source-already",
+        watched=True,
+        provider="tt2000002",
+        title="Previously watched example",
+    )
+    stores[target.id]["target-already"] = media_item(
+        "target-already",
+        watched=True,
+        provider="tt2000002",
+        title="Previously watched example",
+    )
     target.server.server_type = platform
     target.server.name = "Example " + platform.title()
     db.session.commit()
     page.set_viewport_size({"width": 1440, "height": 1000})
+    page.evaluate(
+        "localStorage.setItem('color-theme', 'light'); document.documentElement.classList.remove('dark')"
+    )
     job_id = start_preview(page, base, source, target)
     assert not writes
     migration.process_job(job_id)
     expect(page.get_by_text("Preview ready", exact=True)).to_be_visible(timeout=15_000)
     assert page.evaluate("window.nativeMigrationDocumentMarker === true")
     assert_streams_closed(page)
-    expect(page.get_by_text("Ready to copy", exact=True)).to_be_visible()
+    ready_label = f"Ready to mark watched in {destination}"
+    already_label = f"Already marked watched in {destination}"
+    expect(page.get_by_text(ready_label, exact=True)).to_be_visible()
+    expect(page.get_by_text(already_label, exact=True)).to_be_visible()
+    for label in (ready_label, already_label):
+        expect(
+            page.get_by_text(label, exact=True).locator("..").locator("dd")
+        ).to_have_text("1")
+    expect(
+        page.get_by_text(
+            f"Already marked watched means {destination} already has that status for this account. No update is needed for those items.",
+            exact=True,
+        )
+    ).to_be_visible()
+    page.get_by_text("Item results", exact=False).click()
+    expect(
+        page.locator("#native-results li").filter(has_text="Previously watched example")
+    ).to_contain_text(already_label)
+    expect(
+        page.locator("#native-results li").filter(has_text="Example Movie")
+    ).to_contain_text(ready_label)
+    page.get_by_text("Item results", exact=False).click()
     desktop_action = page.get_by_role(
         "button", name="Copy eligible watched states", exact=True
     )
@@ -107,10 +167,26 @@ def test_preview_copy_and_verified_results_arrive_over_real_sse(
     assert not writes
     migration.process_job(job_id)
     expect(page.get_by_text("Finished", exact=True)).to_be_visible(timeout=15_000)
-    expect(page.get_by_text("Updated and verified", exact=True).first).to_be_visible()
+    verified_label = f"Marked watched in {destination}"
+    expect(page.get_by_text(verified_label, exact=True)).to_be_visible()
+    expect(page.get_by_text(already_label, exact=True)).to_be_visible()
+    for label in (verified_label, already_label):
+        expect(
+            page.get_by_text(label, exact=True).locator("..").locator("dd")
+        ).to_have_text("1")
+    page.get_by_text("Item results", exact=False).click()
+    expect(
+        page.locator("#native-results li").filter(has_text="Previously watched example")
+    ).to_contain_text(already_label)
+    expect(
+        page.locator("#native-results li").filter(has_text="Example Movie")
+    ).to_contain_text(verified_label)
+    assert_green_finished_badge(page)
     assert page.evaluate("window.nativeMigrationDocumentMarker === 'applying'")
     assert_streams_closed(page)
     assert len(writes) == 1
+    assert writes[0][1] == "target-movie"
+    assert stores[target.id]["target-already"]["watched"] is True
     assert source.email != target.email
     db.session.expire_all()
     assert source.identity_id == target.identity_id
@@ -120,6 +196,14 @@ def test_preview_copy_and_verified_results_arrive_over_real_sse(
     capture(page, f"native-{platform}-completed-mobile.png")
     page.set_viewport_size({"width": 1440, "height": 1000})
     capture(page, f"native-{platform}-completed-desktop.png")
+    page.evaluate("document.documentElement.classList.add('dark')")
+    expect(page.locator("html")).to_have_class("dark")
+    assert_green_finished_badge(page)
+    capture(page, f"native-{platform}-completed-dark-desktop.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert_green_finished_badge(page)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    capture(page, f"native-{platform}-completed-dark-mobile.png")
 
 
 def test_sse_unavailable_falls_back_to_real_status_requests(native_browser):
@@ -211,8 +295,6 @@ def test_delayed_poll_cannot_restore_preparing_after_terminal_sse(native_browser
 
 
 def test_expired_admin_session_stops_polling_and_explains_sign_in(native_browser):
-    import re
-
     page, base, source, target, _stores, writes = native_browser
     page.route(
         "**/migration/events", lambda route: route.fulfill(status=503, body="Busy")

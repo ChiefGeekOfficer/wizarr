@@ -155,7 +155,7 @@ def test_preview_apply_works_without_watchstate_and_saves_different_email_person
     ]
     status = admin_client.get(f"/users/{source.id}/migration/status")
     assert status.json["active"] is False
-    assert "Updated and verified" in status.json["html"]
+    assert f"Marked watched in {platform.title()}" in status.json["html"]
     assert "Finished" in status.json["html"]
     assert "no-store" in status.headers["Cache-Control"]
 
