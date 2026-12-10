@@ -540,6 +540,11 @@ def process_job(job_id):
                 key: getattr(job, key)
                 for key in ("state", "preview_at", "message", "active_key")
             }
+            if final["state"] not in (*ACTIVE, "rechecking"):
+                # Publish terminal state and action availability together. SSE
+                # closes on terminal state, so a later lease-release commit can
+                # otherwise leave Resume hidden until the page is refreshed.
+                final.update(lease=None, lease_until=None)
             _own(job, token)
             # ORM finalization follows an atomic fenced update in the same
             # transaction, preventing a lease claimant from interleaving.
@@ -565,6 +570,8 @@ def process_job(job_id):
             state = "blocked" if job.state == "preparing" else "review"
             values = {
                 "state": state,
+                "lease": None,
+                "lease_until": None,
                 "message": (
                     f"{stage}: {reason} "
                     + (

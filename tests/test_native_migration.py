@@ -951,3 +951,112 @@ def test_resume_never_resets_nonpending_item_states(accounts, saved_state):
     service.process_job(job.id)
     db.session.refresh(first)
     assert first.state == saved_state and store["writes"] == ["t2"]
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "preview",
+        "completed",
+        "review",
+        "blocked",
+        "resume_after_error",
+        "resume_after_recheck",
+    ],
+)
+def test_terminal_commit_already_releases_lease_for_live_status(
+    accounts, monkeypatch, outcome
+):
+    source, target, store = accounts
+    if outcome == "resume_after_recheck":
+        store["source"]["s2"] = media("s2", providers={"tmdb": "200"})
+        store["target"]["t2"] = media("t2", providers={"tmdb": "200"}, watched=False)
+    job = (
+        service.queue_preview(source, target)
+        if outcome in ("preview", "blocked")
+        else preview(accounts)
+    )
+    if outcome == "resume_after_recheck":
+        NativeMigrationItem.query.filter_by(
+            job_id=job.id, target_id="t"
+        ).one().state = "uncertain"
+        store["target"]["t"]["watched"] = True
+        job.state = "review"
+        db.session.commit()
+        service.recheck(job)
+    elif outcome not in ("preview", "blocked"):
+        service.approve(job)
+    if outcome in ("blocked", "resume_after_error"):
+
+        def unavailable(_user):
+            raise NativeStateError("Configured Plex server: response timed out.")
+
+        monkeypatch.setattr(service, "open_account", unavailable)
+    elif outcome == "review":
+        store["target"]["t"]["providers"] = {"tmdb": "changed"}
+
+    original_commit = db.session.commit
+    published = []
+
+    def observe_commit():
+        original_commit()
+        row = (
+            db.session.query(
+                NativeMigrationJob.state,
+                NativeMigrationJob.lease,
+                NativeMigrationJob.lease_until,
+            )
+            .filter_by(id=job.id)
+            .one()
+        )
+        if row.state not in (*service.ACTIVE, "rechecking"):
+            # Observe the first published terminal state, before finally runs.
+            published.append(tuple(row))
+            if outcome.startswith("resume_after"):
+                db.session.expire_all()
+                published[-1] += (service.resume_reason(job),)
+
+    with monkeypatch.context() as observer:
+        observer.setattr(db.session, "commit", observe_commit)
+        service.process_job(job.id)
+    expected = (
+        "review"
+        if outcome in ("review", "resume_after_error", "resume_after_recheck")
+        else outcome
+    )
+    assert published and all(row[:3] == (expected, None, None) for row in published)
+    if outcome.startswith("resume_after"):
+        assert all(row[3] is None for row in published)
+        assert not store["writes"]
+
+
+def test_active_batch_keeps_lease_until_final_cleanup(accounts, monkeypatch):
+    _source, _target, store = accounts
+    for index in range(10):
+        store["source"][f"s{index}"] = media(
+            f"s{index}", providers={"tmdb": str(200 + index)}
+        )
+        store["target"][f"t{index}"] = media(
+            f"t{index}", providers={"tmdb": str(200 + index)}, watched=False
+        )
+    job = preview(accounts)
+    service.approve(job)
+    original_commit = db.session.commit
+    observed = []
+
+    def observe_commit():
+        original_commit()
+        if service.summary(job)["verified"] == 10:
+            row = (
+                db.session.query(NativeMigrationJob.state, NativeMigrationJob.lease)
+                .filter_by(id=job.id)
+                .one()
+            )
+            observed.append(tuple(row))
+
+    with monkeypatch.context() as observer:
+        observer.setattr(db.session, "commit", observe_commit)
+        service.process_job(job.id)
+    assert any(state == "applying" and lease for state, lease in observed)
+    assert observed[-2][0] == "applying" and observed[-2][1]
+    assert observed[-1] == ("applying", None)
