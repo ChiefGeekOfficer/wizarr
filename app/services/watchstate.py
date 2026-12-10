@@ -661,6 +661,9 @@ def result_view(link):
 
 def can_refresh_export_result(link):
     """Only a retained, completed and explicitly scoped export can be replayed."""
+    # Display-only summaries and older results may have no retained command.
+    if not getattr(link, "command_token", None):
+        return False
     details = link.result_details if isinstance(link.result_details, dict) else {}
     if not (
         link.action == "copy"
