@@ -197,11 +197,7 @@ def create_invite(
         PlexRestrictions.from_form(form) if plex_servers else PlexRestrictions()
     )
 
-    from app.services.watchstate import snapshot_invitation
-
-    watchstate_snapshot = snapshot_invitation(form, source_user_id, servers)
     invite = Invitation(
-        **watchstate_snapshot,
         code=code,
         emby_account_mode=mode,
         emby_lan_visibility=emby_lan_visibility,

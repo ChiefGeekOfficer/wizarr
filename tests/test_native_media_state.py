@@ -92,7 +92,11 @@ def test_destination_snapshot_paginated_exact_user_and_verified_write(
             return 200, [{"UserId": "other-user", "NowPlayingItem": {"Id": "film-1"}}]
         if path == "/Users/user-42/Items":
             assert query["EnableUserData"] == ["true"]
-            assert query["Fields"] == ["ProviderIds,MediaSources,MediaSourceCount"]
+            assert query["Fields"] == [
+                "ProviderIds,MediaSources,AlternateMediaSources,SeriesId"
+                if kind == "emby"
+                else "ProviderIds,MediaSources,MediaSourceCount"
+            ]
             index = int(query["StartIndex"][0])
             return 200, {"Items": [movie(f"film-{index + 1}")], "TotalRecordCount": 2}
         if path == "/Users/user-42/Items/film-1":
@@ -567,3 +571,277 @@ def test_episode_without_parent_metadata_is_not_eligible():
     )
     assert source["unsupported"] is True
     assert destination["unsupported"] is True
+
+
+def test_plex_sharing_endpoint_negotiates_xml_while_media_requests_remain_json(
+    monkeypatch,
+):
+    # Plex's legacy sharing API is XML; requesting JSON then parsing XML failed.
+    # The person can have entirely different display and login names: only ID binds.
+    member = SimpleNamespace(
+        id=42, title="Family display", username="different_login", home=False
+    )
+    owner = SimpleNamespace(
+        id=99, users=lambda: [SimpleNamespace(id=67, title="42"), member]
+    )
+    monkeypatch.setattr("app.services.media.plex._get_plex_account", lambda _: owner)
+    original = media._HTTP._request
+
+    def redirected_mock(self, method, path, **kwargs):
+        if kwargs.pop("absolute", False):
+            assert path == "https://plex.tv/api/servers/plex-uuid/shared_servers"
+            path = "/sharing"
+        return original(self, method, path, **kwargs)
+
+    monkeypatch.setattr(media._HTTP, "_request", redirected_mock)
+
+    def router(_method, path, _query, headers):
+        if path == "/sharing":
+            if headers["Accept"] == "application/xml":
+                return (
+                    200,
+                    b'<MediaContainer><SharedServer userID="67" accessToken="WRONG-ACCOUNT"/><SharedServer userID="42" accessToken="TEST-USER-SECRET"/></MediaContainer>',
+                )
+            return 200, {
+                "MediaContainer": {
+                    "SharedServer": [{"userID": 42, "accessToken": CHILD}]
+                }
+            }
+        assert headers["Accept"] == "application/json"
+        if path == "/":
+            return 200, {"MediaContainer": {"machineIdentifier": "plex-uuid"}}
+        assert headers["X-Plex-Token"] == CHILD
+        return 200, {"MediaContainer": {"Directory": []}}
+
+    with (
+        wire(router) as (url, requests),
+        media.open_account(account(url, "plex", "42")) as adapter,
+    ):
+        assert adapter.snapshot() == []
+        assert adapter.ref["user_id"] == "42"
+        assert all(request[0] == "GET" for request in requests)
+
+
+@pytest.mark.parametrize("kind", ["emby", "jellyfin"])
+def test_each_destination_uses_its_own_supported_item_field_enum(kind):
+    supported = {"ProviderIds", "MediaSources"} | (
+        {"AlternateMediaSources", "SeriesId"}
+        if kind == "emby"
+        else {"MediaSourceCount"}
+    )
+
+    def router(_method, path, query, _headers):
+        if path == "/System/Info":
+            return 200, {"Id": "server-uuid"}
+        if path == "/Users/user-42":
+            return 200, {"Id": "user-42"}
+        if path == "/Sessions":
+            return 200, []
+        requested = set(query["Fields"][0].split(","))
+        if not requested <= supported:
+            return 400, {"error": "Unsupported field " + ADMIN}
+        if path.endswith("/Items"):
+            return 200, {"Items": [movie()], "TotalRecordCount": 1}
+        return 200, movie()
+
+    with (
+        wire(router) as (url, requests),
+        media.open_account(account(url, kind)) as adapter,
+    ):
+        assert adapter.snapshot()[0]["id"] == "film-1"
+        assert adapter.item_state("film-1")["watched"] is False
+        assert all(request[0] == "GET" for request in requests)
+
+
+@pytest.mark.parametrize("message", sorted(media._SAFE_ERROR_MESSAGES))
+def test_safe_adapter_diagnostics_preserve_only_fixed_messages(message):
+    assert media.safe_error_message(media.NativeStateError(message)) == message
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("SECRET-TOKEN"),
+        ValueError("SECRET-TOKEN"),
+        media.NativeStateError("SECRET-TOKEN"),
+        media.NativeStateError("The media server returned HTTP 401. SECRET-TOKEN"),
+    ],
+)
+def test_safe_adapter_diagnostics_never_echo_arbitrary_exception_text(error):
+    assert "SECRET-TOKEN" not in media.safe_error_message(error)
+    assert "Check its connection" in media.safe_error_message(error)
+
+
+def test_safe_adapter_diagnostics_allow_bounded_http_status_only():
+    message = "The media server returned HTTP 403. Check this account's access before continuing."
+    assert media.safe_error_message(media.NativeStateError(message)) == message
+    assert (
+        media.safe_error_message(
+            media.NativeStateError(message.replace("403", "SECRET-TOKEN"))
+        )
+        != message
+    )
+
+
+def test_plex_conflicting_item_does_not_abort_snapshot_or_become_a_partial_match(
+    plex_access,
+):
+    from app.services.native_matching import plan
+
+    rows = [
+        {
+            "ratingKey": "10",
+            "type": "movie",
+            "title": "Conflict fixture",
+            "viewCount": 1,
+            "Guid": [
+                {"id": "tmdb://100"},
+                {"id": "tmdb://200"},
+                {"id": "imdb://tt300"},
+            ],
+        },
+        {
+            "ratingKey": "20",
+            "type": "movie",
+            "title": "Clean fixture",
+            "viewCount": 1,
+            "Guid": [{"id": "tmdb://400"}],
+        },
+    ]
+
+    def router(_method, path, _query, headers):
+        if path == "/":
+            return 200, {"MediaContainer": {"machineIdentifier": "plex-uuid"}}
+        assert headers["X-Plex-Token"] == CHILD
+        if path == "/library/sections":
+            return 200, {
+                "MediaContainer": {"Directory": [{"key": "1", "type": "movie"}]}
+            }
+        return 200, {"MediaContainer": {"Metadata": rows, "totalSize": 2}}
+
+    with (
+        wire(router) as (url, requests),
+        media.open_account(account(url, "plex", "42")) as adapter,
+    ):
+        snapshot = adapter.snapshot()
+        assert len(snapshot) == 2
+        bad = snapshot[0]
+        assert bad["providers"] == {}
+        assert bad["metadata_conflict"] is True
+        assert bad["provider_candidates"] == {"tmdb": ["100", "200"], "imdb": ["tt300"]}
+        targets = [
+            {
+                **snapshot[1],
+                "id": "destination-bad",
+                "providers": {"tmdb": "100"},
+                "watched": False,
+            },
+            {**snapshot[1], "id": "destination-good", "watched": False},
+        ]
+        preview = plan(snapshot, targets)
+        assert [entry["state"] for entry in preview] == ["ambiguous", "pending"]
+        assert "Conflicting provider IDs" in preview[0]["message"]
+        assert all(request[0] == "GET" for request in requests)
+
+
+@pytest.mark.parametrize("kind", ["emby", "jellyfin"])
+def test_destination_conflicting_provider_ids_preserve_scan_and_block_partial_match(
+    kind,
+):
+    from app.services.native_matching import plan
+
+    def router(_method, path, _query, _headers):
+        if path == "/System/Info":
+            return 200, {"Id": "server-uuid"}
+        if path == "/Users/user-42":
+            return 200, {"Id": "user-42"}
+        if path == "/Sessions":
+            return 200, []
+        return 200, {
+            "Items": [
+                movie(
+                    "10", ProviderIds={"Tmdb": "100", "tmdb": "200", "Imdb": "tt300"}
+                ),
+                movie("20", ProviderIds={"Tmdb": "400"}),
+            ],
+            "TotalRecordCount": 2,
+        }
+
+    with (
+        wire(router) as (url, requests),
+        media.open_account(account(url, kind)) as adapter,
+    ):
+        snapshot = adapter.snapshot()
+        assert snapshot[0]["metadata_conflict"] is True
+        assert snapshot[0]["providers"] == {}
+        assert snapshot[0]["provider_candidates"]["tmdb"] == ["100", "200"]
+        sources = [
+            {
+                **snapshot[1],
+                "id": "source",
+                "providers": {"tmdb": "100"},
+                "watched": True,
+            }
+        ]
+        preview = plan(sources, snapshot)
+        assert preview[0]["state"] == "ambiguous"
+        assert "Conflicting provider IDs" in preview[0]["message"]
+        assert all(request[0] == "GET" for request in requests)
+
+
+@pytest.mark.parametrize("platform", ["plex", "emby"])
+def test_parent_provider_conflicts_protect_child_episode_without_aborting(platform):
+    from app.services.native_matching import protected
+
+    if platform == "plex":
+        adapter = object.__new__(media.PlexAccount)
+        adapter._series = {}
+        adapter._metadata = lambda _: {
+            "type": "show",
+            "Guid": [{"id": "tvdb://100"}, {"id": "tvdb://200"}],
+        }
+        row = adapter._normalize(
+            {
+                "type": "episode",
+                "ratingKey": "episode-1",
+                "grandparentRatingKey": "series-1",
+                "Guid": [{"id": "tvdb://300"}],
+            }
+        )
+    else:
+        adapter = object.__new__(media.MediaBrowserAccount)
+        adapter._series = {}
+        adapter._item = lambda _: {
+            "Type": "Series",
+            "ProviderIds": {"Tvdb": "100", "tvdb": "200"},
+        }
+        row = adapter._normalize(
+            {
+                **movie(),
+                "Type": "Episode",
+                "SeriesId": "series-1",
+                "ProviderIds": {"Tvdb": "300"},
+            },
+            set(),
+        )
+    assert row["metadata_conflict"] is True
+    assert row["providers"] == {} and row["series_providers"] == {}
+    assert row["provider_candidates"] == {"tvdb": ["300"]}
+    assert protected(row) is True
+
+
+def test_legacy_plex_series_guid_conflict_with_parent_is_a_safe_item_skip():
+    adapter = object.__new__(media.PlexAccount)
+    adapter._series = {}
+    adapter._metadata = lambda _: {"type": "show", "Guid": [{"id": "tvdb://200"}]}
+    row = adapter._normalize(
+        {
+            "type": "episode",
+            "ratingKey": "episode-1",
+            "grandparentRatingKey": "series-1",
+            "guid": "com.plexapp.agents.thetvdb://100/1/2",
+            "Guid": [{"id": "tvdb://300"}],
+        }
+    )
+    assert row["metadata_conflict"] is True
+    assert row["provider_candidates"] == {"tvdb": ["300"]}

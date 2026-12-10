@@ -7,7 +7,6 @@ import pytest
 from app.models import MediaServer, User
 from app.native_models import NativeMigrationJob
 from app.services import native_migration as migration
-from app.services import watchstate
 
 
 def media_item(item_id, *, watched, provider="tt1000001", title="Example Movie"):
@@ -116,7 +115,6 @@ def test_preview_apply_works_without_watchstate_and_saves_different_email_person
     source, target, _stores, writes = native_pair
     target.server.server_type = platform
     session.commit()
-    assert not watchstate.config()["enabled"]
     response = preview(admin_client, source, target)
     assert response.status_code == 302
     session.expire_all()
@@ -278,7 +276,7 @@ def test_status_bounds_item_rows_but_counts_entire_migration(
     assert "Synthetic title 99" in payload["html"]
     assert "Synthetic title 100" not in payload["html"]
     assert "(125)" in payload["html"]
-    assert "Counts above include every item" in payload["html"]
+    assert "Counts include every item" in payload["html"]
     assert not payload["active"] and not writes
 
 
@@ -347,3 +345,64 @@ def test_legacy_hyphenated_account_uuid_survives_verified_migration(
     session.refresh(job)
     assert job.state == "completed"
     assert writes[0][0]["user_id"] == canonical
+
+
+@pytest.mark.parametrize(
+    ("ordinary_state", "review_state"),
+    [("pending", "ambiguous"), ("ambiguous", "uncertain")],
+)
+def test_preview_details_prioritize_metadata_conflicts_beyond_first_hundred(
+    admin_client, native_pair, session, ordinary_state, review_state
+):
+    from app.native_models import NativeMigrationItem
+
+    source, target, _stores, _writes = native_pair
+    preview(admin_client, source, target)
+    job = NativeMigrationJob.query.one()
+    migration.process_job(job.id)
+    for index in range(105):
+        session.add(
+            NativeMigrationItem(
+                job_id=job.id,
+                source_id=f"extra-{index}",
+                title=f"Ordinary item {index}",
+                kind="movie",
+                source_fingerprint={},
+                state=ordinary_state,
+            )
+        )
+    session.add(
+        NativeMigrationItem(
+            job_id=job.id,
+            source_id="metadata-conflict",
+            title="Example conflicting movie",
+            kind="movie",
+            source_fingerprint={},
+            state=review_state,
+            message="Conflicting provider IDs; review this item's metadata.",
+        )
+    )
+    session.commit()
+    response = admin_client.get(f"/users/{source.id}/migration")
+    assert response.status_code == 200
+    assert b"Example conflicting movie" in response.data
+    assert b"Conflicting provider IDs" in response.data
+
+
+def test_account_probe_does_not_render_unrecognized_adapter_error(
+    admin_client, native_pair, monkeypatch
+):
+    from app.services.native_media_state import NativeStateError
+
+    source, target, _stores, writes = native_pair
+
+    def fail(_user):
+        raise NativeStateError("PRIVATE-TOKEN remote.example.test?token=SECRET")
+
+    monkeypatch.setattr(migration, "open_account", fail)
+    response = preview(admin_client, source, target)
+    assert response.status_code == 200
+    assert b"PRIVATE-TOKEN" not in response.data
+    assert b"SECRET" not in response.data
+    assert not writes
+    assert NativeMigrationJob.query.count() == 0

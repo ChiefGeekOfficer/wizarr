@@ -9,10 +9,9 @@ from playwright.sync_api import expect
 from app.extensions import db
 from app.native_models import NativeMigrationJob
 from app.services import native_migration as migration
-from app.services import watchstate
+from tests.e2e.stream_helpers import assert_streams_closed, observe_streams
 from tests.e2e.test_invite_delete_e2e import invite_admin  # noqa: F401
 from tests.e2e.test_user_server_invites_e2e import no_external_services  # noqa: F401
-from tests.e2e.test_watchstate_e2e import assert_streams_closed, observe_streams
 from tests.test_native_migration_routes import native_pair  # noqa: F401
 
 
@@ -78,7 +77,6 @@ def test_preview_copy_and_verified_results_arrive_over_real_sse(
     target.server.name = "Example " + platform.title()
     db.session.commit()
     page.set_viewport_size({"width": 1440, "height": 1000})
-    assert not watchstate.config()["enabled"]
     job_id = start_preview(page, base, source, target)
     assert not writes
     migration.process_job(job_id)
@@ -86,6 +84,11 @@ def test_preview_copy_and_verified_results_arrive_over_real_sse(
     assert page.evaluate("window.nativeMigrationDocumentMarker === true")
     assert_streams_closed(page)
     expect(page.get_by_text("Ready to copy", exact=True)).to_be_visible()
+    desktop_action = page.get_by_role(
+        "button", name="Copy eligible watched states", exact=True
+    )
+    action_box = desktop_action.bounding_box()
+    assert action_box and action_box["y"] + action_box["height"] < 700
     capture(page, f"native-{platform}-preview-desktop.png")
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -195,7 +198,7 @@ def test_delayed_poll_cannot_restore_preparing_after_terminal_sse(native_browser
     assert delayed and delayed[0][1]["active"] is True
     # Returning to a visible tab reconnects the stream while the old poll is pending.
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    page.wait_for_function("window.watchstateStreams.length >= 2")
+    page.wait_for_function("window.statusStreams.length >= 2")
     migration.process_job(job_id)
     expect(page.get_by_text("Preview ready", exact=True)).to_be_visible(timeout=15_000)
     assert_streams_closed(page)

@@ -13,15 +13,15 @@ from flask import (
     url_for,
 )
 from flask_login import login_required
-from sqlalchemy import or_
+from sqlalchemy import case, or_
 
 from app.extensions import db, limiter
 from app.models import MediaServer, User
 from app.native_models import NativeMigrationItem, NativeMigrationJob
 from app.services import native_migration as service
 from app.services.identity_linking import link_user_accounts
-from app.services.native_media_state import NativeStateError
-from app.services.watchstate_events import acquire
+from app.services.native_media_state import NativeStateError, safe_error_message
+from app.services.status_streams import acquire
 
 native_migration_bp = Blueprint("native_migration", __name__)
 
@@ -59,7 +59,15 @@ def context(db_id, error=None):
         "counts": {j.id: service.summary(j) for j in jobs},
         "items": {
             j.id: NativeMigrationItem.query.filter_by(job_id=j.id)
-            .order_by(NativeMigrationItem.id)
+            .order_by(
+                case(
+                    (NativeMigrationItem.state.in_(("uncertain", "writing")), 0),
+                    (NativeMigrationItem.state.in_(("failed", "stale")), 1),
+                    (NativeMigrationItem.state == "ambiguous", 2),
+                    else_=3,
+                ),
+                NativeMigrationItem.id,
+            )
             .limit(100)
             .all()
             for j in jobs
@@ -121,7 +129,9 @@ def user(db_id):
                 else:
                     abort(400)
             return redirect(url_for("native_migration.user", db_id=db_id))
-        except (ValueError, NativeStateError) as exc:
+        except NativeStateError as exc:
+            error = safe_error_message(exc)
+        except ValueError as exc:
             error = str(exc)
     return render_template("native_migration/user.html", **context(db_id, error))
 

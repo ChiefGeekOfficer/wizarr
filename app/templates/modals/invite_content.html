@@ -57,24 +57,6 @@
       </div>
       {% if source_user %}
         <input type="hidden" name="source_user_id" value="{{ source_user.id }}">
-        {% if source_user.server and source_user.server.server_type == "plex" %}
-          <label for="watchstate-mode" class="{{ label_class }}">{{ _("Watch history after signup") }}</label>
-          <select id="watchstate-mode" name="watchstate_mode" class="{{ field_class }}">
-            {% for value, label in [('default', 'Use WatchState default'), ('off', 'Do not match watch history'), ('map', 'Create watch-history match only'), ('two_way', 'Match accounts and enable two-way sync')] %}
-              <option value="{{ value }}"
-                      {% if request.form.get('watchstate_mode', 'default') == value %}selected{% endif %}>{{ _(label) }}</option>
-            {% endfor %}
-          </select>
-          <p class="text-sm text-gray-500">{{ _("Plex → Emby invitations only. Separate from Emby Connect, which handles TV sign-in.") }}</p>
-          <details class="text-sm text-gray-600 dark:text-gray-300">
-            <summary class="cursor-pointer font-medium">{{ _("What will happen to their watch history?") }}</summary>
-            <ul class="mt-2 list-disc pl-5 space-y-1">
-              <li>{{ _("Match only connects their Plex and Emby accounts in WatchState. It does not copy history or enable sync.") }}</li>
-              <li>{{ _("Two-way sync keeps watched and resume state updated on both servers.") }}</li>
-              <li>{{ _("Choose Do not match watch history if this invitation is for a different person.") }}</li>
-            </ul>
-          </details>
-        {% endif %}
         <p class="text-sm text-gray-600 dark:text-gray-300">{{ _("Invite") }} <strong>{{ source_user.username }}</strong> {{ _("to one other media server. Review their email and choose the destination permissions. Their existing access stays unchanged.") }}</p>
         {% include "partials/user_server_invites.html" %}
         {% if not servers %}<p role="status">{{ _("No other media servers are available for this user.") }}</p>{% endif %}

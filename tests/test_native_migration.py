@@ -266,7 +266,7 @@ def test_expired_preview_requires_fresh_approval(accounts):
         ("map", "abandoning"),
     ],
 )
-def test_existing_watchstate_writer_blocks_native_preview(accounts, mode, state):
+def test_archived_watchstate_rows_do_not_block_native_preview(accounts, mode, state):
     source, target, store = accounts
     db.session.add(
         WatchStateLink(
@@ -274,9 +274,9 @@ def test_existing_watchstate_writer_blocks_native_preview(accounts, mode, state)
         )
     )
     db.session.commit()
-    with pytest.raises(ValueError, match="WatchState"):
-        service.queue_preview(source, target)
-    assert store["writes"] == []
+    job = service.queue_preview(source, target)
+    assert job.state == "preparing" and store["writes"] == []
+    assert WatchStateLink.query.one().state == state
 
 
 def test_new_native_preview_cannot_bypass_unresolved_write_journal(accounts):
@@ -403,7 +403,9 @@ def test_recheck_reconciles_more_than_one_batch_without_any_post(accounts, read_
 @pytest.mark.parametrize(
     "extra", [{"original_flags": {"restore": True}}, {"phase": "uncertain"}]
 )
-def test_unresolved_watchstate_journal_blocks_native_preview(accounts, extra):
+def test_archived_watchstate_journal_is_preserved_without_blocking_preview(
+    accounts, extra
+):
     source, target, store = accounts
     db.session.add(
         WatchStateLink(
@@ -416,9 +418,10 @@ def test_unresolved_watchstate_journal_blocks_native_preview(accounts, extra):
         )
     )
     db.session.commit()
-    with pytest.raises(ValueError, match="WatchState"):
-        service.queue_preview(source, target)
-    assert store["reads"] == [] and store["writes"] == []
+    job = service.queue_preview(source, target)
+    assert job.state == "preparing" and store["writes"] == []
+    archived = WatchStateLink.query.one()
+    assert all(getattr(archived, key) == value for key, value in extra.items())
 
 
 def test_native_upgrade_and_rollback_preserve_legacy_people_and_watchstate(tmp_path):
@@ -631,3 +634,99 @@ def test_close_cas_rechecks_lease_and_write_intentions(accounts, monkeypatch, ch
     else:
         assert item(job).state == "writing"
     assert accounts[2]["writes"] == []
+
+
+@pytest.mark.parametrize(
+    ("role", "stage"),
+    [
+        ("source", "Reading the Plex library"),
+        ("target", "Reading the destination library"),
+    ],
+)
+def test_preview_reports_failing_library_without_exposing_credentials(
+    accounts, monkeypatch, caplog, role, stage
+):
+    source, target, store = accounts
+    job = service.queue_preview(source, target)
+    original = FakeAccount.snapshot
+
+    def snapshot(account):
+        if account.role == role:
+            raise NativeStateError("The media server returned an unreadable response.")
+        return original(account)
+
+    monkeypatch.setattr(FakeAccount, "snapshot", snapshot)
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "blocked"
+    assert stage in job.message
+    assert "unreadable response" in job.message
+    assert "No watched states were changed" in job.message
+    assert store["writes"] == []
+    assert "DUMMY-PRIVATE" not in caplog.text + job.message
+
+
+@pytest.mark.parametrize("error", [RuntimeError, ValueError, NativeStateError])
+def test_preview_diagnostics_never_publish_arbitrary_exception_text(
+    accounts, monkeypatch, caplog, error
+):
+    source, target, store = accounts
+    job = service.queue_preview(source, target)
+
+    def snapshot(_account):
+        raise error("PRIVATE-TOKEN https://private.example.test/media?token=SECRET")
+
+    monkeypatch.setattr(FakeAccount, "snapshot", snapshot)
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "blocked"
+    assert "Reading the Plex library" in job.message
+    assert "PRIVATE" not in job.message + caplog.text
+    assert "SECRET" not in job.message + caplog.text
+    assert store["writes"] == []
+
+
+@pytest.mark.parametrize("checkpoint", ["writing", "uncertain"])
+def test_existing_fingerprint_can_verify_interrupted_update_after_upgrade(
+    accounts, checkpoint
+):
+    _, _, store = accounts
+    job = preview(accounts)
+    saved = item(job)
+    # This is exactly the old deployed fingerprint schema, before conflict metadata.
+    saved.source_fingerprint = {
+        key: value
+        for key, value in saved.source_fingerprint.items()
+        if key not in ("provider_candidates", "metadata_conflict")
+    }
+    saved.target_fingerprint = {
+        key: value
+        for key, value in saved.target_fingerprint.items()
+        if key not in ("provider_candidates", "metadata_conflict")
+    }
+    saved.state = checkpoint
+    job.state = "applying" if checkpoint == "writing" else "review"
+    store["target"]["t"].update(
+        watched=True, metadata_conflict=False, provider_candidates={}
+    )
+    db.session.commit()
+    if checkpoint == "uncertain":
+        service.recheck(job)
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "completed" and job.active_key is None
+    assert item(job).state == "verified"
+    assert store["writes"] == []
+
+
+def test_new_metadata_conflict_after_preview_never_writes(accounts):
+    _, _, store = accounts
+    job = preview(accounts)
+    service.approve(job)
+    store["target"]["t"].update(
+        providers={}, metadata_conflict=True, provider_candidates={"tmdb": ["1", "2"]}
+    )
+    service.process_job(job.id)
+    db.session.refresh(job)
+    assert job.state == "review" and item(job).state == "stale"
+    assert store["writes"] == []

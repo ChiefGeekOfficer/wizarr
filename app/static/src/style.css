@@ -680,3 +680,8 @@ Make sure disabled buttons don't get the pointer cursor.
     scroll-behavior: auto !important;
   }
 }
+
+/* A user dialog must cover the mobile navigation outside the content stack. */
+.admin-shell #content:has(#modal:not(.hidden)) {
+  z-index: 60;
+}

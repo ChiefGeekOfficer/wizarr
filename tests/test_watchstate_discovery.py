@@ -264,50 +264,6 @@ def test_discovery_disabled_has_no_automatic_check(session, discovered_pair):
     assert api.identity_reads == []
 
 
-def test_get_page_does_not_start_remote_mutations_or_jobs(
-    admin_client, discovered_pair
-):
-    source, _target, api = discovered_pair
-    response = admin_client.get(f"/users/{source.id}/watchstate")
-    assert response.status_code == 200
-    assert WatchStateDiscovery.query.count() == 0
-    assert WatchStateLink.query.count() == 0
-    assert api.identity_reads == []
-    assert api.jobs == []
-    assert api.writes == []
-
-
-def test_autodiscovery_post_requires_admin_and_csrf(
-    app, admin_client, discovered_pair, monkeypatch
-):
-    source, _target, api = discovered_pair
-    path = f"/users/{source.id}/watchstate/discover"
-    assert app.test_client().post(path).status_code in (302, 401, 403)
-    monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", True)
-    assert admin_client.post(path).status_code == 400
-    assert WatchStateDiscovery.query.count() == 0
-    assert api.jobs == []
-
-
-def test_autodiscovery_post_queues_then_returns_cached_result_without_remote_write(
-    admin_client, session, discovered_pair
-):
-    source, _target, api = discovered_pair
-    path = f"/users/{source.id}/watchstate/discover"
-    response = admin_client.post(path, headers={"Accept": "application/json"})
-    assert response.status_code == 200
-    assert response.json["state"] == "queued"
-    assert api.identity_reads == []
-    discovery.process_pending(api)
-    response = admin_client.post(path, headers={"Accept": "application/json"})
-    assert response.status_code == 200
-    assert response.json["state"] == "matched"
-    assert WatchStateDiscovery.query.count() == 1
-    assert WatchStateLink.query.count() == 1
-    assert api.writes == []
-    assert api.jobs == []
-
-
 def test_opening_emby_user_discovers_exact_existing_plex_counterpart(
     session, discovered_pair, monkeypatch
 ):

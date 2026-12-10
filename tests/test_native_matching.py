@@ -181,3 +181,70 @@ def test_episode_metadata_contradictions_require_review_even_with_direct_id(
     else:
         target[contradiction] = 3
     assert plan([source], [target])[0]["state"] == "ambiguous"
+
+
+@pytest.mark.parametrize("side", ["source", "target"])
+def test_conflicting_item_still_counts_all_candidates_for_other_items_uniqueness(side):
+    source, target = [media("source")], [media("target", watched=False)]
+    collision = media(
+        "conflicting",
+        watched=False,
+        providers={},
+        metadata_conflict=True,
+        provider_candidates={"tmdb": ["100", "200"], "imdb": ["tt123"]},
+    )
+    (source if side == "source" else target).append(collision)
+    assert plan(source, target)[0]["state"] == "ambiguous"
+
+
+def test_conflicting_item_candidate_keys_include_nonconflicting_provider_observations():
+    # Even the item's one uncontested IMDb ID cannot be used to hide its collision.
+    source = [media("source", providers={"imdb": "tt123"})]
+    target = [
+        media("target", watched=False, providers={"imdb": "tt123"}),
+        media(
+            "conflict",
+            watched=False,
+            providers={},
+            metadata_conflict=True,
+            provider_candidates={"tmdb": ["100", "200"], "imdb": ["tt123"]},
+        ),
+    ]
+    assert plan(source, target)[0]["state"] == "ambiguous"
+
+
+def test_metadata_conflict_and_candidates_participate_in_fresh_write_protection():
+    from app.services.native_matching import fingerprint, protected
+
+    before = media("source")
+    after = {
+        **before,
+        "providers": {},
+        "metadata_conflict": True,
+        "provider_candidates": {"tmdb": ["100", "200"]},
+    }
+    assert fingerprint(before) != fingerprint(after)
+    assert protected(after) is True
+    assert plan([after], [media("target", watched=False)])[0]["state"] == "ambiguous"
+
+
+def test_clean_metadata_keeps_previously_saved_fingerprint_compatible():
+    from app.services.native_matching import fingerprint
+
+    previous = media("source")
+    current = {**previous, "metadata_conflict": False, "provider_candidates": {}}
+    saved = {
+        key: previous.get(key)
+        for key in (
+            "kind",
+            "providers",
+            "series_providers",
+            "season",
+            "episode",
+            "edition",
+            "unsupported",
+            "multi_episode",
+        )
+    }
+    assert fingerprint(current) == saved
+    assert "metadata_conflict" not in fingerprint(current)

@@ -202,40 +202,6 @@ def test_refresh_rechecks_instance_after_output_read(saved_export, monkeypatch):
     assert api.writes == api.patch_calls == []
 
 
-def test_admin_route_refreshes_without_enqueue_and_reports_expired_history(
-    admin_client, saved_export, monkeypatch
-):
-    link, api = saved_export
-    monkeypatch.setattr(
-        service, "queue_pair", lambda *_: pytest.fail("Refresh must not enqueue")
-    )
-    url = f"/users/{link.plex_user_id}/watchstate"
-    response = admin_client.post(
-        url, data={"action": "refresh_export_result", "link_id": link.id}
-    )
-    assert response.status_code == 302
-    db.session.refresh(link)
-    assert link.result_details["export"]["export_counts"]["watched_updates"] == 2
-    api.jobs = []
-    response = admin_client.post(
-        url, data={"action": "refresh_export_result", "link_id": link.id}
-    )
-    assert response.status_code == 200
-    assert "Saved export history is no longer available" in response.text
-    assert "WATCHSTATE-SECRET" not in response.text
-    assert api.writes == api.patch_calls == []
-
-
-def test_saved_export_refresh_requires_authenticated_admin(client, saved_export):
-    link, api = saved_export
-    response = client.post(
-        f"/users/{link.plex_user_id}/watchstate",
-        data={"action": "refresh_export_result", "link_id": link.id},
-    )
-    assert response.status_code in (302, 401, 403)
-    assert api.writes == api.patch_calls == []
-
-
 def test_completed_export_with_json_null_restored_flags_can_refresh(saved_export):
     link, _api = saved_export
     link.original_flags = {"temporary": True}

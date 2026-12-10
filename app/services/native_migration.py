@@ -6,16 +6,19 @@ import uuid
 from contextlib import ExitStack, suppress
 from datetime import timedelta
 
+from flask import current_app
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
-from app.models import WatchStateLink
 from app.native_models import NativeMigrationItem, NativeMigrationJob, utcnow
 from app.services.identity_linking import canonical_remote_id
 from app.services.native_matching import fingerprint, plan, protected
-from app.services.native_media_state import NativeStateError, open_account
-from app.services.watchstate import ACTIVE as WATCHSTATE_ACTIVE
+from app.services.native_media_state import (
+    NativeStateError,
+    open_account,
+    safe_error_message,
+)
 
 ACTIVE = ("preparing", "queued", "applying")
 EXPLICIT = ("manual", "invitation")
@@ -54,27 +57,6 @@ def pair(source, target):
         )
 
 
-def competing_sync(source, target):
-    # Never silently disable an existing external writer. Manual configurations
-    # outside Wizarr also require the administrator's acknowledgement in the UI.
-    rows = WatchStateLink.query.filter(
-        or_(
-            WatchStateLink.plex_user_id == source.id,
-            WatchStateLink.emby_user_id == target.id,
-        )
-    ).all()
-    if any(
-        row.mode == "two_way"
-        or row.state in WATCHSTATE_ACTIVE
-        or row.original_flags
-        or row.phase in ("import", "export", "uncertain")
-        for row in rows
-    ):
-        raise ValueError(
-            "Pause the existing WatchState sync for these accounts before using native migration."
-        )
-
-
 def _open(stack, user):
     adapter = open_account(user)
     stack.callback(adapter.close)
@@ -103,7 +85,6 @@ def _configuration(user):
 
 def queue_preview(source, target):
     pair(source, target)
-    competing_sync(source, target)
     with ExitStack() as stack:
         src = _open(stack, source)
         dst = _open(stack, target)
@@ -147,7 +128,6 @@ def queue_preview(source, target):
 
 def approve(job):
     pair(job.source_user, job.target_user)
-    competing_sync(job.source_user, job.target_user)
     if (
         job.state != "preview"
         or not job.preview_at
@@ -249,7 +229,6 @@ def _own(job, token):
             raise ValueError(
                 "An account binding or server connection changed. Review this migration."
             )
-    competing_sync(current.source_user, current.target_user)
 
 
 def _lease_guard(job_id, token):
@@ -356,17 +335,26 @@ def process_job(job_id):
     if not changed:
         return
     job = db.session.get(NativeMigrationJob, job_id)
+    stage = "Checking saved account links"
     try:
         _own(job, token)
         with ExitStack() as stack:
+            stage = "Verifying Plex access"
             src = _open(stack, job.source_user)
+            stage = "Verifying destination access"
             dst = _open(stack, job.target_user)
             if src.ref != job.source_ref or dst.ref != job.target_ref:
                 raise ValueError(
                     "A server or account ID changed. No further updates will be sent."
                 )
             if job.state == "preparing":
-                entries = plan(src.snapshot(), dst.snapshot())
+                stage = "Reading the Plex library"
+                source_items = src.snapshot()
+                stage = "Reading the destination library"
+                target_items = dst.snapshot()
+                stage = "Matching library items"
+                entries = plan(source_items, target_items)
+                stage = "Saving the preview"
                 _own(job, token)
                 NativeMigrationItem.query.filter_by(job_id=job.id).delete()
                 db.session.add_all(
@@ -378,6 +366,7 @@ def process_job(job_id):
                     "Preview ready. Review the results before copying watched states."
                 )
             else:
+                stage = "Checking and copying watched items"
                 checking = job.state == "rechecking"
                 _own(job, token)
                 changed = NativeMigrationJob.query.filter(
@@ -458,7 +447,13 @@ def process_job(job_id):
             if not fenced:
                 raise ValueError("The job lease changed.")
             db.session.commit()
-    except Exception:
+    except Exception as exc:
+        # Only allowlisted adapter messages may leave this boundary. Never log
+        # raw exceptions, HTTP responses, credentials or remote media titles.
+        reason = safe_error_message(exc)
+        current_app.logger.warning(
+            "Native migration %s failed at %s (%s)", job_id, stage, type(exc).__name__
+        )
         # Exceptions may contain credentials or third-party response data.
         db.session.rollback()
         job = db.session.get(NativeMigrationJob, job_id)
@@ -466,7 +461,14 @@ def process_job(job_id):
             state = "blocked" if job.state == "preparing" else "review"
             values = {
                 "state": state,
-                "message": "Could not verify the accounts or read the servers. Check their connections and person links. Saved write intentions will not be repeated.",
+                "message": (
+                    f"{stage}: {reason} "
+                    + (
+                        "No watched states were changed. Prepare a new preview after resolving this."
+                        if state == "blocked"
+                        else "Saved updates will be checked before any further changes."
+                    )
+                ),
                 "updated_at": utcnow(),
             }
             if state == "blocked":

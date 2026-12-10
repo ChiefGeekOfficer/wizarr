@@ -14,17 +14,19 @@ Existing email-based groups remain visible after updating, but are not treated a
 
 This initial native feature supports **Plex → Emby** and **Plex → Jellyfin**. It does not require WatchState, and does not change Plex history.
 
-1. Open a user's details and choose **Copy watch history (native)**.
+1. Open a user's details and choose **Copy watch history**.
 2. Select their account on the other server and confirm that both accounts belong to the same person.
 3. Choose **Prepare preview**. Wizarr verifies exact server and account IDs, reads the libraries, and shows eligible items and reasons for skipping others. This does not change watched states.
 4. Pause other sync tools for these accounts and ask the person to pause playback during the copy. Review the preview, then choose **Copy eligible watched states**.
-5. Leave the page open for live results, or return later. The background worker continues without the page. The latest five jobs are shown; item details show the first 100 entries while counts cover the whole job.
+5. Leave the page open for live results, or return later. The background worker continues without the page. The latest five jobs are shown; item details show up to 100 entries with items needing review first, while counts cover the whole job.
 
 A migration marks eligible destination movies and episodes watched. It does not copy resume positions, play counts, ratings or watched dates; it never marks an item unwatched. Already-watched destination items are not written again. Existing resume progress, active playback, editions, alternate versions and multi-episode files are skipped. The server APIs cannot atomically combine a playback check with a watched-state update, so pausing playback avoids a change between the final check and the write.
 
-Matching requires unique, compatible movie or episode provider IDs (IMDb, TMDB or TVDB). Titles and filenames are never used to guess a match. Contradictory series/season/episode metadata is skipped. Older Plex agents that expose only series IDs plus episode numbers may therefore leave episodes unmatched. Unmatched and ambiguous items are visible in the result instead of silently mapping them to another title.
+Matching requires unique, compatible movie or episode provider IDs (IMDb, TMDB or TVDB). Titles and filenames are never used to guess a match. Conflicting provider IDs on an item or its parent series are flagged for review without stopping the entire preview. All observed provider IDs still participate in ambiguity checks, so a conflicted item cannot make another match appear uniquely safe. Contradictory series/season/episode metadata is skipped. Older Plex agents that expose only series IDs plus episode numbers may therefore leave episodes unmatched. Unmatched and ambiguous items are visible in the result instead of silently mapping them to another title.
 
 ## Results and recovery
+
+If a preview fails, its message identifies the failing step and a credential-free reason. A failed preview changes no watched states. Close the failed result and prepare a fresh preview after resolving the cause; old saved errors are not rerun automatically.
 
 - **Ready to copy:** eligible in the preview; nothing written yet.
 - **Updated and verified:** Wizarr read the exact target account/item back as watched after its saved write attempt. This confirms the resulting state, not which client caused a concurrent change.
@@ -43,7 +45,9 @@ Plex reads require access to the selected account's library, obtained using its 
 
 Emby/Jellyfin writes use the configured server-side administrator API credential and the provisioned/imported user's exact ID. API credentials and raw responses are not included in status pages, migration journals or application error messages. The local database stores person associations, media IDs/titles, preview fingerprints and progress; treat its backup as private application data.
 
-Wizarr blocks native copying when its WatchState integration records an active or unresolved operation or ongoing two-way sync for the same accounts. It cannot discover unrelated external sync tools, jobs in another Wizarr instance, or reliably recognize every duplicate configured connection to the same physical account. Pause those writers too; the automatic cross-tool check covers the recorded Wizarr account rows. Existing WatchState actions remain available separately. Native continuous two-way sync and resume-position migration are not part of this first implementation.
+WatchState integration has been retired from Wizarr. Its settings, user actions, invitation options, HTTP endpoints and scheduled worker are no longer active. Legacy database records are retained for rollback but do not block native previews or trigger work. Wizarr does not contact or reconfigure your standalone WatchState server.
+
+Previously submitted WatchState commands, its own schedules and webhooks may continue outside Wizarr. Before copying, pause those writers and any other sync tools for both accounts, including duplicate server connections or another Wizarr instance. The confirmation before copying records your acknowledgment; Wizarr does not verify that external tools have stopped. Native continuous two-way sync and resume-position migration are not part of this implementation.
 
 ## Update, pilot and rollback
 

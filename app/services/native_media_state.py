@@ -22,7 +22,10 @@ PAGE_SIZE = 200
 MAX_ITEMS = 100_000
 MAX_RESPONSE_BYTES = 16 * 1_048_576
 TIMEOUT = (2, 8)
-ITEM_FIELDS = "ProviderIds,MediaSources,MediaSourceCount"
+ITEM_FIELDS = {
+    "emby": "ProviderIds,MediaSources,AlternateMediaSources,SeriesId",
+    "jellyfin": "ProviderIds,MediaSources,MediaSourceCount",
+}
 
 
 class NativeStateError(Exception):
@@ -82,26 +85,40 @@ def _provider(name, value):
     return None
 
 
-def _providers(values):
+def _conflicting(observations):
+    return any(len(values) > 1 for values in observations.values())
+
+
+def _provider_values(observations):
+    # No partial or arbitrary first-ID selection after a metadata conflict.
+    return (
+        {}
+        if _conflicting(observations)
+        else {name: next(iter(values)) for name, values in observations.items()}
+    )
+
+
+def _candidate_ids(observations):
+    return {name: sorted(values) for name, values in sorted(observations.items())}
+
+
+def _providers(values, *, observations=None):
+    observations = {} if observations is None else observations
     if values is None:
         return {}
     if not isinstance(values, dict):
         raise NativeStateError("The media server returned invalid provider metadata.")
-    result = {}
     for key, value in values.items():
         name = str(key).lower()
         normalized = _provider(name, value)
         if normalized:
-            if name in result and result[name] != normalized:
-                raise NativeStateError(
-                    "An item has conflicting provider IDs. Review its metadata first."
-                )
-            result[name] = normalized
-    return result
+            observations.setdefault(name, set()).add(normalized)
+    return _provider_values(observations)
 
 
-def _plex_guids(row, kind):
-    providers, series = {}, {}
+def _plex_guids(row, kind, *, observations=None, series_observations=None):
+    observations = {} if observations is None else observations
+    series_observations = {} if series_observations is None else series_observations
     guids = row.get("Guid", [])
     if not isinstance(guids, list):
         raise NativeStateError("Plex returned invalid provider metadata.")
@@ -118,17 +135,17 @@ def _plex_guids(row, kind):
             continue
         name = {"themoviedb": "tmdb", "thetvdb": "tvdb"}.get(match[1], match[1])
         parts = match[2].split("/")
-        target = series if kind == "episode" and len(parts) == 3 else providers
+        target = (
+            series_observations
+            if kind == "episode" and len(parts) == 3
+            else observations
+        )
         if len(parts) not in (1, 3) or (len(parts) == 3 and kind != "episode"):
             continue
         normalized = _provider(name, parts[0])
         if normalized:
-            if name in target and target[name] != normalized:
-                raise NativeStateError(
-                    "Plex returned conflicting provider IDs for an item."
-                )
-            target[name] = normalized
-    return providers, series
+            target.setdefault(name, set()).add(normalized)
+    return _provider_values(observations), _provider_values(series_observations)
 
 
 def _multiple_versions(row, *, plex=False, parent=False):
@@ -301,7 +318,10 @@ class PlexAccount(_HTTP):
                 "GET",
                 f"https://plex.tv/api/servers/{quote(machine, safe='')}/shared_servers",
                 absolute=True,
-                headers=self._headers(self.server.api_key),
+                headers={
+                    **self._headers(self.server.api_key),
+                    "Accept": "application/xml",
+                },
             )
             if b"<!DOCTYPE" in body.upper() or b"<!ENTITY" in body.upper():
                 raise NativeStateError(
@@ -361,7 +381,10 @@ class PlexAccount(_HTTP):
         if not isinstance(row, dict) or row.get("type") not in ("movie", "episode"):
             raise NativeStateError("Plex returned an unsupported library item.")
         kind = row["type"]
-        providers, series = _plex_guids(row, kind)
+        observed, series_observed = {}, {}
+        providers, series = _plex_guids(
+            row, kind, observations=observed, series_observations=series_observed
+        )
         parent_edition = ""
         parent_unsupported = kind == "episode" and not row.get("grandparentRatingKey")
         if kind == "episode" and row.get("grandparentRatingKey"):
@@ -372,24 +395,31 @@ class PlexAccount(_HTTP):
                     raise NativeStateError(
                         "Plex did not return the episode's exact series."
                     )
+                parent_observed = {}
+                parent_providers = _plex_guids(
+                    parent, "show", observations=parent_observed
+                )[0]
                 self._series[parent_id] = {
-                    "providers": _plex_guids(parent, "show")[0],
+                    "providers": parent_providers,
+                    "observed": _candidate_ids(parent_observed),
                     "edition": str(parent.get("editionTitle") or "")[:200],
                     "unsupported": _multiple_versions(parent, plex=True, parent=True),
                 }
             parent_edition = self._series[parent_id]["edition"]
             parent_unsupported = self._series[parent_id]["unsupported"]
-            for name, value in self._series[parent_id]["providers"].items():
-                if name in series and series[name] != value:
-                    raise NativeStateError("Plex returned conflicting series metadata.")
-                series[name] = value
+            for name, values in self._series[parent_id]["observed"].items():
+                series_observed.setdefault(name, set()).update(values)
+            series = _provider_values(series_observed)
+        conflict = _conflicting(observed) or _conflicting(series_observed)
         episode = _index(row.get("index")) if kind == "episode" else None
         return {
             "id": _id(row.get("ratingKey")),
             "title": str(row.get("title", ""))[:500],
             "kind": kind,
-            "providers": providers,
-            "series_providers": series,
+            "providers": {} if conflict else providers,
+            "provider_candidates": _candidate_ids(observed) if conflict else {},
+            "metadata_conflict": conflict,
+            "series_providers": {} if conflict else series,
             "season": _index(row.get("parentIndex")) if kind == "episode" else None,
             "episode": episode,
             "watched": _number(row.get("viewCount"), default=0) > 0,
@@ -512,7 +542,7 @@ class MediaBrowserAccount(_HTTP):
             "GET",
             f"/Users/{quote(self.ref['user_id'], safe='')}/Items/{quote(_id(item_id), safe='')}",
             params={
-                "Fields": ITEM_FIELDS,
+                "Fields": ITEM_FIELDS[self.server.server_type],
                 "EnableUserData": "true",
             },
         )
@@ -569,6 +599,8 @@ class MediaBrowserAccount(_HTTP):
                 "The destination did not return this user's watched state."
             )
         series = {}
+        observed, series_observed = {}, {}
+        providers = _providers(row.get("ProviderIds"), observations=observed)
         parent_edition = ""
         kind = row["Type"].lower()
         parent_unsupported = kind == "episode" and not row.get("SeriesId")
@@ -580,14 +612,24 @@ class MediaBrowserAccount(_HTTP):
                     raise NativeStateError(
                         "The destination did not return the episode's exact series."
                     )
+                parent_observed = {}
+                parent_providers = _providers(
+                    parent.get("ProviderIds"), observations=parent_observed
+                )
                 self._series[parent_id] = {
-                    "providers": _providers(parent.get("ProviderIds")),
+                    "providers": parent_providers,
+                    "observed": _candidate_ids(parent_observed),
                     "edition": str(parent.get("EditionName") or "")[:200],
                     "unsupported": _multiple_versions(parent, parent=True),
                 }
             series = self._series[parent_id]["providers"]
+            series_observed = {
+                name: set(values)
+                for name, values in self._series[parent_id]["observed"].items()
+            }
             parent_edition = self._series[parent_id]["edition"]
             parent_unsupported = self._series[parent_id]["unsupported"]
+        conflict = _conflicting(observed) or _conflicting(series_observed)
         item_id = _id(row.get("Id"))
         episode = _index(row.get("IndexNumber")) if kind == "episode" else None
         ticks = _number(user_data.get("PlaybackPositionTicks"))
@@ -595,8 +637,10 @@ class MediaBrowserAccount(_HTTP):
             "id": item_id,
             "title": str(row.get("Name", ""))[:500],
             "kind": kind,
-            "providers": _providers(row.get("ProviderIds")),
-            "series_providers": series,
+            "providers": {} if conflict else providers,
+            "provider_candidates": _candidate_ids(observed) if conflict else {},
+            "metadata_conflict": conflict,
+            "series_providers": {} if conflict else series,
             "season": _index(row.get("ParentIndexNumber"))
             if kind == "episode"
             else None,
@@ -623,7 +667,7 @@ class MediaBrowserAccount(_HTTP):
                     "Recursive": "true",
                     "IncludeItemTypes": "Movie,Episode",
                     "EnableUserData": "true",
-                    "Fields": ITEM_FIELDS,
+                    "Fields": ITEM_FIELDS[self.server.server_type],
                     "StartIndex": start,
                     "Limit": PAGE_SIZE,
                     "SortBy": "SortName",
@@ -689,4 +733,77 @@ def open_account(user):
         return MediaBrowserAccount(user)
     raise NativeStateError(
         "Native watched-state migration supports Plex, Emby and Jellyfin accounts."
+    )
+
+
+# Only these fixed application messages may be persisted or shown as diagnostics.
+_SAFE_ERROR_MESSAGES = frozenset(
+    {
+        "Active playback could not be checked. No watched-state changes were made.",
+        "Active playback could not be verified for this user.",
+        "An item has conflicting provider IDs. Review its metadata first.",
+        "Configure a valid media-server address without embedded credentials.",
+        "Configure a valid media-server address.",
+        "Native migration only reads Plex; it never changes Plex history.",
+        "Native watched-state migration supports Plex, Emby and Jellyfin accounts.",
+        "Plex account access could not be verified. Check its sharing or Home-user access; no owner-account fallback was used.",
+        "Plex could not provide this user's server access. Protected Home accounts need working account access before migration; Wizarr does not collect their PIN.",
+        "Plex did not confirm the exact Home account.",
+        "Plex did not provide access for this exact account. Check its server sharing; no owner-account fallback was used.",
+        "Plex did not return the episode's exact series.",
+        "Plex did not return the exact library item.",
+        "Plex repeated an item while paging. Preview the migration again.",
+        "Plex returned access to a different server.",
+        "Plex returned ambiguous credentials for this account.",
+        "Plex returned an incomplete library scan.",
+        "Plex returned an inconsistent library count.",
+        "Plex returned an invalid account-access response.",
+        "Plex returned an invalid library list.",
+        "Plex returned an invalid library page.",
+        "Plex returned an invalid library response.",
+        "Plex returned an unsupported library item.",
+        "Plex returned conflicting provider IDs for an item.",
+        "Plex returned conflicting series metadata.",
+        "Plex returned invalid provider metadata.",
+        "Refresh Plex users in Wizarr to save this account's exact Plex ID before migrating.",
+        "Select an available media-server account before migrating.",
+        "The Plex library changed during scanning. Preview the migration again.",
+        "The Plex server identity changed while checking user access.",
+        "The destination did not return the episode's exact series.",
+        "The destination did not return the exact library item.",
+        "The destination did not return this user's watched state.",
+        "The destination library changed during scanning. Preview again.",
+        "The destination library exceeds the migration scan limit.",
+        "The destination repeated an item while paging. Preview again.",
+        "The destination returned an incomplete library scan.",
+        "The destination returned an invalid library page.",
+        "The destination returned an unsupported library item.",
+        "The destination returned invalid playback-session data.",
+        "The destination server returned invalid identity information.",
+        "The exact Plex account is missing or ambiguous. Refresh users and check its server sharing.",
+        "The exact destination user is unavailable or disabled.",
+        "The library exceeds the migration item limit.",
+        "The media server could not be reached. Check its connection and retry the status check.",
+        "The media server response exceeded the migration safety limit.",
+        "The media server returned an invalid account or item ID.",
+        "The media server returned an unreadable response.",
+        "The media server returned incomplete playback metadata.",
+        "The media server returned invalid provider metadata.",
+        "The media-server administrator connection is not configured.",
+    }
+)
+
+
+def safe_error_message(exc):
+    """Expose controlled diagnostics without trusting arbitrary exception text."""
+    if type(exc) is NativeStateError:
+        message = str(exc)
+        if message in _SAFE_ERROR_MESSAGES or re.fullmatch(
+            r"The media server returned HTTP [1-5][0-9]{2}\. Check this account's access before continuing\.",
+            message,
+        ):
+            return message
+    return (
+        "The media server could not finish this step. "
+        "Check its connection and account access, then try again."
     )

@@ -2,7 +2,7 @@
   <div class="admin-container px-4 mx-auto animate__animated animate__fadeIn animate__faster">
     <div class="admin-page-header mb-6">
       <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ _("Users") }}</h1>
-      <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">{{ _("Manage access, invite someone to another server, and keep their watch history connected.") }}</p>
+      <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">{{ _("Manage access, invite someone to another server, and copy their watch history.") }}</p>
     </div>
     <!-- Expiring This Week Section -->
     {# Expired-user history is available below the active list. #}
@@ -170,7 +170,7 @@
         </button>
       </div>
     </div>
-    <p class="mb-4 text-xs text-gray-500 dark:text-gray-400">{{ _("Refresh server users updates this list from your media servers. Watch-history sync is available in a user’s details.") }}</p>
+    <p class="mb-4 text-xs text-gray-500 dark:text-gray-400">{{ _("Refresh server users updates this list from your media servers. Copy watch history is available in a user’s details.") }}</p>
     <!-- HTMX removes the "from:body" listener when this element leaves the page. -->
     <!-- #users_page keeps the current page when the table refreshes. -->
     <div hx-get="/users/table"
@@ -253,17 +253,13 @@
   </div>
 </section>
 <div id="invite-modal"></div>
-<div id="modal"
-     class="hidden fixed inset-0 z-50 overflow-y-auto"
-     aria-labelledby="modal-title"
-     role="dialog"
-     aria-modal="true">
+<div id="modal" class="hidden fixed inset-0 z-50 overflow-y-auto">
   <div class="fixed inset-0 modal-backdrop transition-opacity"
        style="z-index: 0 !important"></div>
   <div class="flex min-h-full items-center justify-center p-4"
        style="position: relative;
               z-index: 10 !important">
-    <div id="modal-user"></div>
+    <div id="modal-user" class="flex w-full max-w-4xl justify-center"></div>
   </div>
 </div>
 <script>
@@ -272,6 +268,23 @@
     // must be added one time only, so a flag on window guards them.
     // The user table refresh does not use a listener here: the table wrapper
     // has hx-trigger="refreshUserTable from:body".
+
+    function handleUserDetailsKeydown(event, dialog) {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            closeModal();
+            return;
+        }
+        if (event.key !== 'Tab') return;
+        const controls = [...dialog.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex="0"]')]
+            .filter(element => !element.disabled && element.getClientRects().length);
+        const first = controls[0], last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault(); last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault(); first?.focus();
+        }
+    }
 
     function closeModal() {
         const modalElement = document.getElementById('modal');
@@ -285,6 +298,7 @@
             // Clear all content and event listeners
             modalUserElement.innerHTML = '';
         }
+        window.userDetailsTrigger?.focus({preventScroll: true});
     }
 
     // Show the selection style on the selected user cards
@@ -348,6 +362,11 @@
             if (event.detail.target && event.detail.target.id === 'modal-user') {
                 const modalElement = document.getElementById('modal');
                 if (modalElement) modalElement.classList.remove('hidden');
+                const details = event.detail.target.querySelector('.user-details-dialog');
+                if (details) {
+                    window.userDetailsTrigger = event.detail.requestConfig?.elt;
+                    details.querySelector('button')?.focus({preventScroll: true});
+                }
             }
             // A new table has no selected cards, so update the action bar
             updateLinkBar();

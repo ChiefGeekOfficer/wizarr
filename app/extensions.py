@@ -200,18 +200,6 @@ def register_scheduled_jobs(app, target_scheduler, now: datetime | None = None):
         **JOB_OPTIONS,
     )
 
-    from app.services.watchstate import process_pending
-
-    target_scheduler.add_job(
-        id="watchstate_pending",
-        func=process_pending,
-        args=[app],
-        trigger="interval",
-        seconds=15,
-        next_run_time=now + timedelta(seconds=20),
-        **JOB_OPTIONS,
-    )
-
     from app.services.native_migration import (
         process_pending as process_native_migrations,
     )

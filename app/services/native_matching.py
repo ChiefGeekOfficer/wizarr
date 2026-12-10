@@ -6,7 +6,7 @@ PROVIDERS = ("imdb", "tmdb", "tvdb")
 
 
 def fingerprint(item):
-    return {
+    result = {
         key: item.get(key)
         for key in (
             "kind",
@@ -19,22 +19,33 @@ def fingerprint(item):
             "multi_episode",
         )
     }
+    # Keep existing clean preview/write journals readable across this update.
+    # New conflict evidence still changes the fingerprint and blocks a write.
+    for key in ("provider_candidates", "metadata_conflict"):
+        if item.get(key):
+            result[key] = item[key]
+    return result
 
 
 def keys(item):
     if item.get("kind") not in ("movie", "episode"):
         return set()
     providers = item.get("providers") or {}
+    observed = item.get("provider_candidates") or {}
     return {
-        (item["kind"], name, str(providers[name]).strip().lower())
+        (item["kind"], name, str(value).strip().lower())
         for name in PROVIDERS
-        if providers.get(name)
+        for value in ([providers[name]] if providers.get(name) else [])
+        + list(observed.get(name) or [])
     }
 
 
 def protected(item):
     return bool(
-        item.get("edition") or item.get("unsupported") or item.get("multi_episode")
+        item.get("metadata_conflict")
+        or item.get("edition")
+        or item.get("unsupported")
+        or item.get("multi_episode")
     )
 
 
@@ -67,7 +78,10 @@ def plan(source, target):
         candidates = {
             candidate["id"]: candidate for key in keys(row) for candidate in index[key]
         }
-        if protected(row):
+        if row.get("metadata_conflict"):
+            entry["state"] = "ambiguous"
+            entry["message"] = "Conflicting provider IDs; review this item's metadata."
+        elif protected(row):
             entry["state"] = "unsupported"
         elif any(source_counts[key] > 1 for key in keys(row)) or len(candidates) > 1:
             entry["state"] = "ambiguous"
@@ -104,7 +118,12 @@ def plan(source, target):
                         for key in ("season", "episode")
                     )
                 )
-            if conflict:
+            if candidate.get("metadata_conflict"):
+                entry["state"] = "ambiguous"
+                entry["message"] = (
+                    "Conflicting provider IDs; review this item's metadata."
+                )
+            elif conflict:
                 entry["state"] = "ambiguous"
             elif protected(candidate):
                 entry["state"] = "unsupported"

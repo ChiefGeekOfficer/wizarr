@@ -36,7 +36,6 @@ def test_all_maintenance_jobs_are_registered(app, session):
         "fetch_manifest",
         "sync_ldap_users",
         "sqlite_optimize",
-        "watchstate_pending",
         "native_migration_pending",
     }
     for job in jobs.values():
@@ -63,8 +62,6 @@ def test_jobs_have_sensible_first_run_times(app):
     assert jobs["native_migration_pending"]["next_run_time"] == now + timedelta(
         seconds=25
     )
-    assert jobs["watchstate_pending"]["seconds"] == 15
-    assert jobs["watchstate_pending"]["next_run_time"] == now + timedelta(seconds=20)
 
 
 def test_ldap_sync_returns_early_when_ldap_is_disabled(app, session):
