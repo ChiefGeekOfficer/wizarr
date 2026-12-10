@@ -3,6 +3,7 @@
 import copy
 import shlex
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +11,7 @@ from app.models import Invitation, MediaServer, Settings, User, WatchStateLink
 from app.services import watchstate as service
 from app.services.watchstate_client import WatchStateError
 from app.services.watchstate_identity import BackendAccount
+from app.services.watchstate_identity import resolve_accounts as real_resolve_accounts
 from tests.test_watchstate_identity import MemoryWatchState
 
 SUCCESS_IMPORT = (
@@ -1051,3 +1053,99 @@ def test_plex_selection_allowed_only_for_unverified_idle_pair(session, pair):
     link.instance_url = None
     link.mode = "two_way"
     assert service.can_choose_plex(link) is False
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_create_retry_coalesces_exact_home_external_account_without_sync(
+    app, session, pair, monkeypatch, reverse
+):
+    """Exercise the worker with real resolution, not the pair fixture's stub."""
+    from app.services import watchstate_identity as identity
+
+    source, destination, fake = pair
+    fake.configs.clear()
+    home = {
+        "id": 42,
+        "type": "H",
+        "uuid": "exact-user-uuid",
+        "name": "family_display",
+        "guest": False,
+        "protected": False,
+        "pinRequired": False,
+        "token": "HOME-EXACT-USER-TOKEN",
+    }
+    external = {
+        "id": "42",
+        "type": "E",
+        "uuid": "exact-user-uuid",
+        "name": "family_login",
+        "guest": False,
+        "protected": False,
+        "token": "DIFFERENT-EXTERNAL-TOKEN",
+    }
+    rows = [home, external] if not reverse else [external, home]
+    rows.insert(
+        0, {"id": 99, "type": "H", "uuid": "other", "token": "OTHER-ACCOUNT-TOKEN"}
+    )
+    probes = []
+
+    def users(kind, _url, _token, uuid, *, target_user=None, tokens=False):
+        probes.append((kind, uuid, target_user, tokens))
+        return rows if kind == "plex" else [{"id": destination.token}]
+
+    monkeypatch.setattr(identity, "resolve_accounts", real_resolve_accounts)
+    monkeypatch.setattr(
+        identity,
+        "_plex_members",
+        lambda _: [
+            SimpleNamespace(
+                id=42,
+                username="FamilyLogin",
+                title="Family",
+                email="family@example.com",
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        fake, "server_uuid", lambda kind, *_: f"{kind}-uuid", raising=False
+    )
+    monkeypatch.setattr(fake, "server_users", users, raising=False)
+    failed = WatchStateLink(
+        plex_user_id=source.id,
+        emby_user_id=destination.id,
+        plex_remote_id="42",
+        state="error",
+        action="create",
+        message="Previous access lookup failed.",
+    )
+    session.add(failed)
+    session.commit()
+    link = service.queue_pair(source, destination, "create", "42")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "ready", link.message
+    assert link.mode == "map" and link.action == "create"
+    assert link.plex_remote_id == "42"
+    assert link.emby_remote_id == destination.token
+    assert WatchStateLink.query.count() == 1
+    saved = fake.configs[link.identity][link.plex_backend]
+    assert saved["user"] == "42"
+    assert saved["token"] == "HOME-EXACT-USER-TOKEN"
+    assert saved["options"]["plex_user_uuid"] == "exact-user-uuid"
+    assert saved["options"]["plex_user_name"] == "family_display"
+    assert saved["options"].get("plex_external_user", False) is False
+    assert saved["import"]["enabled"] is saved["export"]["enabled"] is False
+    assert ("plex", "plex-uuid", "42", True) in probes
+    assert len(fake.writes) == 3  # identity plus only this pair's two backends
+    assert fake.jobs == fake.patch_calls == []
+    assert link.command is None and link.command_token is None
+
+    # An explicit retry reuses the verified mapping and token, never duplicates.
+    before = copy.deepcopy(fake.configs)
+    probes.clear()
+    service.queue_pair(source, destination, "create", "42")
+    service.process_pending(app)
+    assert refreshed(session, link).state == "ready"
+    assert fake.configs == before and len(fake.writes) == 3
+    assert all(kind != "plex" for kind, *_ in probes)
+    assert fake.jobs == fake.patch_calls == []

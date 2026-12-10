@@ -407,3 +407,234 @@ def test_plex_candidate_title_is_redacted_with_other_public_choice_fields(local_
             "title": "Display Name",
         }
     ]
+
+
+@pytest.mark.parametrize("kind,guest", [("H", False), ("H", True), ("E", True)])
+@pytest.mark.parametrize("uuid", [None, ""])
+def test_realistic_plex_access_accepts_missing_user_uuid_and_preserves_options(
+    local_pair, kind, guest, uuid
+):
+    source, destination, _members = local_pair
+    client = DiscoveryClient()
+    client.plex = [
+        {
+            "id": 42,
+            "type": kind,
+            "name": "Family",
+            "uuid": uuid,
+            "guest": guest,
+            "protected": False,
+            "token": "EXACT-USER-TOKEN",
+            "token_error": "PRIVATE-RESPONSE-MUST-NOT-LEAK",
+        }
+    ]
+    plex, _ = resolve_accounts(source, destination, client)
+    assert plex.user_id == "42"
+    assert plex.token == "EXACT-USER-TOKEN"
+    assert plex.options["plex_user_uuid"] == ""
+    assert plex.options["plex_user_name"] == "Family"
+    assert plex.options["ADMIN_TOKEN"] == "PLEX-ADMIN"
+    assert plex.options.get("plex_external_user", False) is guest
+    assert "PRIVATE-RESPONSE" not in str(plex.options)
+    assert "EXACT-USER-TOKEN" not in repr(plex)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        None,
+        {},
+        {"plex_user_uuid": "", "PLEX_USER_PIN": "1234", "plex_external_user": True},
+    ],
+)
+def test_existing_exact_plex_token_is_reused_without_optional_uuid(local_pair, options):
+    source, destination, _members = local_pair
+    client = DiscoveryClient()
+    saved = {"type": "plex", "uuid": "plex-uuid", "user": "42", "token": "SAVED-SECRET"}
+    if options is not None:
+        saved["options"] = options
+    client.saved = {"family": {"plex": saved}}
+    client.plex = []
+    plex, _ = resolve_accounts(source, destination, client)
+    assert plex.token == "SAVED-SECRET"
+    assert plex.options == (options or {})
+    assert "plex" not in client.calls
+    assert "SAVED-SECRET" not in repr(plex)
+
+
+@pytest.mark.parametrize(
+    "rows,code,action",
+    [
+        ([], "plex_user_missing", "Refresh"),
+        (
+            [{"id": 42, "token": "SECRET"}, {"id": "42", "token": "OTHER-SECRET"}],
+            "plex_user_ambiguous",
+            "duplicate",
+        ),
+        (
+            [{"id": 42, "type": "H", "protected": True, "token": None}],
+            "plex_home_pin_required",
+            "PIN",
+        ),
+        (
+            [{"id": 42, "type": "H", "pinRequired": True, "token": ""}],
+            "plex_home_pin_required",
+            "PIN",
+        ),
+        (
+            [{"id": 42, "type": "E", "guest": True, "token": ""}],
+            "plex_token_unavailable",
+            "server sharing",
+        ),
+        (
+            [{"id": 42, "type": "H", "protected": False, "token": 123}],
+            "plex_token_unavailable",
+            "server sharing",
+        ),
+        (
+            [{"id": 42, "type": "E", "token": "   "}],
+            "plex_token_unavailable",
+            "server sharing",
+        ),
+    ],
+)
+def test_plex_access_failures_have_specific_safe_diagnostics(
+    local_pair, rows, code, action
+):
+    source, destination, _members = local_pair
+    client = DiscoveryClient()
+    client.plex = [{**row, "token_error": "SECRET-RAW-TOKEN-ERROR"} for row in rows]
+    with pytest.raises(WatchStateError) as caught:
+        resolve_accounts(source, destination, client)
+    assert caught.value.code == code
+    assert action in str(caught.value)
+    assert "SECRET" not in str(caught.value)
+
+
+def test_authoritative_plex_id_must_be_numeric_even_with_valid_token(local_pair):
+    source, destination, members = local_pair
+    members[0].id = "not-numeric"
+    client = DiscoveryClient()
+    client.plex = [{"id": "not-numeric", "token": "SECRET"}]
+    with pytest.raises(WatchStateError) as caught:
+        resolve_accounts(source, destination, client, plex_user_id="not-numeric")
+    assert caught.value.code == "choose_plex_user"
+    assert client.calls == []
+
+
+def plex_home_external_rows(home_uuid="same-uuid", external_uuid="same-uuid"):
+    """Real v1.11.1 shape: a shared Home member survives upstream name dedup."""
+    return [
+        {
+            "id": 42,
+            "type": "H",
+            "uuid": home_uuid,
+            "name": "Family Display",
+            "protected": False,
+            "pinRequired": False,
+            "guest": False,
+            "token": "HOME-USER-SECRET",
+        },
+        {
+            "id": "42",
+            "type": "E",
+            "uuid": external_uuid,
+            "name": "family_login",
+            "protected": False,
+            "guest": True,
+            "token": "EXTERNAL-USER-SECRET",
+        },
+    ]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    "uuids",
+    [("same-uuid", "same-uuid"), (None, "same-uuid"), ("same-uuid", ""), (None, None)],
+)
+def test_home_external_duplicate_prefers_home_for_exact_id_regardless_of_order(
+    local_pair, reverse, uuids
+):
+    source, destination, _members = local_pair
+    client = DiscoveryClient()
+    client.plex = plex_home_external_rows(*uuids)
+    if reverse:
+        client.plex.reverse()
+    plex, _ = resolve_accounts(source, destination, client)
+    assert plex.user_id == "42"
+    assert plex.token == "HOME-USER-SECRET"
+    assert plex.options["plex_user_name"] == "Family Display"
+    assert plex.options["plex_user_uuid"] == (uuids[0] or "")
+    assert "plex_external_user" not in plex.options
+    assert "SECRET" not in repr(plex)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "conflicting_uuid",
+        "home_twice",
+        "external_twice",
+        "unknown_type",
+        "third_row",
+        "invalid_uuid",
+    ],
+)
+def test_duplicate_plex_records_fail_closed_except_consistent_home_external_pair(
+    local_pair, problem
+):
+    source, destination, _members = local_pair
+    client = DiscoveryClient()
+    rows = plex_home_external_rows()
+    if problem == "conflicting_uuid":
+        rows[1]["uuid"] = "different-uuid"
+    elif problem == "home_twice":
+        rows[1]["type"] = "H"
+    elif problem == "external_twice":
+        rows[0]["type"] = "E"
+    elif problem == "unknown_type":
+        rows[1]["type"] = "unknown"
+    elif problem == "third_row":
+        rows.append(dict(rows[1]))
+    else:
+        rows[1]["uuid"] = {"untrusted": "SECRET"}
+    client.plex = rows
+    with pytest.raises(WatchStateError) as caught:
+        resolve_accounts(source, destination, client)
+    assert caught.value.code == "plex_user_ambiguous"
+    assert "SECRET" not in str(caught.value)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    "protection,code",
+    [
+        ({}, "plex_token_unavailable"),
+        ({"protected": True}, "plex_home_pin_required"),
+        ({"pinRequired": True}, "plex_home_pin_required"),
+    ],
+)
+def test_home_external_duplicate_never_uses_external_token_when_home_access_fails(
+    local_pair, reverse, protection, code
+):
+    source, destination, _members = local_pair
+    client = DiscoveryClient()
+    rows = plex_home_external_rows()
+    rows[0].update(token=None, token_error="SECRET-RAW-FAILURE", **protection)
+    client.plex = list(reversed(rows)) if reverse else rows
+    with pytest.raises(WatchStateError) as caught:
+        resolve_accounts(source, destination, client)
+    assert caught.value.code == code
+    assert "SECRET" not in str(caught.value)
+
+
+def test_home_external_duplicate_does_not_require_external_token_when_home_is_usable(
+    local_pair,
+):
+    source, destination, _members = local_pair
+    client = DiscoveryClient()
+    client.plex = plex_home_external_rows()
+    client.plex[1]["token"] = None
+    plex, _ = resolve_accounts(source, destination, client)
+    assert plex.token == "HOME-USER-SECRET"
+    assert plex.options["plex_user_name"] == "Family Display"

@@ -275,15 +275,42 @@ def _saved_plex_account(client, server_uuid, user_id, url):
         return None
     saved = matches[0]
     options = saved.get("options")
-    if (
-        not isinstance(saved.get("token"), str)
-        or not saved["token"]
-        or not isinstance(options, dict)
-        or not options.get("plex_user_uuid")
-    ):
+    if not isinstance(saved.get("token"), str) or not saved["token"].strip():
         return None
     return BackendAccount(
-        "plex", server_uuid, user_id, url, saved["token"], dict(options)
+        "plex",
+        server_uuid,
+        user_id,
+        url,
+        saved["token"],
+        dict(options) if isinstance(options, dict) else {},
+    )
+
+
+def _select_plex_access_row(users):
+    """Resolve WatchState's known Home/external duplicate for one numeric ID.
+
+    v1.11.1 GetUsersList deduplicates Home/external rows only when their names
+    also agree. Different display names can therefore leave two representations
+    of the same ID. Prefer Home regardless of list order or token differences,
+    but never use an external token to bypass failed Home authentication.
+    """
+    if len(users) == 1:
+        return users[0]
+    if (
+        len(users) == 2
+        and sum(row.get("type") == "H" for row in users) == 1
+        and sum(row.get("type") == "E" for row in users) == 1
+        and all(
+            row.get("uuid") is None or isinstance(row.get("uuid"), str) for row in users
+        )
+    ):
+        uuids = {row["uuid"] for row in users if row.get("uuid")}
+        if len(uuids) <= 1:
+            return next(row for row in users if row.get("type") == "H")
+    raise WatchStateError(
+        "plex_user_ambiguous",
+        "WatchState returned conflicting or duplicate records for the selected Plex user. Review its Plex backend users before continuing; no account was chosen.",
     )
 
 
@@ -310,7 +337,12 @@ def resolve_accounts(
         matches = [row for row in candidates if row["id"] == str(plex_user_id)]
     else:
         matches = [row for row in candidates if matches_plex_profile(source, row)]
-    if len(matches) != 1:
+    if (
+        len(matches) != 1
+        or not str(matches[0]["id"]).isascii()
+        or not str(matches[0]["id"]).isdigit()
+        or int(matches[0]["id"]) <= 0
+    ):
         raise WatchStateError(
             "choose_plex_user",
             "Select and confirm the exact Plex account; Wizarr could not verify it automatically.",
@@ -346,17 +378,34 @@ def resolve_accounts(
         "plex", ps.url, ps.api_key, plex_uuid, target_user=remote_id, tokens=True
     )
     users = [row for row in plex_users if str(row.get("id", "")) == remote_id]
-    if (
-        len(users) != 1
-        or not isinstance(users[0].get("token"), str)
-        or not users[0]["token"]
-        or not users[0].get("uuid")
-    ):
+    if not users:
         raise WatchStateError(
-            "plex_access",
-            "WatchState could not obtain access for this exact Plex user. Check their server sharing; protected Plex Home accounts may need setup in WatchState first.",
+            "plex_user_missing",
+            "WatchState did not return the selected Plex user. Refresh its Plex backend users and check that this account still has access to the server.",
         )
-    row = users[0]
+    row = _select_plex_access_row(users)
+    if not isinstance(row.get("token"), str) or not row["token"].strip():
+        if row.get("type") == "H" and (
+            row.get("protected") is True or row.get("pinRequired") is True
+        ):
+            raise WatchStateError(
+                "plex_home_pin_required",
+                "WatchState could not obtain access for this protected Plex Home user. Configure this exact user's access and PIN in WatchState, then retry here. Wizarr does not collect the PIN.",
+            )
+        raise WatchStateError(
+            "plex_token_unavailable",
+            "WatchState found the selected Plex user but returned no usable access token. Check this user's server sharing and configure their access in WatchState, then retry here.",
+        )
+    # Mirror v1.11.1 useBackendSetup: UUID is optional; numeric user ID remains
+    # authoritative. Guest controls the external-user flag for both H/E rows.
+    options = {
+        "ADMIN_TOKEN": ps.api_key,
+        "plex_user_uuid": row.get("uuid") if isinstance(row.get("uuid"), str) else "",
+    }
+    if isinstance(row.get("name"), str):
+        options["plex_user_name"] = row["name"]
+    if row.get("guest") is True:
+        options["plex_external_user"] = True
     return (
         BackendAccount(
             "plex",
@@ -364,7 +413,7 @@ def resolve_accounts(
             remote_id,
             ps.url,
             row["token"],
-            {"plex_user_uuid": row["uuid"], "ADMIN_TOKEN": ps.api_key},
+            options,
         ),
         BackendAccount("emby", emby_uuid, str(destination.token), es.url, es.api_key),
     )

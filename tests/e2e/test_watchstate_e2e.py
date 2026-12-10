@@ -477,3 +477,91 @@ def test_unresolved_match_rejects_tampered_plex_selection(
     assert not link.plex_remote_id
     assert not link.command_token
     assert api.writes == api.jobs == api.patch_calls == []
+
+
+@pytest.mark.parametrize("protected_home", [False, True])
+def test_plex_access_failure_explains_next_step_without_command_history(
+    unresolved_plex_pair, monkeypatch, app, protected_home
+):
+    page, base, user_id, link_id, api = unresolved_plex_pair
+    link = db.session.get(WatchStateLink, link_id)
+    emby_remote_id = link.emby_user.token
+    monkeypatch.setattr(
+        api, "server_uuid", lambda kind, *_: f"{kind}-uuid", raising=False
+    )
+
+    def server_users(kind, *_args, **_kwargs):
+        if kind == "emby":
+            return [{"id": emby_remote_id}]
+        return [
+            {
+                "id": "42",
+                "name": "actual_login",
+                "token": "",
+                "type": "H" if protected_home else "E",
+                "protected": protected_home,
+                "raw_response": "PRIVATE-RAW-RESPONSE-TOKEN",
+            }
+        ]
+
+    monkeypatch.setattr(api, "server_users", server_users, raising=False)
+    page.goto(base + f"/users/{user_id}/watchstate")
+    page.locator('button[value="choose_plex"]').click()
+    page.get_by_label("Plex account", exact=True).select_option("42")
+    page.get_by_role(
+        "button", name="Confirm Plex account and create match", exact=True
+    ).click()
+    expect(page.get_by_test_id("watchstate-pair")).to_have_attribute(
+        "data-state", "queued"
+    )
+    page.evaluate("window.watchstateDocumentMarker = true")
+    watchstate.process_pending(app)
+    expect(page.get_by_test_id("watchstate-pair")).to_have_attribute(
+        "data-state", "error", timeout=10_000
+    )
+    expect(page.get_by_text("No sync was started.", exact=True)).to_be_visible()
+    if protected_home:
+        expect(
+            page.get_by_text(
+                "Configure this exact user's access and PIN in WatchState", exact=False
+            )
+        ).to_be_visible()
+        expect(
+            page.get_by_text("Wizarr does not collect the PIN.", exact=False)
+        ).to_be_visible()
+    else:
+        expect(
+            page.get_by_text(
+                "Check this user's server sharing and configure their access in WatchState",
+                exact=False,
+            )
+        ).to_be_visible()
+    expect(
+        page.get_by_text(
+            "For the full warning, open WatchState’s Console command history.",
+            exact=False,
+        )
+    ).to_have_count(0)
+    expect(
+        page.get_by_text(
+            "Confirm the Plex account below, then create the match.", exact=False
+        )
+    ).to_have_count(0)
+    assert "PRIVATE-RAW-RESPONSE-TOKEN" not in page.content()
+    assert "PRIVATE-CANDIDATE-TOKEN" not in page.content()
+    assert "PRIVATE-PLEX-TOKEN" not in page.content()
+    assert page.evaluate("window.watchstateDocumentMarker === true")
+    assert api.writes == api.jobs == api.patch_calls == []
+    db.session.expire_all()
+    assert not db.session.get(WatchStateLink, link_id).command_token
+    page.set_viewport_size({"width": 1440, "height": 1100})
+    capture(
+        page, f"plex-access-{'protected' if protected_home else 'sharing'}-desktop.png"
+    )
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    capture(
+        page, f"plex-access-{'protected' if protected_home else 'sharing'}-mobile.png"
+    )
+    page.locator('button[value="choose_plex"]').click()
+    expect(page.get_by_label("Plex account", exact=True)).to_be_visible()

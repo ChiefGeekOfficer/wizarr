@@ -74,6 +74,15 @@ Plex account ID in the advanced field when first selecting the pair. This is not
 again before use. Plex Home accounts that require a PIN may need access configured
 in WatchState first.
 
+WatchState can list a Plex Home member twice: once as a Home user and once as a
+shared user. Wizarr recognizes one Home/shared pair with the same exact numeric
+account ID and no conflicting user UUIDs, and uses the Home record's access.
+Different display names or access tokens do not by themselves mean different
+accounts. Other duplicate or conflicting records require review. If access
+cannot be obtained, the page identifies the failed check; choosing the same
+account again does not repair a missing token. Matching failures do not start a
+history sync or require deleting either media-server account.
+
 Once the pair exists, the page offers:
 
 | Action | Effect |

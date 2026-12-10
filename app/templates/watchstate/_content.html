@@ -88,7 +88,7 @@
       </div>
       <p class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ _("Not matched yet") if not link.identity or not link.plex_backend or not link.emby_backend else (_("Two-way sync configured") if link.mode == 'two_way' else _("Match saved · sync managed separately")) }}</p>
       {% if result.message %}<p class="break-words text-sm text-gray-600 dark:text-gray-300">{{ result.message }}</p>{% endif %}
-      {% if result.state in ["review", "error"] and not link.identity and not link.command and not result.phases %}<p class="text-sm text-gray-600 dark:text-gray-300">{{ _("No sync was started. Confirm the Plex account below, then create the match.") }}</p>{% endif %}
+      {% if result.state in ["review", "error"] and not link.identity and not link.command and not result.phases %}<p class="text-sm text-gray-600 dark:text-gray-300">{{ _("No sync was started.") }}</p>{% endif %}
       {% if result.state in ["review", "error"] and (link.command or result.phases) %}<p class="text-sm text-gray-600 dark:text-gray-300">{{ _("For the full warning, open WatchState’s Console command history. Use this account’s identity in Match details and the finish time below to find the command. Review it before retrying.") }}</p>{% endif %}
       {% if result.phases %}
         <div data-testid="watchstate-results"

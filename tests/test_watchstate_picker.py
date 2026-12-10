@@ -175,6 +175,25 @@ def test_plex_picker_rejects_unrelated_user(admin_client, session, unresolved):
     assert api.jobs == api.writes == []
 
 
+def test_access_failure_does_not_direct_user_back_to_account_selection(
+    admin_client, session, unresolved
+):
+    source_id, _, link_id, api, _reads = unresolved
+    link = session.get(WatchStateLink, link_id)
+    link.plex_remote_id = "42"
+    link.message = (
+        "WatchState found the selected Plex user but returned no usable access token. "
+        "Check this user's server sharing and configure their access in WatchState, then retry here."
+    )
+    session.commit()
+    body = admin_client.get(f"/users/{source_id}/watchstate").get_data(as_text=True)
+    assert "No sync was started." in body
+    assert "no usable access token" in body
+    assert "Confirm the Plex account below" not in body
+    assert "Console command history" not in body
+    assert api.jobs == api.writes == []
+
+
 def test_command_history_help_only_shows_for_a_real_command(
     admin_client, session, unresolved
 ):
