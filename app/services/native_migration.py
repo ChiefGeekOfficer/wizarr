@@ -167,7 +167,10 @@ def approve(job):
 
 
 def discard(job):
-    if job.state not in ("preview", "blocked", "review") or job.lease:
+    now = utcnow()
+    if job.state not in ("preview", "blocked", "review") or (
+        job.lease and (not job.lease_until or job.lease_until > now)
+    ):
         raise ValueError("Wait for this migration to stop before closing its preview.")
     if NativeMigrationItem.query.filter(
         NativeMigrationItem.job_id == job.id,
@@ -176,12 +179,33 @@ def discard(job):
         raise ValueError(
             "An uncertain write must be verified before this target can be released."
         )
-    NativeMigrationJob.query.filter(
+    unresolved = db.exists().where(
+        NativeMigrationItem.job_id == job.id,
+        NativeMigrationItem.state.in_(("writing", "uncertain")),
+    )
+    changed = NativeMigrationJob.query.filter(
         NativeMigrationJob.id == job.id,
         NativeMigrationJob.state == job.state,
-        NativeMigrationJob.lease.is_(None),
-    ).update({"state": "discarded", "active_key": None, "updated_at": utcnow()})
+        or_(
+            NativeMigrationJob.lease.is_(None),
+            NativeMigrationJob.lease_until <= now,
+        ),
+        ~unresolved,
+    ).update(
+        {
+            "state": "discarded",
+            "active_key": None,
+            "lease": None,
+            "lease_until": None,
+            "updated_at": now,
+        },
+        synchronize_session=False,
+    )
     db.session.commit()
+    if changed != 1:
+        raise ValueError(
+            "This migration changed. Reload its current status before closing it."
+        )
 
 
 def recheck(job):

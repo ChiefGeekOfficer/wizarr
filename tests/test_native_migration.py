@@ -544,3 +544,90 @@ def test_uncertain_update_cannot_be_closed_or_release_target_lock(accounts):
         service.discard(job)
     assert job.active_key is not None and item(job).state == "uncertain"
     assert store["writes"] == ["t"]
+
+
+@pytest.mark.parametrize("state", ["preview", "review", "blocked"])
+def test_expired_terminal_lease_can_be_closed_without_remote_writes(accounts, state):
+    job = preview(accounts)
+    job.state = state
+    job.lease = "crashed-worker"
+    job.lease_until = utcnow() - timedelta(seconds=1)
+    item(job).state = "failed"
+    db.session.commit()
+    before_reads = list(accounts[2]["reads"])
+    service.discard(job)
+    db.session.refresh(job)
+    assert job.state == "discarded" and job.active_key is None
+    assert job.lease is None and job.lease_until is None
+    assert accounts[2]["writes"] == [] and accounts[2]["reads"] == before_reads
+
+
+@pytest.mark.parametrize("deadline", ["future", "unknown"])
+def test_live_or_unknown_terminal_lease_cannot_be_closed(accounts, deadline):
+    job = preview(accounts)
+    job.state = "review"
+    job.lease = "live-worker"
+    job.lease_until = utcnow() + timedelta(minutes=1) if deadline == "future" else None
+    db.session.commit()
+    with pytest.raises(ValueError, match="Wait for this migration"):
+        service.discard(job)
+    db.session.refresh(job)
+    assert job.state == "review" and job.active_key is not None
+    assert job.lease == "live-worker" and accounts[2]["writes"] == []
+
+
+@pytest.mark.parametrize("state", ["writing", "uncertain"])
+def test_expired_terminal_lease_does_not_release_uncertain_write(accounts, state):
+    job = preview(accounts)
+    job.state = "review"
+    job.lease = "crashed-worker"
+    job.lease_until = utcnow() - timedelta(seconds=1)
+    item(job).state = state
+    db.session.commit()
+    with pytest.raises(ValueError, match="uncertain write"):
+        service.discard(job)
+    db.session.refresh(job)
+    assert job.state == "review" and job.active_key is not None
+    assert job.lease == "crashed-worker" and accounts[2]["writes"] == []
+
+
+@pytest.mark.parametrize("change", ["lease", "write_intent"])
+def test_close_cas_rechecks_lease_and_write_intentions(accounts, monkeypatch, change):
+    from sqlalchemy.orm import Query
+
+    job = preview(accounts)
+    job.state = "review"
+    job.lease = "expired-worker"
+    job.lease_until = utcnow() - timedelta(seconds=1)
+    db.session.commit()
+    original_update = Query.update
+
+    def interleave(query, values, **kwargs):
+        if values.get("state") == "discarded":
+            if change == "lease":
+                original_update(
+                    NativeMigrationJob.query.filter_by(id=job.id),
+                    {
+                        "lease": "replacement-worker",
+                        "lease_until": utcnow() + timedelta(minutes=5),
+                    },
+                    synchronize_session=False,
+                )
+            else:
+                original_update(
+                    NativeMigrationItem.query.filter_by(job_id=job.id),
+                    {"state": "writing"},
+                    synchronize_session=False,
+                )
+        return original_update(query, values, **kwargs)
+
+    monkeypatch.setattr(Query, "update", interleave)
+    with pytest.raises(ValueError, match="migration changed"):
+        service.discard(job)
+    db.session.refresh(job)
+    assert job.state == "review" and job.active_key is not None
+    if change == "lease":
+        assert job.lease == "replacement-worker"
+    else:
+        assert item(job).state == "writing"
+    assert accounts[2]["writes"] == []
