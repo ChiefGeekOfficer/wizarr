@@ -14,7 +14,7 @@ from app.services import invitation_email as mail
 HX = {
     "HX-Request": "true",
     "HX-Target": "inviteModalContent",
-    "HX-Current-URL": "http://192.168.12.10:5691/admin",
+    "HX-Current-URL": "http://192.0.2.10:5691/admin",
 }
 CONFIG = {
     "enabled": "true",
@@ -140,7 +140,7 @@ def test_create_and_email_is_targeted_private_and_idempotent(
     assert envelope["to_addrs"] == ["family@example.com"]
     body = message.get_content()
     assert f"https://invite.example.com/wizarr/j/{invite.code}" in body
-    assert "192.168." not in body
+    assert "192.0.2." not in body
     for private in (
         "PRIVATE_LABEL",
         "PRIVATE_NOTE",
