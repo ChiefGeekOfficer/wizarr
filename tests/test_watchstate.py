@@ -994,3 +994,60 @@ def test_copy_badge_requires_both_completed_phases(state, phase, details, comple
         result_details=details,
     )
     assert service.result_view(link)["completed_copy"] is completed
+
+
+def test_invalid_provisional_plex_choice_can_be_corrected_before_mapping(session, pair):
+    source, destination, _fake = pair
+    link = service.queue_pair(source, destination, "inspect", plex_remote_id="999")
+    link.state = "error"
+    session.commit()
+    corrected = service.queue_pair(source, destination, "inspect", plex_remote_id="42")
+    assert corrected.id == link.id
+    assert corrected.plex_remote_id == "42"
+    assert corrected.state == "queued"
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {"identity": "family"},
+        {"plex_server_uuid": "plex-uuid"},
+        {"command": "state:import"},
+        {"command_token": "saved-token", "phase": "failed"},
+        {"original_flags": {"plex": {"import": True}}},
+        {"result_details": {"import": {"status": "completed"}}},
+    ],
+)
+def test_verified_or_journaled_plex_choice_cannot_be_replaced(session, pair, evidence):
+    source, destination, _fake = pair
+    link = service.queue_pair(source, destination, "inspect", plex_remote_id="999")
+    link.state = "error"
+    for key, value in evidence.items():
+        setattr(link, key, value)
+    session.commit()
+    with pytest.raises(ValueError, match="different Plex user ID"):
+        service.queue_pair(source, destination, "inspect", plex_remote_id="42")
+    assert link.plex_remote_id == "999"
+
+
+@pytest.mark.parametrize("state", service.ACTIVE)
+def test_plex_selection_is_locked_during_every_active_operation(session, pair, state):
+    source, destination, _fake = pair
+    link = service.queue_pair(source, destination, "inspect", plex_remote_id="999")
+    link.state = state
+    session.commit()
+    assert service.can_choose_plex(link) is False
+
+
+def test_plex_selection_allowed_only_for_unverified_idle_pair(session, pair):
+    assert service.can_choose_plex(None) is True
+    source, destination, _fake = pair
+    link = service.queue_pair(source, destination, "inspect", plex_remote_id="999")
+    link.state = "error"
+    session.commit()
+    assert service.can_choose_plex(link) is True
+    link.instance_url = "http://watchstate.invalid"
+    assert service.can_choose_plex(link) is False
+    link.instance_url = None
+    link.mode = "two_way"
+    assert service.can_choose_plex(link) is False

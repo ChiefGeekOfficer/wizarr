@@ -508,3 +508,44 @@ def test_remote_read_cannot_overwrite_copy_queued_during_discovery(
     assert link.state == "queued"
     assert link.action == "copy"
     assert api.writes == api.jobs == []
+
+
+def test_plex_source_and_counterpart_share_title_and_email_matching(
+    session,
+    pair,  # noqa: F811
+    monkeypatch,
+):
+    source, _target, api = pair
+    source.username = "Family Display"
+    source.email = "FAMILY@EXAMPLE.COM"
+    session.commit()
+    monkeypatch.setattr(api, "server_uuid", lambda *_: "plex-uuid", raising=False)
+    profiles = [
+        {
+            "id": "42",
+            "name": "different_login",
+            "title": " family display ",
+            "email": "family@example.com",
+        }
+    ]
+    monkeypatch.setattr(discovery, "list_plex_candidates", lambda _user: profiles)
+    account = discovery._source_account(source, api, api.configs)
+    assert account.user_id == "42"
+    backend = {"type": "plex", "uuid": "plex-uuid", "user": "42"}
+    assert discovery._counterpart(api, backend).id == source.id
+    duplicate = User(
+        username="different_login",
+        email=source.email,
+        server_id=source.server_id,
+        token="other-local-id",
+        code="other",
+    )
+    session.add(duplicate)
+    session.commit()
+    assert discovery._counterpart(api, backend) is None
+    session.delete(duplicate)
+    session.commit()
+    profiles[0]["email"] = ""
+    assert discovery._counterpart(api, backend) is None
+    with pytest.raises(WatchStateError):
+        discovery._source_account(source, api, api.configs)

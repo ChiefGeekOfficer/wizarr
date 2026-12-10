@@ -88,7 +88,8 @@
       </div>
       <p class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ _("Not matched yet") if not link.identity or not link.plex_backend or not link.emby_backend else (_("Two-way sync configured") if link.mode == 'two_way' else _("Match saved · sync managed separately")) }}</p>
       {% if result.message %}<p class="break-words text-sm text-gray-600 dark:text-gray-300">{{ result.message }}</p>{% endif %}
-      {% if result.state in ["review", "error"] %}<p class="text-sm text-gray-600 dark:text-gray-300">{{ _("For the full warning, open WatchState’s Console command history. Use this account’s identity in Match details and the finish time below to find the command. Review it before retrying.") }}</p>{% endif %}
+      {% if result.state in ["review", "error"] and not link.identity and not link.command and not result.phases %}<p class="text-sm text-gray-600 dark:text-gray-300">{{ _("No sync was started. Confirm the Plex account below, then create the match.") }}</p>{% endif %}
+      {% if result.state in ["review", "error"] and (link.command or result.phases) %}<p class="text-sm text-gray-600 dark:text-gray-300">{{ _("For the full warning, open WatchState’s Console command history. Use this account’s identity in Match details and the finish time below to find the command. Review it before retrying.") }}</p>{% endif %}
       {% if result.phases %}
         <div data-testid="watchstate-results"
              class="space-y-3 rounded-xl border border-gray-200 p-4 dark:border-gray-700">
@@ -121,11 +122,43 @@
        name="link_id"
        value="{{ link.id }}">
             <p class="text-sm text-gray-600 dark:text-gray-400">{{ _("Save this pair in WatchState before syncing its history.") }}</p>
-            <button type="submit"
-                    name="action"
-                    value="create"
-                    class="{{ primary }}">{{ _("Create watch-history match") }}</button>
+            {% if link.id in plex_choices|default({}) %}
+              {% if plex_choices[link.id] %}
+                <label for="plex-account-{{ link.id }}"
+                       class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ _("Plex account") }}</label>
+                <select id="plex-account-{{ link.id }}"
+                        name="plex_remote_id"
+                        required
+                        class="{{ field }}">
+                  <option value="">{{ _("Choose Plex account") }}</option>
+                  {% for candidate in plex_choices[link.id] %}<option value="{{ candidate.id }}">{{ candidate.title or candidate.name }} · {{ candidate.name }}{% if candidate.email %} · {{ candidate.email }}{% endif %} · ID {{ candidate.id }}</option>{% endfor %}
+                </select>
+                <p class="text-sm text-gray-600 dark:text-gray-400">{{ _("Confirm this Plex account belongs to the person shown above. This saves the account match; it does not start syncing watch history.") }}</p>
+                <button type="submit"
+                        name="action"
+                        value="create"
+                        class="{{ primary }}">{{ _("Confirm Plex account and create match") }}</button>
+              {% else %}
+                <p class="text-sm text-gray-600 dark:text-gray-400">{{ _("Plex returned no shared accounts. Check the Plex connection and server sharing, then try again.") }}</p>
+              {% endif %}
+            {% else %}
+              <button type="submit"
+                      name="action"
+                      value="create"
+                      class="{{ primary }}">{{ _("Create watch-history match") }}</button>
+            {% endif %}
           </form>
+          {% if plex_selectable[link.id] and link.id not in plex_choices|default({}) %}
+            <form method="post"
+                  action="{{ url_for('watchstate.user', db_id=user.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="link_id" value="{{ link.id }}">
+              <button type="submit"
+                      name="action"
+                      value="choose_plex"
+                      class="{{ secondary }}">{{ _("Choose Plex account") }}</button>
+            </form>
+          {% endif %}
         {% else %}
           <form method="post"
                 action="{{ url_for('watchstate.user', db_id=user.id) }}"

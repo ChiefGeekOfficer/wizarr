@@ -220,10 +220,31 @@ def list_plex_candidates(source, client=None) -> list[dict]:  # noqa: ARG001
             "id": str(user.id),
             "name": str(getattr(user, "username", None) or getattr(user, "title", "")),
             "email": str(getattr(user, "email", "") or ""),
+            "title": str(getattr(user, "title", "") or ""),
         }
         for user in _plex_members(source)
         if getattr(user, "id", None)
     ]
+
+
+def matches_plex_profile(user, profile):
+    """Match one imported Plex row to its authoritative Plex profile.
+
+    Plex sync stores the title in Wizarr's username field. Both title and login
+    name are therefore valid only together with the same nonempty Plex email.
+    Callers must reject duplicate candidates; never compare across platforms.
+    """
+    name = (user.username or "").strip().casefold()
+    email = (user.email or "").strip().casefold()
+    names = {
+        str(profile.get(key) or "").strip().casefold() for key in ("name", "title")
+    }
+    return bool(
+        name
+        and email
+        and name in names
+        and email == str(profile.get("email") or "").strip().casefold()
+    )
 
 
 def _saved_plex_account(client, server_uuid, user_id, url):
@@ -272,7 +293,7 @@ def resolve_accounts(
     """Verify the selected local pair and obtain correctly scoped Plex access.
 
     An admin may supply an exact Plex ID. Automatic linking requires both original
-    Plex username and email to agree uniquely with the Wizarr source row.
+    Plex username or title plus email to agree uniquely with the Wizarr source row.
     """
     if (
         not destination.server
@@ -288,16 +309,7 @@ def resolve_accounts(
     if plex_user_id is not None:
         matches = [row for row in candidates if row["id"] == str(plex_user_id)]
     else:
-        username = (source.username or "").strip().casefold()
-        email = (source.email or "").strip().casefold()
-        matches = [
-            row
-            for row in candidates
-            if username
-            and email
-            and row["name"].strip().casefold() == username
-            and row["email"].strip().casefold() == email
-        ]
+        matches = [row for row in candidates if matches_plex_profile(source, row)]
     if len(matches) != 1:
         raise WatchStateError(
             "choose_plex_user",

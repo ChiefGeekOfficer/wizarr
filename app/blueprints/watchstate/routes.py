@@ -15,6 +15,7 @@ from app.extensions import db, limiter
 from app.models import User, WatchStateLink
 from app.services import watchstate, watchstate_discovery, watchstate_events
 from app.services.watchstate_client import WatchStateError
+from app.services.watchstate_identity import list_plex_candidates
 
 watchstate_bp = Blueprint("watchstate", __name__)
 
@@ -52,6 +53,7 @@ def user(db_id):
     if not account.server or account.server.server_type not in ("plex", "emby"):
         abort(404)
     error = None
+    plex_choices = {}
     if request.method == "POST":
         try:
             action = request.form.get("action")
@@ -82,13 +84,51 @@ def user(db_id):
                     link, action, request.form.get("command_token", "")
                 )
                 return redirect(url_for("watchstate.user", db_id=db_id))
-            watchstate.queue_pair(
-                account, target, action, request.form.get("plex_remote_id") or None
-            )
-            return redirect(url_for("watchstate.user", db_id=db_id))
+            if action == "choose_plex":
+                if not link_id:
+                    abort(400)
+                if not watchstate.config()["enabled"]:
+                    raise ValueError(
+                        "Enable the WatchState integration in Settings first."
+                    )
+                if link.state in watchstate.ACTIVE or link.phase:
+                    raise ValueError(
+                        "Wait for the current operation before choosing an account."
+                    )
+                if not watchstate.can_choose_plex(link):
+                    raise ValueError(
+                        "This account match is already established and cannot be reassigned here."
+                    )
+                plex, _emby = watchstate._pair(account, target)
+                plex_choices[link.id] = list_plex_candidates(plex)
+            else:
+                remote_id = request.form.get("plex_remote_id") or None
+                if remote_id:
+                    plex, _emby = watchstate._pair(account, target)
+                    choices = list_plex_candidates(plex)
+                    if link_id:
+                        plex_choices[link.id] = choices
+                    if (
+                        not remote_id.isdigit()
+                        or sum(row["id"] == remote_id for row in choices) != 1
+                    ):
+                        raise ValueError(
+                            "Choose a valid Plex account from the current account list."
+                        )
+                watchstate.queue_pair(account, target, action, remote_id)
+                return redirect(url_for("watchstate.user", db_id=db_id))
         except (ValueError, WatchStateError) as exc:
             error = str(exc)
     context = watchstate_events.page_context(db_id, error)
+    context["plex_choices"] = plex_choices
+    if plex_choices:
+        # Keep an explicit account selection stable while the admin reviews it.
+        # Loading choices is read-only and must not auto-enqueue discovery.
+        context["discovery"] = {
+            **context["discovery"],
+            "needs_check": False,
+            "active": False,
+        }
     initial = watchstate_events.render_snapshot(context)
     return render_template(
         "watchstate/user.html", version=initial["version"], **context

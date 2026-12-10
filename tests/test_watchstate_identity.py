@@ -336,3 +336,74 @@ def test_duplicate_existing_plex_access_is_not_arbitrarily_chosen(local_pair):
     with pytest.raises(WatchStateError):
         resolve_accounts(source, destination, client)
     assert "plex" not in client.calls
+
+
+def test_plex_title_with_same_email_resolves_when_login_name_differs(local_pair):
+    source, destination, members = local_pair
+    source.username = "  Family Display  "
+    source.email = "FAMILY@EXAMPLE.COM"
+    members[0].title = "family display"
+    members[0].username = "actual_login"
+    plex, _ = resolve_accounts(source, destination, DiscoveryClient())
+    assert plex.user_id == "42"
+
+
+@pytest.mark.parametrize(
+    "problem", ["no_email", "wrong_email", "duplicate", "email_only"]
+)
+def test_title_match_still_requires_unique_nonempty_same_plex_email(
+    local_pair, problem
+):
+    source, destination, members = local_pair
+    source.username = "Display"
+    members[0].title = "Display"
+    members[0].username = "login"
+    if problem == "no_email":
+        source.email = members[0].email = ""
+    elif problem == "wrong_email":
+        members[0].email = "other@example.com"
+    elif problem == "email_only":
+        members[0].title = "Other"
+    else:
+        members.append(
+            SimpleNamespace(
+                id=99, username="another", title="Display", email=source.email
+            )
+        )
+    with pytest.raises(WatchStateError) as exc:
+        resolve_accounts(source, destination, DiscoveryClient())
+    assert exc.value.code == "choose_plex_user"
+
+
+def test_explicit_plex_id_is_validated_uniquely_in_authoritative_list(local_pair):
+    source, destination, members = local_pair
+    source.username = "Changed locally"
+    source.email = ""
+    plex, _ = resolve_accounts(
+        source, destination, DiscoveryClient(), plex_user_id="42"
+    )
+    assert plex.user_id == "42"
+    for bad_id in ("999", "not-numeric", True):
+        with pytest.raises(WatchStateError):
+            resolve_accounts(
+                source, destination, DiscoveryClient(), plex_user_id=bad_id
+            )
+    members.append(SimpleNamespace(id=42, username="other", email="other@example.com"))
+    with pytest.raises(WatchStateError):
+        resolve_accounts(source, destination, DiscoveryClient(), plex_user_id="42")
+
+
+def test_plex_candidate_title_is_redacted_with_other_public_choice_fields(local_pair):
+    from app.services.watchstate_identity import list_plex_candidates
+
+    source, _destination, members = local_pair
+    members[0].title = "Display Name"
+    members[0].token = "PRIVATE-TOKEN"
+    assert list_plex_candidates(source) == [
+        {
+            "id": "42",
+            "name": "Family",
+            "email": "family@example.com",
+            "title": "Display Name",
+        }
+    ]

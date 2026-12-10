@@ -63,9 +63,14 @@ never establish a cross-server match.
 
 Account matching uses the actual server UUIDs and remote user IDs. For a Plex
 account without a saved remote ID, automatic resolution requires a unique match
-of both its original Plex username and email. When that cannot be established,
-an administrator can supply the exact numeric Plex account ID in the advanced
-field. This is not the Wizarr database user ID. The remote account is validated
+of its Plex username or Plex display name together with its Plex email. The
+Plex and Emby accounts may use different email addresses. When that cannot be established,
+choose **Choose Plex account** on the saved pair. Wizarr loads the current
+Plex account list with display names, usernames, emails, and numeric IDs. Select
+the correct person and choose **Confirm Plex account and create match**. Loading
+the choices does not change WatchState; confirming creates/reuses the match
+without starting a sync. An administrator can also supply the exact numeric
+Plex account ID in the advanced field when first selecting the pair. This is not the Wizarr database user ID. The remote account is validated
 again before use. Plex Home accounts that require a PIN may need access configured
 in WatchState first.
 

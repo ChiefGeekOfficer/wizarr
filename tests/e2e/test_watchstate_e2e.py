@@ -367,3 +367,113 @@ def test_sync_needing_attention_explains_phase_and_failure_counts(watchstate_pag
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     capture(page, "sync-needs-attention-mobile.png")
+
+
+@pytest.fixture
+def unresolved_plex_pair(watchstate_page, monkeypatch):
+    from types import SimpleNamespace
+
+    from tests.test_watchstate import FakeWatchState
+
+    page, base, user_id, emby_id = watchstate_page
+    configure(page, base)
+    cached_discovery(user_id)
+    link = WatchStateLink(
+        plex_user_id=user_id,
+        emby_user_id=emby_id,
+        state="error",
+        action="create",
+        message="Select and confirm the exact Plex account; Wizarr could not verify it automatically.",
+    )
+    db.session.add(link)
+    db.session.commit()
+    api = FakeWatchState()
+    monkeypatch.setattr(watchstate, "client", lambda: api)
+    monkeypatch.setattr(
+        "app.services.watchstate_identity._plex_members",
+        lambda _source: [
+            SimpleNamespace(
+                id=42,
+                username="actual_login",
+                title="Aunt Jane",
+                email="jane@example.com",
+                token="PRIVATE-CANDIDATE-TOKEN",
+            ),
+            SimpleNamespace(
+                id=67,
+                username="other_login",
+                title="Other Person",
+                email="other@example.com",
+                token="OTHER-PRIVATE-CANDIDATE-TOKEN",
+            ),
+        ],
+    )
+    return page, base, user_id, link.id, api
+
+
+def test_unresolved_match_selects_redacted_plex_account_without_sync(
+    unresolved_plex_pair,
+):
+    page, base, user_id, link_id, api = unresolved_plex_pair
+    page.set_viewport_size({"width": 1440, "height": 1100})
+    page.goto(base + f"/users/{user_id}/watchstate")
+    expect(
+        page.get_by_text(
+            "For the full warning, open WatchState’s Console command history.",
+            exact=False,
+        )
+    ).to_have_count(0)
+    page.locator('button[value="choose_plex"]').click()
+    chooser = page.get_by_label("Plex account", exact=True)
+    expect(chooser).to_be_visible()
+    expect(chooser).to_contain_text("actual_login")
+    expect(chooser).to_contain_text("Aunt Jane")
+    expect(chooser).to_contain_text("jane@example.com")
+    assert "PRIVATE-CANDIDATE-TOKEN" not in page.content()
+    assert "PRIVATE-PLEX-TOKEN" not in page.content()
+    assert api.writes == api.jobs == api.patch_calls == []
+    db.session.expire_all()
+    assert db.session.get(WatchStateLink, link_id).state == "error"
+    capture(page, "plex-account-choice-desktop.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    capture(page, "plex-account-choice-mobile.png")
+    chooser.select_option("42")
+    page.get_by_role(
+        "button", name="Confirm Plex account and create match", exact=True
+    ).click()
+    expect(page.get_by_test_id("watchstate-pair")).to_have_attribute(
+        "data-state", "queued"
+    )
+    db.session.expire_all()
+    link = db.session.get(WatchStateLink, link_id)
+    assert link.plex_remote_id == "42"
+    assert link.action == "create"
+    assert not link.command_token
+    assert api.writes == api.jobs == api.patch_calls == []
+
+
+@pytest.mark.parametrize("invalid_id", ["not-a-plex-id", "999"])
+def test_unresolved_match_rejects_tampered_plex_selection(
+    unresolved_plex_pair, invalid_id
+):
+    page, base, user_id, link_id, api = unresolved_plex_pair
+    page.goto(base + f"/users/{user_id}/watchstate")
+    page.locator('button[value="choose_plex"]').click()
+    chooser = page.get_by_label("Plex account", exact=True)
+    chooser.evaluate(
+        "(select, value) => select.add(new Option('Invalid account', value))",
+        invalid_id,
+    )
+    chooser.select_option(invalid_id)
+    page.get_by_role(
+        "button", name="Confirm Plex account and create match", exact=True
+    ).click()
+    expect(page.get_by_role("alert")).to_be_visible()
+    expect(page.get_by_label("Plex account", exact=True)).to_be_visible()
+    db.session.expire_all()
+    link = db.session.get(WatchStateLink, link_id)
+    assert link.state == "error"
+    assert not link.plex_remote_id
+    assert not link.command_token
+    assert api.writes == api.jobs == api.patch_calls == []

@@ -52,6 +52,9 @@ def page_context(db_id, error=None):
         "user": account,
         "links": links,
         "results": {link.id: watchstate.result_view(link) for link in links},
+        "plex_selectable": {
+            link.id: watchstate.can_choose_plex(link) for link in links
+        },
         "candidates": candidates,
         "config": cfg,
         "discovery": discovery,

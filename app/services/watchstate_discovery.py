@@ -22,6 +22,7 @@ from app.services.watchstate_identity import (
     _inspect,
     _same_account,
     list_plex_candidates,
+    matches_plex_profile,
 )
 
 ACTIVE = ("queued", "checking")
@@ -161,16 +162,7 @@ def _source_account(user, api, configs):  # noqa: ARG001
             if len(saved) != 1:
                 matches = []
         else:
-            username = (user.username or "").strip().casefold()
-            email = (user.email or "").strip().casefold()
-            matches = [
-                row
-                for row in rows
-                if username
-                and email
-                and row["name"].strip().casefold() == username
-                and row["email"].strip().casefold() == email
-            ]
+            matches = [row for row in rows if matches_plex_profile(user, row)]
         if len(matches) != 1:
             raise WatchStateError(
                 "ambiguous",
@@ -228,15 +220,8 @@ def _counterpart(api, backend):
             if exact:
                 candidates.extend(exact)
             else:
-                name = profiles[0]["name"].strip().casefold()
-                email = profiles[0]["email"].strip().casefold()
                 candidates.extend(
-                    u
-                    for u in users
-                    if name
-                    and email
-                    and (u.username or "").strip().casefold() == name
-                    and (u.email or "").strip().casefold() == email
+                    u for u in users if matches_plex_profile(u, profiles[0])
                 )
     if len(candidates) != 1:
         return None

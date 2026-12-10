@@ -149,6 +149,30 @@ def _pair(source, destination, *, allow_disabled=False):
     return pair["plex"], pair["emby"]
 
 
+def can_choose_plex(link):
+    """Allow initial selection/correction only before any verified mapping or work."""
+    if link is None:
+        return True
+    return link.state not in ACTIVE and not any(
+        (
+            link.identity,
+            link.instance_url,
+            link.mode == "two_way",
+            link.plex_backend,
+            link.emby_backend,
+            link.plex_server_uuid,
+            link.emby_server_uuid,
+            link.emby_remote_id,
+            link.command,
+            link.command_token,
+            link.command_submitted_at,
+            link.phase,
+            link.original_flags,
+            link.result_details,
+        )
+    )
+
+
 def queue_pair(source, destination, action, plex_remote_id=None, *, automatic=False):
     if not config()["enabled"]:
         raise ValueError("Enable the WatchState integration in Settings first.")
@@ -186,7 +210,7 @@ def queue_pair(source, destination, action, plex_remote_id=None, *, automatic=Fa
     if plex_remote_id:
         if not str(plex_remote_id).isdigit():
             raise ValueError("The Plex remote user ID must be numeric.")
-        if link.plex_remote_id and str(plex_remote_id) != link.plex_remote_id:
+        if str(plex_remote_id) != link.plex_remote_id and not can_choose_plex(link):
             raise ValueError(
                 "This mapping already belongs to a different Plex user ID."
             )
