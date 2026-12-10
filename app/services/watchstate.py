@@ -5,6 +5,7 @@ blindly replayed. Remote command completion is not item-level verification.
 """
 
 import base64
+import copy
 import hashlib
 import re
 import shlex
@@ -12,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 from cryptography.fernet import Fernet, InvalidToken
 from flask import current_app
+from sqlalchemy import JSON, or_
 from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
@@ -653,7 +655,144 @@ def result_view(link):
         "phases": phases,
         "legacy_completion": legacy,
         "completed_copy": completed,
+        "can_refresh_export": can_refresh_export_result(link),
     }
+
+
+def can_refresh_export_result(link):
+    """Only a retained, completed and explicitly scoped export can be replayed."""
+    details = link.result_details if isinstance(link.result_details, dict) else {}
+    if not (
+        link.action == "copy"
+        and link.state == "ready"
+        and link.phase is None
+        and not link.original_flags
+        and link.instance_url
+        and isinstance(details.get("export"), dict)
+        and details["export"].get("status") == "completed"
+        and re.fullmatch(r"[a-fA-F0-9]{64}", link.command_token or "")
+        and link.identity
+        and link.emby_backend
+    ):
+        return False
+    try:
+        args = shlex.split(link.command or "")
+    except ValueError:
+        return False
+    expected = [
+        "state:export",
+        "--user",
+        link.identity,
+        "--select-backend",
+        link.emby_backend,
+        "--force-full",
+    ]
+    return args in (expected, [*expected, "-v"], [*expected, "-v", "--jsonl"])
+
+
+def refresh_export_result(link):
+    """Re-read this saved export's history without submitting or changing a job."""
+    if not can_refresh_export_result(link):
+        raise ValueError(
+            "This export has no completed saved command to refresh. No sync was started."
+        )
+    cfg = config()
+    if not cfg["enabled"] or not cfg["configured"]:
+        raise ValueError(
+            "Enable and configure WatchState before refreshing this result."
+        )
+    if cfg["url"] != link.instance_url:
+        raise ValueError(
+            "The saved export belongs to a different WatchState installation. No result was changed."
+        )
+    fields = (
+        "id",
+        "state",
+        "action",
+        "phase",
+        "command",
+        "command_token",
+        "instance_url",
+        "identity",
+        "emby_backend",
+        "result_details",
+        "updated_at",
+        "original_flags",
+    )
+    saved = {name: copy.deepcopy(getattr(link, name)) for name in fields}
+    api = client()
+    api.check_version()
+    jobs = [
+        item for item in api.commands() if item.get("token") == saved["command_token"]
+    ]
+    if not jobs:
+        raise ValueError(
+            "Saved export history is no longer available in WatchState. No sync was started."
+        )
+    if len(jobs) != 1 or jobs[0].get("command") != saved["command"]:
+        raise ValueError(
+            "WatchState's saved command does not match this export. No result was changed."
+        )
+    job = jobs[0]
+    if (
+        job.get("status") != "completed"
+        or type(job.get("exit_code")) is not int
+        or job["exit_code"] != 0
+        or job.get("outcome") != "success"
+    ):
+        raise ValueError(
+            "WatchState has not confirmed this saved export completed successfully. No result was changed."
+        )
+    try:
+        output = api.command_output(saved["command_token"])
+    except WatchStateError as exc:
+        if exc.status in (404, 410):
+            raise ValueError(
+                "Saved export history is no longer available in WatchState. No sync was started."
+            ) from None
+        raise
+    refreshed = output_details(
+        output, "export", saved["identity"], [saved["emby_backend"]]
+    )
+    if refreshed.get("status") != "completed" or refreshed.get("reason"):
+        raise ValueError(
+            "The saved export output could not be verified for this account. No result was changed."
+        )
+    if refreshed.get("export_count_status") != "confirmed" or not isinstance(
+        refreshed.get("export_counts"), dict
+    ):
+        raise ValueError(
+            "Saved export history does not contain verifiable update counts. No result was changed or sync started."
+        )
+    export = dict(refreshed)
+    # Re-reading a transcript is not a new completion or a new operation.
+    export["finished_at"] = saved["result_details"]["export"].get("finished_at")
+    export["exit_code"] = saved["result_details"]["export"].get("exit_code")
+    db.session.expire_all()
+    if config()["url"] != saved["instance_url"]:
+        raise ValueError(
+            "The WatchState connection changed while refreshing. No result was changed."
+        )
+    guards = [
+        or_(
+            WatchStateLink.original_flags.is_(None),
+            WatchStateLink.original_flags == JSON.NULL,
+        )
+        if name == "original_flags" and value is None
+        else getattr(WatchStateLink, name) == value
+        for name, value in saved.items()
+    ]
+    changed = WatchStateLink.query.filter(*guards).update(
+        {"result_details": {**saved["result_details"], "export": export}},
+        synchronize_session=False,
+    )
+    if changed != 1:
+        db.session.rollback()
+        raise ValueError(
+            "This account's operation changed while refreshing. Reload the page to see its current result."
+        )
+    db.session.commit()
+    db.session.refresh(link)
 
 
 def _record_result(link, details, item):

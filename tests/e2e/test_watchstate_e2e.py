@@ -699,3 +699,99 @@ def test_export_count_states_are_explicit_and_never_invent_success(
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     capture(page, f"export-{scenario}-mobile.png")
+
+
+def test_saved_export_counts_refresh_without_starting_another_sync(
+    watchstate_page, monkeypatch
+):
+    from tests.test_watchstate import FakeWatchState
+    from tests.test_watchstate_output import (
+        PUSH_TEMPLATE,
+        WATCHED_TEMPLATE,
+        callback_fields,
+        callback_record,
+        export_jsonl,
+    )
+
+    page, base, user_id, emby_id = watchstate_page
+    configure(page, base)
+    cached_discovery(user_id, "matched")
+    api = FakeWatchState()
+    token = "a" * 64
+    command = "state:export --user family --select-backend emby_target --force-full -v --jsonl"
+    link = WatchStateLink(
+        plex_user_id=user_id,
+        emby_user_id=emby_id,
+        identity="family",
+        plex_backend="plex_source",
+        emby_backend="emby_target",
+        instance_url=watchstate.config()["url"],
+        state="ready",
+        action="copy",
+        phase=None,
+        command=command,
+        command_token=token,
+        message=watchstate.COPY_COMPLETED_MESSAGE,
+        result_details={
+            "import": {
+                "status": "completed",
+                "exit_code": 0,
+                "finished_at": "2026-12-09T22:00:00Z",
+            },
+            "export": {
+                "status": "completed",
+                "finished_at": "2026-12-09T22:00:02Z",
+                "exit_code": 0,
+                "export_count_status": "unavailable",
+            },
+        },
+    )
+    db.session.add(link)
+    db.session.commit()
+    api.jobs = [
+        {
+            "token": token,
+            "command": command,
+            "status": "completed",
+            "exit_code": 0,
+            "outcome": "success",
+        }
+    ]
+    records = []
+    for number in range(2):
+        fields = callback_fields(f"movie-{number}")
+        records.extend(
+            [
+                callback_record(WATCHED_TEMPLATE, fields),
+                callback_record(PUSH_TEMPLATE, {**fields, "response.status_code": 200}),
+            ]
+        )
+    api.outputs[token] = export_jsonl(records, no_changes=False)
+    monkeypatch.setattr(watchstate, "client", lambda: api)
+    page.goto(base + f"/users/{user_id}/watchstate")
+    expect(page.get_by_test_id("export-counts")).to_contain_text(
+        "Export counts unavailable"
+    )
+    page.get_by_role("button", name="Refresh export result", exact=True).click()
+    expect(page.get_by_test_id("export-counts")).to_contain_text(
+        "Watched-state updates confirmed in Emby: 2"
+    )
+    assert len(api.jobs) == 1 and api.writes == api.patch_calls == []
+    assert token not in page.content()
+    assert "Synthetic Film" not in page.content()
+    db.session.expire_all()
+    assert db.session.get(WatchStateLink, link.id).command_token == token
+    page.set_viewport_size({"width": 1440, "height": 1100})
+    capture(page, "saved-export-refreshed-desktop.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    capture(page, "saved-export-refreshed-mobile.png")
+    api.jobs = []
+    page.get_by_role("button", name="Refresh export result", exact=True).click()
+    expect(page.get_by_role("alert")).to_contain_text(
+        "Saved export history is no longer available"
+    )
+    expect(page.get_by_test_id("export-counts")).to_contain_text(
+        "Watched-state updates confirmed in Emby: 2"
+    )
+    assert api.writes == api.jobs == api.patch_calls == []

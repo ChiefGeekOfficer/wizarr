@@ -187,15 +187,22 @@ Emby account, and separately shows recognized failed requests. These are
 operations recorded in the command output, not unique titles or an independent
 read-back of Emby's state. Repeated operations count separately; unlogged progress
 resets and suppressed records are not included. Queued/sent request totals are
-never presented as confirmed updates.
+never presented as confirmed updates. WatchState can emit both an item-specific
+and a generic acknowledgement for one full-export request. Wizarr correlates
+those callbacks by account, backend, item ID and state, counting the operation
+once; unresolved or contradictory acknowledgements remain unavailable.
 
 An export that reports failures still shows its recorded counts with a review
 status; confirmed updates do not turn a failed command into a successful sync.
 An explicit zero requires a complete recognized run, not merely missing update
 records. Old runs, unrecognized output, or incomplete replay show **Export counts
 unavailable for this run**, never an assumed zero. Existing completed runs are
-not rerun to collect counts. Check a few watched items in Emby when you need to
-confirm the end result.
+not rerun to collect counts. **Refresh export result** re-reads a retained,
+completed export command and recalculates its result without starting a sync or
+changing WatchState settings. This can recover counts after a parser update; it
+cannot recover a transcript that WatchState has expired, or add structured
+records to older text-only runs. The original finish time is preserved. Check a
+few watched items in Emby when you need to confirm the end result.
 
 When work needs review, the page shows the affected phase and a safe reason,
 including whether export was started. Raw warning/error text can contain tokens

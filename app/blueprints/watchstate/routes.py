@@ -77,6 +77,11 @@ def user(db_id):
                 if not target_id:
                     raise ValueError("Select the account on the other platform.")
                 target = db.get_or_404(User, target_id)
+            if action == "refresh_export_result":
+                if not link_id:
+                    abort(400)
+                watchstate.refresh_export_result(link)
+                return redirect(url_for("watchstate.user", db_id=db_id))
             if action in ("recover", "abandon"):
                 if not link_id:
                     abort(400)

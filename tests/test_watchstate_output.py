@@ -620,3 +620,187 @@ def test_dry_run_with_contradictory_success_notice_never_claims_updates():
     )
     assert details["export_count_status"] == "unavailable"
     assert "export_counts" not in details
+
+
+def callback_record(message, fields, level="notice"):
+    """Real full-export Request.extras.context has item.*, not history.*.
+
+    send_requests invokes the backend callback and ExportCommand's generic
+    callback for the same response. r_array leaves missing placeholders literal.
+    """
+    payload = json.loads(json_record(message, fields, level))
+    payload["fields"] = dict(fields)
+    payload["message"] = re.sub(
+        r"\{([^{}]+)\}", lambda match: str(fields.get(match[1], match[0])), message
+    )
+    return json.dumps(payload) + "\n"
+
+
+def callback_fields(item_id="movie-1"):
+    return {
+        "identity.user": "family",
+        "identity.backend": "emby_target",
+        "item.id": item_id,
+        "item.type": "Movie",
+        "item.title": "Synthetic Film",
+        "play_state": "Played",
+    }
+
+
+def test_full_export_dual_callbacks_count_89_operations_not_178_acknowledgements():
+    records = []
+    for index in range(89):
+        fields = callback_fields(f"movie-{index}")
+        records.extend(
+            [
+                callback_record(WATCHED_TEMPLATE, fields),
+                callback_record(PUSH_TEMPLATE, {**fields, "response.status_code": 200}),
+            ]
+        )
+    details = export_details(export_jsonl(records, no_changes=False))
+    assert details["status"] == "completed"
+    assert details["export_count_status"] == "confirmed"
+    assert details["export_counts"] == {
+        "watched_updates": 89,
+        "resume_updates": 0,
+        "failed_updates": 0,
+    }
+    assert "Synthetic Film" not in str(details)
+    assert "movie-" not in str(details)
+
+
+def test_orphan_generic_full_export_ack_cannot_claim_an_update():
+    details = export_details(
+        export_jsonl(
+            [
+                callback_record(
+                    PUSH_TEMPLATE, {**callback_fields(), "response.status_code": 200}
+                ),
+            ]
+        )
+    )
+    assert details["export_count_status"] == "unavailable"
+    assert "export_counts" not in details
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "different_item",
+        "different_backend",
+        "different_state",
+        "wrong_status",
+        "missing_item_id",
+        "only_history_id",
+        "only_history_title",
+    ],
+)
+def test_generic_ack_suppression_requires_exact_complete_primary_evidence(problem):
+    primary = callback_fields()
+    generic = {**primary, "response.status_code": 200}
+    if problem == "different_item":
+        generic["item.id"] = "another-item"
+    elif problem == "different_backend":
+        # An off-scope primary cannot prove a generic acknowledgement on target.
+        primary["identity.backend"] = "another_backend"
+    elif problem == "different_state":
+        generic["play_state"] = "Unplayed"
+    elif problem == "wrong_status":
+        generic["response.status_code"] = 204
+    elif problem == "missing_item_id":
+        del primary["item.id"]
+        del generic["item.id"]
+    elif problem == "only_history_id":
+        generic["history.id"] = 12
+    else:
+        generic["history.title"] = "Synthetic Episode"
+    details = export_details(
+        export_jsonl(
+            [
+                callback_record(WATCHED_TEMPLATE, primary),
+                callback_record(PUSH_TEMPLATE, generic),
+            ]
+        )
+    )
+    assert details["export_count_status"] == "unavailable"
+    assert "export_counts" not in details
+
+
+def test_genuine_push_history_ack_still_counts_after_full_export_pair():
+    fields = callback_fields()
+    details = export_details(
+        export_jsonl(
+            [
+                callback_record(WATCHED_TEMPLATE, fields),
+                callback_record(PUSH_TEMPLATE, {**fields, "response.status_code": 200}),
+                callback_record(
+                    PUSH_TEMPLATE,
+                    {
+                        "identity.user": "family",
+                        "identity.backend": "emby_target",
+                        "history.id": 17,
+                        "history.title": "Synthetic Episode",
+                        "play_state": "Unplayed",
+                        "response.status_code": 200,
+                    },
+                ),
+            ]
+        )
+    )
+    assert details["export_count_status"] == "confirmed"
+    assert details["export_counts"]["watched_updates"] == 2
+
+
+def test_repeated_operations_on_same_item_are_each_counted_once():
+    fields = callback_fields()
+    pair = [
+        callback_record(WATCHED_TEMPLATE, fields),
+        callback_record(PUSH_TEMPLATE, {**fields, "response.status_code": 200}),
+    ]
+    # Fresh JSONL record IDs for each request; no deduplication by media title/id.
+    repeated = [
+        callback_record(WATCHED_TEMPLATE, fields),
+        callback_record(PUSH_TEMPLATE, {**fields, "response.status_code": 200}),
+    ]
+    details = export_details(export_jsonl(pair + repeated))
+    assert details["export_count_status"] == "confirmed"
+    assert details["export_counts"]["watched_updates"] == 2
+
+
+def test_primary_ack_cannot_authorize_unlimited_generic_duplicates():
+    fields = callback_fields()
+    details = export_details(
+        export_jsonl(
+            [
+                callback_record(WATCHED_TEMPLATE, fields),
+                callback_record(PUSH_TEMPLATE, {**fields, "response.status_code": 200}),
+                callback_record(PUSH_TEMPLATE, {**fields, "response.status_code": 200}),
+            ]
+        )
+    )
+    assert details["export_count_status"] == "unavailable"
+    assert "export_counts" not in details
+
+
+def test_history_ack_with_pending_item_primary_remains_ambiguous():
+    fields = callback_fields()
+    details = export_details(
+        export_jsonl(
+            [
+                callback_record(WATCHED_TEMPLATE, fields),
+                callback_record(
+                    PUSH_TEMPLATE,
+                    {
+                        **fields,
+                        "history.id": 17,
+                        "history.title": "Synthetic Film",
+                        "response.status_code": 200,
+                    },
+                ),
+            ]
+        )
+    )
+    # A future generic callback with both item and history context is not proof
+    # of a second request. Do not silently inflate acknowledged operations.
+    assert details["export_count_status"] == "unavailable"
+    assert "export_counts" not in details

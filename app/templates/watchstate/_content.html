@@ -122,6 +122,19 @@
           {% endfor %}
         </div>
       {% endif %}
+      {% if result.can_refresh_export and config.enabled and config.configured and link.instance_url == config.url %}
+        <form method="post"
+              action="{{ url_for('watchstate.user', db_id=user.id) }}"
+              class="space-y-2">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="link_id" value="{{ link.id }}">
+          <button type="submit"
+                  name="action"
+                  value="refresh_export_result"
+                  class="{{ secondary }}">{{ _("Refresh export result") }}</button>
+          <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Read the saved export’s results again. This does not start another sync.") }}</p>
+        </form>
+      {% endif %}
       {% if not link.plex_user or not link.emby_user %}<p class="text-sm text-gray-600 dark:text-gray-400">{{ _("A Wizarr account in this match was removed. Review pending work in WatchState.") }}</p>{% endif %}
       {% if link.phase == "uncertain" and config.enabled and config.configured %}
         {% include "watchstate/recovery.html" %}

@@ -6,6 +6,7 @@ or third-party response details and must not be persisted or displayed.
 
 import json
 import re
+from collections import Counter
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
 LOG = re.compile(
@@ -240,9 +241,11 @@ def _json_records(output):
     return records
 
 
+FULL_EXPORT_UPDATE = "Updated '{identity.user}@{identity.backend}' {item.type} '{item.title}' play state to '{play_state}'."
+PUSH_UPDATE = "Updated '{identity.user}@{identity.backend}' - '#{history.id}: {history.title}' watch state to '{play_state}'."
 WATCHED_UPDATES = {
-    "Updated '{identity.user}@{identity.backend}' {item.type} '{item.title}' play state to '{play_state}'.",
-    "Updated '{identity.user}@{identity.backend}' - '#{history.id}: {history.title}' watch state to '{play_state}'.",
+    FULL_EXPORT_UPDATE,
+    PUSH_UPDATE,
 }
 RESUME_UPDATE = "Updated '{identity.user}@{identity.backend}' '{history.title}' watch progress to '{progress}'."
 HTTP_FAILURES = {
@@ -283,6 +286,52 @@ def _matches_template(record, template):
     return not missing and record["message"] == expected
 
 
+def _full_export_key(fields):
+    """Correlate two callbacks for one request; never deduplicate by title."""
+    item_id = fields.get("item.id")
+    if type(item_id) not in (str, int) or not str(item_id):
+        return None
+    keys = (
+        "identity.user",
+        "identity.backend",
+        "item.type",
+        "item.title",
+        "play_state",
+    )
+    if any(not isinstance(fields.get(key), str) for key in keys):
+        return None
+    return (type(item_id), item_id, *(fields[key] for key in keys))
+
+
+def _is_full_export_echo(record):
+    """WatchState runs its generic callback after the item-specific callback.
+
+    v1.11.1 helpers.php send_requests calls both request.success and opts.ok.
+    ExportCommand's generic notice uses history placeholders absent from the
+    full-export item context. Recognize only those two literal placeholders;
+    the normal matcher must still reject arbitrary unresolved fields.
+    """
+    fields = record["fields"]
+    if "history.id" in fields or "history.title" in fields:
+        return False
+    if (
+        type(fields.get("response.status_code")) is not int
+        or fields["response.status_code"] != 200
+    ):
+        return False
+    return _matches_template(
+        {
+            **record,
+            "fields": {
+                **fields,
+                "history.id": "{history.id}",
+                "history.title": "{history.title}",
+            },
+        },
+        PUSH_UPDATE,
+    )
+
+
 def _export_counts(output, identity, backends, reason):
     """Count acknowledged operations, never inferred unique exported media items."""
 
@@ -310,6 +359,7 @@ def _export_counts(output, identity, backends, reason):
     started = ended = zero_evidence = False
     unknown = False
     failure_record = False
+    full_export_acks = Counter()
     templates = (
         WATCHED_UPDATES
         | HTTP_FAILURES
@@ -350,10 +400,19 @@ def _export_counts(output, identity, backends, reason):
                 zero_evidence = True
         elif scoped and template in WATCHED_UPDATES and level == "notice":
             code = fields.get("response.status_code")
+            key = _full_export_key(fields)
             if code is not None and (type(code) is not int or code != 200):
+                unknown = True
+            elif template == PUSH_UPDATE and key is not None and full_export_acks[key]:
+                # A future callback carrying both item and history context is
+                # ambiguous: do not assume it represents another operation.
                 unknown = True
             else:
                 counts["watched_updates"] += 1
+                if template == FULL_EXPORT_UPDATE:
+                    key = _full_export_key(fields)
+                    if key is not None:
+                        full_export_acks[key] += 1
         elif scoped and template == RESUME_UPDATE and level == "notice":
             code = fields.get("response.status_code")
             if code is not None and (type(code) is not int or code not in (200, 204)):
@@ -369,6 +428,12 @@ def _export_counts(output, identity, backends, reason):
                 unknown = True
         elif scoped and template in REQUEST_FAILURES and level == "error":
             counts["failed_updates"] += 1
+        elif scoped and level == "notice" and _is_full_export_echo(record):
+            key = _full_export_key(fields)
+            if key is not None and full_export_acks[key] > 0:
+                full_export_acks[key] -= 1
+            else:
+                unknown = True
         elif scoped and message.startswith(("Updated ", "Request to change ")):
             unknown = True
     if unknown:
