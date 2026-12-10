@@ -1,6 +1,9 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
 
 import requests
+from flask import current_app
 
 from app.models import Connection, Settings, User
 from app.services.companions import get_companion_client
@@ -135,8 +138,15 @@ def provision_plex_user_on_connections(auth_token: str, server_id: int) -> list[
                 "message": f"Unknown connection type: {connection.connection_type}",
             }
         except Exception as exc:
-            logging.error("Provisioning %s failed: %s", connection.connection_type, exc)
-            result = {"status": "error", "message": str(exc)}
+            logging.error(
+                "Provisioning %s failed (%s)",
+                connection.connection_type,
+                type(exc).__name__,
+            )
+            result = {
+                "status": "error",
+                "message": "Optional companion provisioning could not finish. Check its connection.",
+            }
 
         results.append(
             {
@@ -270,3 +280,96 @@ def delete_user(internal_token: str):
         except Exception as exc:
             logging.error("Ombi delete user error: %s", exc)
     return None
+
+
+def provision_media_user_on_connections(
+    remote_user_id: str, server_id: int
+) -> list[dict]:
+    """Best-effort exact-ID Seerr imports after local account creation commits.
+
+    Password-free and opt-in. Never undo a successful media-server invitation
+    because its optional request app is unavailable.
+    """
+    results = []
+    try:
+        connections = Connection.query.filter_by(
+            media_server_id=server_id,
+            connection_type="overseerr",
+            provision_media_users=True,
+        ).all()
+        for connection in connections:
+            try:
+                result = get_companion_client("overseerr")().provision_media_user(
+                    remote_user_id, connection
+                )
+            except Exception:
+                result = {
+                    "status": "error",
+                    "message": "Seerr import could not finish. Check the connection; the media account is ready.",
+                }
+            if result["status"] == "error":
+                logging.warning(
+                    "Optional Seerr account import failed for connection %s: %s",
+                    connection.id,
+                    result["message"],
+                )
+            results.append(
+                {
+                    "connection_name": connection.name,
+                    "connection_type": "overseerr",
+                    **result,
+                }
+            )
+    except Exception:
+        logging.warning(
+            "Optional Seerr account import could not be scheduled for media server %s",
+            server_id,
+        )
+    return results
+
+
+_MEDIA_IMPORT_EXECUTOR = ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="seerr-import"
+)
+_MEDIA_IMPORT_SLOTS = BoundedSemaphore(8)
+
+
+def schedule_media_user_on_connections(remote_user_id: str, server_id: int) -> bool:
+    """Queue best-effort imports after commit; invitation responses never wait on Seerr."""
+    try:
+        enabled = Connection.query.filter_by(
+            media_server_id=server_id,
+            connection_type="overseerr",
+            provision_media_users=True,
+        ).first()
+        if not enabled:
+            return False
+        app = current_app._get_current_object()
+        if not _MEDIA_IMPORT_SLOTS.acquire(blocking=False):
+            logging.warning(
+                "Optional Seerr import queue is full; the media account is ready and can sign in normally"
+            )
+            return False
+
+        def run():
+            try:
+                with app.app_context():
+                    provision_media_user_on_connections(remote_user_id, server_id)
+            except Exception:
+                logging.warning(
+                    "Optional Seerr background import failed; media account remains ready"
+                )
+            finally:
+                _MEDIA_IMPORT_SLOTS.release()
+
+        try:
+            _MEDIA_IMPORT_EXECUTOR.submit(run)
+        except Exception:
+            _MEDIA_IMPORT_SLOTS.release()
+            raise
+        return True
+    except Exception:
+        logging.warning(
+            "Optional Seerr import could not be queued; media account remains ready"
+        )
+        return False

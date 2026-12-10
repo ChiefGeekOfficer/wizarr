@@ -412,6 +412,9 @@ def _provision(client, invitation, attempt, password):
         db.session.flush()
         attempt.user_id = local_user.id
         _save(attempt, "local_ready")
+        from app.services.ombi_client import schedule_media_user_on_connections
+
+        schedule_media_user_on_connections(uid, attempt.server_id)
     return attempt.state not in ("support", "password", "creating", "new")
 
 

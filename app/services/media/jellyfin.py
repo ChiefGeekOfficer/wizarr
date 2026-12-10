@@ -711,6 +711,9 @@ class JellyfinClient(RestApiMixin):
             )
             db.session.commit()
 
+            from app.services.ombi_client import schedule_media_user_on_connections
+
+            schedule_media_user_on_connections(user_id, server_id)
             return True, ""
 
         except Exception:

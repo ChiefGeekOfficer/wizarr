@@ -1,0 +1,57 @@
+{% set seerr = form.connection_type.data == "overseerr" %}
+{% set platform = form.selected_platform %}
+{% set native = platform in ("jellyfin", "emby") %}
+{% set field_class = "text-sm rounded-lg block w-full p-2.5 bg-gray-50 border border-gray-300 text-gray-900 focus:ring-primary focus:border-primary dark:bg-gray-700 dark:border-gray-600 dark:text-white" %}
+<div data-connection-options
+     data-server-types='{{ form.server_types|tojson }}'
+     class="space-y-4">
+  <div data-seerr-info
+       {% if not seerr %}hidden{% endif %}
+       class="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-200">
+    <h4 class="mb-2 font-semibold">{{ _("Seerr Information") }}</h4>
+    <p data-platform="plex" {% if platform != 'plex' %}hidden{% endif %}>{{ _("Create Seerr accounts during Plex invitations. In Seerr, enable Settings → Users → Enable New Plex Sign-In.") }}</p>
+    <p data-platform="jellyfin emby" {% if not native %}hidden{% endif %}>{{ _("Create Seerr accounts for invited Jellyfin or Emby users using the Seerr API key. Seerr must be connected to the same media server selected above. Users sign in with their media-server account.") }}</p>
+    <p data-platform="unsupported"
+       {% if platform in ('plex', 'jellyfin', 'emby') %}hidden{% endif %}>{{ _("Choose a Plex, Jellyfin, or Emby server for this Seerr connection.") }}</p>
+  </div>
+  <div>
+    {{ form.url.label(class="block mb-2 text-sm font-medium text-gray-900 dark:text-white") }}
+    {{ form.url(class=field_class, placeholder="https://requests.example.com") }}
+    {% for error in form.url.errors %}<p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ error }}</p>{% endfor %}
+    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ _("Use the address of your request service. Test Connection checks it without creating any accounts.") }}</p>
+  </div>
+  <div data-connection-api-key
+       {% if seerr and not native %}hidden{% endif %}>
+    {{ form.api_key.label(class="block mb-2 text-sm font-medium text-gray-900 dark:text-white") }}
+    {{ form.api_key(class=field_class, type="password", autocomplete="new-password", disabled=seerr and not native) }}
+    {% for error in form.api_key.errors %}<p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ error }}</p>{% endfor %}
+    <p data-seerr-key-help
+       {% if not seerr %}hidden{% endif %}
+       class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ _("Seerr → Settings → General → API Key. Required for Jellyfin or Emby account creation; optional for a reachability test.") }}</p>
+  </div>
+  <div data-seerr-provision {% if not seerr %}hidden{% endif %}>
+    <div data-platform="plex"
+         {% if platform != 'plex' %}hidden{% endif %}
+         class="space-y-3">
+      <label class="flex items-start gap-3 text-sm font-medium text-gray-900 dark:text-white">
+        {{ form.provision_plex_users(class="mt-0.5 rounded border-gray-300 text-primary", disabled=not seerr or platform != 'plex') }} {{ _(form.provision_plex_users.label.text) }}
+      </label>
+      <p class="text-sm text-gray-600 dark:text-gray-300">{{ _("Uses the invited user's Plex sign-in. No Seerr API key is needed.") }}</p>
+      <div class="ml-7 rounded-lg bg-gray-50 p-3 dark:bg-gray-700">
+        <label class="flex items-start gap-3 text-sm font-medium text-gray-900 dark:text-white">
+          {{ form.enable_watchlist_sync(class="mt-0.5 rounded border-gray-300 text-primary disabled:opacity-50", disabled=not seerr or platform != 'plex' or not form.provision_plex_users.data) }} {{ _(form.enable_watchlist_sync.label.text) }}
+        </label>
+        <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ _("Requires account creation above. Seerr's permissions determine whether watchlisted titles become automatic requests.") }}</p>
+        {% for error in form.enable_watchlist_sync.errors %}<p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ error }}</p>{% endfor %}
+      </div>
+    </div>
+    <div data-platform="jellyfin emby"
+         {% if not native %}hidden{% endif %}
+         class="space-y-2">
+      <label class="flex items-start gap-3 text-sm font-medium text-gray-900 dark:text-white">
+        {{ form.provision_media_users(class="mt-0.5 rounded border-gray-300 text-primary", disabled=not seerr or not native) }} {{ _(form.provision_media_users.label.text) }}
+      </label>
+      <p class="text-sm text-gray-600 dark:text-gray-300">{{ _("Imports only the newly invited account. Existing Seerr accounts are reused. No user password is sent to Seerr.") }}</p>
+    </div>
+  </div>
+</div>

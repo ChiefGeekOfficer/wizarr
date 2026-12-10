@@ -497,3 +497,28 @@ def test_connect_rejects_mixed_servers_without_changing_local_behavior(
         create_invite({**data, "emby_account_mode": "local"}).emby_account_mode
         == "local"
     )
+
+
+def test_connect_provision_imports_exact_user_to_seerr_without_password(
+    client, setup_connect, monkeypatch
+):
+    inv, fake = setup_connect
+    calls = []
+
+    def provision(uid, server_id):
+        local = User.query.filter_by(server_id=server_id, token=uid).one()
+        attempt = EmbyConnectOnboarding.query.one()
+        assert attempt.state == "local_ready" and attempt.user_id == local.id
+        assert fake.user["Policy"]["IsDisabled"] is False
+        calls.append((uid, server_id))
+        return [{"status": "error", "message": "Optional Seerr service unavailable"}]
+
+    monkeypatch.setattr(
+        "app.services.ombi_client.schedule_media_user_on_connections", provision
+    )
+    response = submit(client)
+    assert EmbyConnectOnboarding.query.one().state == "complete"
+    assert calls == [(UID, inv.servers[0].id)]
+    assert "LocalPassword1" not in response.text
+    client.get(PATH)
+    assert len(calls) == 1

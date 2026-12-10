@@ -47,7 +47,7 @@
                     {% if connection.connection_type == "overseerr" %}
                       {# Info-only until account creation is turned on: with it, every
                       Plex invite posts to the service's sign-in route. #}
-                      {% if connection.provision_plex_users %}
+                      {% if (connection.media_server.server_type == "plex" and connection.provision_plex_users) or (connection.media_server.server_type in ("jellyfin", "emby") and connection.provision_media_users) %}
                         <span class="inline-flex items-center px-2 py-1 text-xs font-medium text-blue-800 bg-blue-100 rounded-full dark:bg-blue-900 dark:text-blue-300">
                           <svg xmlns="http://www.w3.org/2000/svg"
                                fill="none"

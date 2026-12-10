@@ -190,7 +190,7 @@ def test_connection_failure_is_reported_not_raised():
         result = OverseerrClient().provision_plex_user("t", _connection())
 
     assert result["status"] == "error"
-    assert "connection refused" in result["message"]
+    assert "could not be reached" in result["message"]
 
 
 def test_only_opted_in_connections_are_queried(app):
@@ -236,6 +236,8 @@ def test_both_connection_forms_offer_the_opt_in(app):
         "app/templates/settings/connections/form.html",
     ):
         body = Path(path).read_text()
+        if 'include "settings/connections/_fields.html"' in body:
+            body += Path("app/templates/settings/connections/_fields.html").read_text()
         assert "provision_plex_users" in body, path
         assert "enable_watchlist_sync" in body, path
 
@@ -382,6 +384,7 @@ def test_the_form_refuses_watchlist_sync_without_account_creation(app):
             meta={"csrf": False},
         )
         form.media_server_id.choices = [(1, "Plex")]
+        form.server_types = {"1": "plex"}
 
         assert form.validate() is False
         assert form.enable_watchlist_sync.errors
@@ -403,4 +406,4 @@ def test_watchlist_failures_are_reported_not_raised():
         )
 
     assert result["status"] == "success"
-    assert "connection refused" in result["message"]
+    assert "could not be reached" in result["message"]

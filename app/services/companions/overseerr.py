@@ -8,6 +8,7 @@ API, so this client also works with an instance that still runs either one.
 import logging
 import re
 import time
+from contextlib import suppress
 
 import requests
 
@@ -47,7 +48,7 @@ def _open_session(
         resp = session.get(f"{base_url}/api/v1/status", timeout=10)
     except Exception as exc:
         # Not fatal on its own: let the POST report the real failure.
-        logging.debug("Could not prime Seerr CSRF cookie: %s", exc)
+        logging.debug("Could not prime Seerr CSRF cookie (%s)", type(exc).__name__)
         return session, headers, None
 
     token = session.cookies.get("XSRF-TOKEN")
@@ -86,12 +87,12 @@ def _enable_watchlist_sync(
     url = f"{base_url}/api/v1/user/{user_id}/settings/main"
 
     try:
-        current = session.get(url, timeout=10)
-        if not current.ok:
+        current = session.get(url, timeout=10, allow_redirects=False)
+        if not 200 <= current.status_code < 300:
             return f"HTTP {current.status_code} reading settings"
         settings = current.json()
-    except Exception as exc:
-        return str(exc)
+    except Exception:
+        return "Seerr could not be reached while updating watchlist settings."
 
     # This POST is a read-modify-write over the whole profile: it assigns
     # username and the regions straight from the body, so anything left out is
@@ -108,14 +109,154 @@ def _enable_watchlist_sync(
         body["locale"] = ""
 
     try:
-        resp = session.post(url, json=body, headers=headers, timeout=10)
-    except Exception as exc:
-        return str(exc)
+        resp = session.post(
+            url, json=body, headers=headers, timeout=10, allow_redirects=False
+        )
+    except Exception:
+        return "Seerr could not be reached while updating watchlist settings."
 
-    if not resp.ok:
-        return f"HTTP {resp.status_code} {(resp.text or '').strip()[:200]}".strip()
+    if not 200 <= resp.status_code < 300:
+        return f"Seerr rejected watchlist settings (HTTP {resp.status_code})."
 
     return None
+
+
+class SeerrError(Exception):
+    """Controlled public message, never a remote error body."""
+
+
+def _close(session):
+    close = getattr(session, "close", None)
+    if callable(close):
+        with suppress(Exception):
+            close()
+
+
+def _guid(value):
+    if not isinstance(value, str):
+        return None
+    value = value.replace("-", "").lower()
+    return value if re.fullmatch(r"[a-f0-9]{32}", value) else None
+
+
+def _platform(connection):
+    server = getattr(connection, "media_server", None)
+    platform = getattr(server, "server_type", "plex")
+    if platform not in ("plex", "jellyfin", "emby"):
+        raise SeerrError(
+            "Choose a Plex, Jellyfin or Emby server for this Seerr connection."
+        )
+    return platform
+
+
+def _check_response(response, operation):
+    if response.status_code in (401, 403):
+        raise SeerrError(
+            f"{operation} was denied. Check the Seerr API key and permissions."
+        )
+    if not 200 <= response.status_code < 300:
+        raise SeerrError(
+            f"{operation} failed (HTTP {response.status_code}). Check the service connection."
+        )
+
+
+def _get_json(session, base_url, path, headers):
+    response = session.get(
+        f"{base_url}/api/v1{path}", headers=headers, timeout=15, allow_redirects=False
+    )
+    _check_response(response, "Seerr API check")
+    return response.json()
+
+
+def _check_platform(settings, platform):
+    if not isinstance(settings, dict):
+        raise SeerrError("Seerr returned invalid settings. Check its URL and version.")
+    configured = settings.get("mediaServerType")
+    # Historical Overseerr is Plex-only and has no mediaServerType field.
+    if configured is None and platform == "plex":
+        return
+    if (
+        type(configured) is not int
+        or configured != {"plex": 1, "jellyfin": 2, "emby": 3}[platform]
+    ):
+        raise SeerrError(
+            "Seerr's configured media platform does not match the selected Wizarr server."
+        )
+
+
+def _verify_native_server(session, base_url, connection):
+    platform = _platform(connection)
+    if platform not in ("jellyfin", "emby"):
+        raise SeerrError(
+            "Media-account import is available only for Jellyfin and Emby connections."
+        )
+    if not connection.api_key:
+        raise SeerrError("Add the Seerr API key to verify and import media accounts.")
+    headers = {"X-API-Key": connection.api_key}
+    main = _get_json(session, base_url, "/settings/main", headers)
+    _check_platform(main, platform)
+    if main.get("mediaServerLogin") is False:
+        raise SeerrError(
+            "Enable media-server sign-in in Seerr Settings → Users before importing accounts."
+        )
+    config = _get_json(session, base_url, "/settings/jellyfin", headers)
+    expected = config.get("serverId") if isinstance(config, dict) else None
+    if not isinstance(expected, str) or not expected:
+        raise SeerrError(
+            "Seerr has no verified media-server identity. Check its media-server settings."
+        )
+    server = connection.media_server
+    from app.services.media.auth_headers import media_browser_auth_headers
+
+    media_session = outbound.guarded_session()
+    try:
+        response = media_session.get(
+            f"{server.url.rstrip('/')}/System/Info",
+            headers=media_browser_auth_headers(server.api_key),
+            timeout=15,
+            allow_redirects=False,
+        )
+        if not 200 <= response.status_code < 300:
+            raise SeerrError(
+                "Could not verify the selected media server. Check its address and API key in Wizarr."
+            )
+        data = response.json()
+        actual = data.get("Id") if isinstance(data, dict) else None
+    finally:
+        _close(media_session)
+    if (
+        not isinstance(actual, str)
+        or not actual
+        or (_guid(actual) or actual) != (_guid(expected) or expected)
+    ):
+        raise SeerrError(
+            "Seerr points to a different media-server installation. Select the same server in both apps."
+        )
+    return headers
+
+
+def _exact_user(session, base_url, uid, headers, platform):
+    response = session.get(
+        f"{base_url}/api/v1/user/jellyfin/{uid}",
+        headers=headers,
+        timeout=15,
+        allow_redirects=False,
+    )
+    if response.status_code == 404:
+        return False
+    _check_response(response, "Seerr account verification")
+    data = response.json()
+    if (
+        not isinstance(data, dict)
+        or _guid(data.get("jellyfinUserId")) != uid
+        or type(data.get("id")) is not int
+        or data["id"] <= 0
+        or data.get("userType") != {"jellyfin": 3, "emby": 4}[platform]
+    ):
+        raise SeerrError(
+            "Seerr returned a different account identity. No further import was attempted."
+        )
+    return True
 
 
 class OverseerrClient(CompanionClient):
@@ -155,7 +296,7 @@ class OverseerrClient(CompanionClient):
         """
         return {
             "status": "info_only",
-            "message": "Seerr auto-imports users automatically",
+            "message": "Seerr uses media-server sign-in. Optional import runs after the exact media account is created.",
         }
 
     def delete_user(self, username: str, connection: Connection) -> dict[str, str]:  # noqa: ARG002
@@ -175,163 +316,158 @@ class OverseerrClient(CompanionClient):
         }
 
     def test_connection(self, connection: Connection) -> dict[str, str]:
-        """
-        Check everything account creation depends on, without credentials.
-
-        Every prerequisite is readable anonymously, so this exercises the real
-        provisioning path rather than approximating it: the same session helper,
-        the same CSRF handshake, and the setting Overseerr refuses the sign-in
-        without. The point is to surface a broken invite here rather than
-        silently, minutes later, in a background thread the admin never sees.
-
-        Args:
-            connection: Connection object with URL and API key
-
-        Returns:
-            Dict with 'status' and 'message' keys
-        """
-        name = self.display_name
-
+        """Read-only reachability, platform and optional API-key/server checks."""
         if not connection.url:
             return {
-                "status": "info_only",
-                "message": (
-                    "No Service URL set, so this connection is informational "
-                    "and Wizarr makes no calls to " + name + "."
-                ),
+                "status": "error",
+                "message": "Set the Seerr Service URL to test this connection.",
             }
-
-        if not connection.provision_plex_users:
-            return {
-                "status": "info_only",
-                "message": (
-                    "Account creation is off, so this connection is informational "
-                    "and Wizarr makes no calls to " + name + "."
-                ),
-            }
-
         base_url = connection.url.rstrip("/")
-
+        session = None
         try:
-            session, headers, status = _open_session(base_url)
-        except Exception as exc:
-            return {"status": "error", "message": f"Could not reach {base_url}: {exc}"}
-
-        if status is None:
+            session, _headers, status = _open_session(base_url)
+            if status is None:
+                raise SeerrError(
+                    "Could not reach Seerr. Check its URL and network connection."
+                )
+            _check_response(status, "Seerr status")
+            data = status.json()
+            version = data.get("version") if isinstance(data, dict) else None
+            if not isinstance(version, str) or not re.fullmatch(
+                r"[\w.+-]{1,32}", version
+            ):
+                raise SeerrError(
+                    "The service answered, but not with Seerr's API. Check the Service URL."
+                )
+            public = _get_json(session, base_url, "/settings/public", {})
+            platform = _platform(connection)
+            _check_platform(public, platform)
+            native = platform in ("jellyfin", "emby")
+            opted_in = (
+                bool(getattr(connection, "provision_media_users", False))
+                if native
+                else bool(connection.provision_plex_users)
+            )
+            if opted_in and public.get("mediaServerLogin") is False:
+                raise SeerrError(
+                    "Enable media-server sign-in in Seerr Settings → Users before provisioning accounts."
+                )
+            if native and (connection.api_key or opted_in):
+                _verify_native_server(session, base_url, connection)
+                suffix = "API key and selected media-server identity verified."
+            elif native:
+                suffix = "Account import is off. Add a Seerr API key to verify the exact media server and enable import."
+            elif opted_in and public.get("newPlexLogin") is False:
+                raise SeerrError(
+                    "Reached Seerr, but Enable New Plex Sign-In is off in Settings → Users. Enable it before provisioning Plex users."
+                )
+            elif opted_in:
+                suffix = (
+                    "Plex sign-in is enabled."
+                    if public.get("newPlexLogin") is True
+                    else "Could not confirm whether new Plex sign-in is enabled."
+                )
+            else:
+                suffix = "Account creation is off."
+            if not opted_in and public.get("mediaServerLogin") is False:
+                suffix += " Media-server sign-in is currently disabled in Seerr."
             return {
-                "status": "error",
-                "message": f"Could not reach {base_url}. Check the URL and that {name} is running.",
+                "status": "success",
+                "message": f"Reached Seerr {version}. {suffix} No accounts were changed.",
             }
-        if not status.ok:
-            return {
-                "status": "error",
-                "message": f"{base_url}/api/v1/status returned HTTP {status.status_code}.",
-            }
-
-        try:
-            version = str(status.json()["version"])
-            # The version goes into the message, so accept only a version
-            # string, never other text from the reply.
-            if not re.fullmatch(r"[\w.+-]{1,32}", version):
-                raise ValueError(version)
+        except SeerrError as exc:
+            return {"status": "error", "message": str(exc)}
         except Exception:
             return {
                 "status": "error",
-                "message": (
-                    f"{base_url} answered, but not with {name}'s API. Check the URL "
-                    f"points at {name} itself rather than a login page or proxy error."
-                ),
+                "message": "Could not read Seerr's API. Check the URL, network connection and API key.",
             }
+        finally:
+            _close(session)
 
-        if not self._csrf_handshake_works(session, headers, base_url):
-            return {
-                "status": "error",
-                "message": (
-                    f"Reached {name} {version}, but it rejected a test request as "
-                    "CSRF-invalid. Its CSRF cookies are Secure, so an http:// URL "
-                    "can never satisfy them. Use https here, or turn off CSRF "
-                    f"protection in {name}."
-                ),
-            }
-
-        new_plex_login = self._new_plex_login_enabled(session, base_url)
-        if new_plex_login is False:
-            return {
-                "status": "error",
-                "message": (
-                    f"Reached {name} {version}, but 'Enable New Plex Sign-In' is off "
-                    "under its Settings → Users, so it will refuse to create the "
-                    "account. Turn it on, or leave account creation off here."
-                ),
-            }
-
-        if new_plex_login is None:
-            return {
-                "status": "success",
-                "message": (
-                    f"Reached {name} {version} and the CSRF handshake worked. Could "
-                    "not read its settings to confirm 'Enable New Plex Sign-In' is "
-                    "on, which account creation needs."
-                ),
-            }
-
-        return {
-            "status": "success",
-            "message": (
-                f"Reached {name} {version}. CSRF handshake worked and 'Enable New "
-                "Plex Sign-In' is on, so account creation should succeed."
-            ),
-        }
-
-    @staticmethod
-    def _csrf_handshake_works(
-        session: requests.Session, headers: dict[str, str], base_url: str
-    ) -> bool:
-        """Prove a POST survives CSRF, without provisioning anyone.
-
-        Logout is the one state-changing route that clears the CSRF middleware
-        before it needs credentials, so it answers the only question worth
-        asking here. Sending no session cookie, it has nothing to log out and
-        returns 401, which is the pass condition: the request got past CSRF.
-        Posting a throwaway token to the real sign-in route would test the same
-        thing while making Overseerr call plex.tv and log a failure.
-
-        Returns:
-            Whether a POST gets past Overseerr's CSRF check
-        """
+    def provision_media_user(
+        self, remote_user_id: str, connection: Connection
+    ) -> dict[str, str]:
+        """Import one exact Jellyfin/Emby account without its password or token."""
+        session = None
         try:
-            resp = session.post(
-                f"{base_url}/api/v1/auth/logout", headers=headers, timeout=10
+            if not getattr(connection, "provision_media_users", False):
+                return {
+                    "status": "skipped",
+                    "message": "Seerr media-user import is off.",
+                }
+            uid = _guid(remote_user_id)
+            if not uid:
+                raise SeerrError(
+                    "The exact media user ID is unavailable; no Seerr account was imported."
+                )
+            if not connection.url:
+                raise SeerrError("Set the Seerr Service URL before importing accounts.")
+            base_url = connection.url.rstrip("/")
+            session, csrf_headers, status = _open_session(base_url)
+            if status is None:
+                raise SeerrError(
+                    "Could not reach Seerr. The media-server account is still ready."
+                )
+            _check_response(status, "Seerr status")
+            headers = _verify_native_server(session, base_url, connection)
+            headers.update(csrf_headers)
+            available = _get_json(
+                session, base_url, "/settings/jellyfin/users", headers
             )
-        except Exception as exc:
-            # Reachability is already established, so this is not the check
-            # failing so much as the check being unable to run. Do not block on
-            # it: provisioning reports its own CSRF failures with the same text.
-            logging.debug("Seerr CSRF probe could not run: %s", exc)
-            return True
-
-        body = (resp.text or "").lower()
-        return not (resp.status_code == 403 and "csrf" in body)
-
-    @staticmethod
-    def _new_plex_login_enabled(
-        session: requests.Session, base_url: str
-    ) -> bool | None:
-        """Read the setting Overseerr refuses a new Plex sign-in without.
-
-        Returns:
-            Whether new Plex sign-in is enabled, or None if it could not be read
-        """
-        try:
-            resp = session.get(f"{base_url}/api/v1/settings/public", timeout=10)
-            if not resp.ok:
-                return None
-            value = resp.json().get("newPlexLogin")
-        except Exception as exc:
-            logging.debug("Could not read Seerr public settings: %s", exc)
-            return None
-
-        return bool(value) if isinstance(value, bool) else None
+            if (
+                not isinstance(available, list)
+                or sum(
+                    isinstance(row, dict) and _guid(row.get("id")) == uid
+                    for row in available
+                )
+                != 1
+            ):
+                raise SeerrError(
+                    "Seerr cannot see this exact media account. Check its media-server connection, then sign in to Seerr normally."
+                )
+            existing = _exact_user(
+                session, base_url, uid, headers, _platform(connection)
+            )
+            if existing:
+                return {
+                    "status": "success",
+                    "message": "The exact media account already exists in Seerr.",
+                }
+            try:
+                response = session.post(
+                    f"{base_url}/api/v1/user/import-from-jellyfin",
+                    json={"jellyfinUserIds": [uid]},
+                    headers=headers,
+                    timeout=15,
+                    allow_redirects=False,
+                )
+                status_code = response.status_code
+            except requests.RequestException:
+                status_code = None
+            # An interrupted POST may have succeeded. Only exact-ID readback may
+            # report success; never retry the mutation or search by email/name.
+            if _exact_user(session, base_url, uid, headers, _platform(connection)):
+                return {
+                    "status": "success",
+                    "message": "Media account imported and verified in Seerr. Sign in with the media-server account.",
+                }
+            if status_code in (401, 403):
+                raise SeerrError(
+                    "Seerr rejected the import. Check its API key permissions and CSRF configuration."
+                )
+            raise SeerrError(
+                "Seerr import could not be verified. The media-server account is ready; sign in to Seerr normally or review its connection."
+            )
+        except SeerrError as exc:
+            return {"status": "error", "message": str(exc)}
+        except Exception:
+            return {
+                "status": "error",
+                "message": "Seerr import could not finish. The media-server account is ready; check the Seerr connection.",
+            }
+        finally:
+            _close(session)
 
     def provision_plex_user(
         self, auth_token: str, connection: Connection
@@ -378,20 +514,20 @@ class OverseerrClient(CompanionClient):
                     json={"authToken": auth_token},
                     headers=headers,
                     timeout=10,
+                    allow_redirects=False,
                 )
             except Exception as exc:
-                last_message = str(exc)
+                last_message = "Seerr could not be reached."
                 logging.warning(
-                    "Seerr provisioning attempt %s/%s failed: %s",
+                    "Seerr provisioning attempt %s/%s failed (%s)",
                     attempt,
                     total,
-                    exc,
+                    type(exc).__name__,
                 )
             else:
-                if resp.ok:
+                if 200 <= resp.status_code < 300:
                     logging.info(
-                        "Seerr provisioned Plex user via %s on attempt %s",
-                        url,
+                        "Seerr provisioned Plex user on attempt %s",
                         attempt,
                     )
                     if not connection.enable_watchlist_sync:
@@ -454,18 +590,18 @@ class OverseerrClient(CompanionClient):
                 # like a rejected user when it can just as easily be a rejected
                 # request, and the two need completely different fixes.
                 body = (resp.text or "").strip()[:200]
-                last_message = f"HTTP {resp.status_code} {body}".strip()
+                last_message = f"Seerr rejected provisioning (HTTP {resp.status_code})."
 
                 if resp.status_code == 403 and "csrf" in body.lower():
+                    last_message = "Seerr rejected the CSRF check. Use HTTPS or review Seerr's CSRF configuration."
                     # Overseerr's CSRF cookies are Secure, so they are never sent
                     # back over plain HTTP and the token can never validate. No
                     # amount of retrying fixes a configuration problem.
                     logging.warning(
                         "Seerr rejected the request as CSRF-invalid. Its CSRF "
                         "cookies are Secure, so an http:// connection URL can "
-                        "never satisfy them - configure %s over https, or turn "
-                        "off CSRF protection in Seerr.",
-                        base_url,
+                        "never satisfy them - configure HTTPS, or review "
+                        "CSRF protection in Seerr."
                     )
                     break
 

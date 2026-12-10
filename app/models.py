@@ -627,6 +627,11 @@ class Connection(db.Model):
     provision_plex_users = db.Column(
         db.Boolean, nullable=False, default=False, server_default="0"
     )
+    # Separate opt-in for native media accounts. Existing Plex-only settings
+    # must never start provisioning Jellyfin/Emby accounts on upgrade.
+    provision_media_users = db.Column(
+        db.Boolean, nullable=False, default=False, server_default="0"
+    )
     # Opt-in: turn on the user's own watchlist syncing while provisioning them.
     # Overseerr leaves both watchlist flags unset for a new account and skips
     # anyone whose flags are unset, so a watchlist added on day one otherwise

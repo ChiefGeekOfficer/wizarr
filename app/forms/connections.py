@@ -1,7 +1,8 @@
 from flask_wtf import FlaskForm
 from wtforms import BooleanField, SelectField, StringField
-from wtforms.validators import DataRequired, Optional, ValidationError
+from wtforms.validators import DataRequired, ValidationError
 
+from app.extensions import db
 from app.models import MediaServer
 from app.services.companions import list_companion_types
 from app.services.outbound import OutboundURL
@@ -12,45 +13,65 @@ class ConnectionForm(FlaskForm):
 
     connection_type = SelectField("Connection Type", validators=[DataRequired()])
     name = StringField("Connection Name", validators=[DataRequired()])
-    url = StringField("Service URL", validators=[Optional(), OutboundURL()])
-    api_key = StringField("API Key", validators=[Optional()])
+    url = StringField("Service URL", validators=[OutboundURL()])
+    api_key = StringField("API Key")
     media_server_id = SelectField(
         "Media Server", coerce=int, validators=[DataRequired()]
     )
     provision_plex_users = BooleanField(
-        "Create accounts for invited Plex users",
-        description=(
-            "Sign invited users in to this service during the Plex invite, so "
-            "they do not have to visit it and log in themselves. Requires a "
-            "Service URL."
-        ),
-        default=False,
+        "Create Seerr accounts for invited Plex users", default=False
+    )
+    provision_media_users = BooleanField(
+        "Create Seerr accounts for invited users", default=False
     )
     enable_watchlist_sync = BooleanField(
-        "Turn on watchlist syncing for those accounts",
-        description=(
-            "Switch on the new account's own Plex watchlist syncing, which "
-            "starts off unset, so titles they watchlist become requests "
-            "without them finding the setting first. Only applies while "
-            "creating accounts, above. The service still decides what they may "
-            "request: to have watchlisted titles requested automatically, "
-            "include Auto-Request in its default permissions."
-        ),
-        default=False,
+        "Enable Plex watchlist requests for new accounts", default=False
     )
 
-    def validate_enable_watchlist_sync(self, field):
-        """Refuse the combination that would quietly do nothing.
+    @property
+    def selected_server(self):
+        return (
+            db.session.get(MediaServer, self.media_server_id.data)
+            if self.media_server_id.data
+            else None
+        )
 
-        The setting is written during account creation, on the session that
-        creating the account returns. Without account creation there is no such
-        moment, so the box would stay ticked and never take effect, which is the
-        same silent nothing it exists to prevent.
-        """
+    @property
+    def selected_platform(self):
+        server = self.selected_server
+        return (
+            server.server_type if server else next(iter(self.server_types.values()), "")
+        )
+
+    def validate(self, extra_validators=None):
+        # Hidden platform options cannot activate behavior on another platform.
+        platform = self.selected_platform
+        seerr = self.connection_type.data == "overseerr"
+        if not seerr or platform != "plex":
+            self.provision_plex_users.data = False
+            self.enable_watchlist_sync.data = False
+        if not seerr or platform not in ("emby", "jellyfin"):
+            self.provision_media_users.data = False
+        return super().validate(extra_validators)
+
+    def validate_url(self, field):
+        if (
+            self.provision_plex_users.data or self.provision_media_users.data
+        ) and not field.data:
+            raise ValidationError(
+                "Enter the Seerr Service URL to enable account creation."
+            )
+
+    def validate_api_key(self, field):
+        if self.provision_media_users.data and not (field.data or "").strip():
+            raise ValidationError(
+                "Enter your Seerr API key to create accounts for Jellyfin or Emby users."
+            )
+
+    def validate_enable_watchlist_sync(self, field):
         if field.data and not self.provision_plex_users.data:
             raise ValidationError(
-                "Turn on account creation as well, or watchlist syncing has "
-                "no account to set it on."
+                "Enable account creation before enabling Plex watchlist requests."
             )
 
     def __init__(self, *args, **kwargs):
@@ -60,7 +81,9 @@ class ConnectionForm(FlaskForm):
         self.connection_type.choices = list_companion_types()
 
         # Populate media server choices
+        servers = MediaServer.query.order_by(MediaServer.name).all()
+        self.server_types = {str(server.id): server.server_type for server in servers}
         self.media_server_id.choices = [
             (server.id, f"{server.name} ({server.server_type.title()})")
-            for server in MediaServer.query.order_by(MediaServer.name).all()
+            for server in servers
         ]
