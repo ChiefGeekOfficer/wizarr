@@ -97,3 +97,34 @@ def test_admin_filters_tabs_and_mobile_actions(existing_user, width, monkeypatch
         'meta[name="viewport"]'
     ).get_attribute("content")
     assert page.locator(".admin-shell").bounding_box()["height"] <= 981
+
+
+def test_hover_preload_cannot_cancel_slow_selected_server_tab(existing_user):  # noqa: F811
+    """A delayed hover prefetch must not abort the clicked tab's real response."""
+    page, *_ = existing_user
+    page.set_viewport_size({"width": 390, "height": 980})
+    page.get_by_role("button", name="Settings", exact=True).click()
+    expect(page.locator("#tab-body form")).to_be_visible()
+    requests = []
+
+    def delay_selected_request(route):
+        preloaded = route.request.headers.get("hx-preloaded") == "true"
+        requests.append(preloaded)
+        if preloaded:
+            route.continue_()
+        else:
+            response = route.fetch()
+            # The extension's 100 ms mouseover timer fires while this real
+            # selected-tab response is still in flight.
+            page.wait_for_timeout(350)
+            route.fulfill(response=response)
+
+    page.route("**/settings/servers", delay_selected_request)
+    servers = page.locator("#settings-tabs").get_by_role(
+        "button", name="Servers", exact=True
+    )
+    servers.hover()
+    servers.click()
+    expect(servers).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#tab-body")).to_contain_text("Family Emby")
+    assert requests == [False]  # Only the selected request; no competing preload.

@@ -12,10 +12,10 @@
       </div>
       <!-- Tabs with Icons -->
       <div class="settings-navigation mb-6">
+        {# Hover preloads share hx-sync and can cancel the selected tab request. #}
         <ul id="settings-tabs"
             aria-label="{{ _('Settings sections') }}"
             class="grid grid-cols-2 md:flex md:flex-wrap gap-2 text-sm font-medium"
-            hx-ext="preload"
             hx-sync="closest ul:replace">
           <li class="min-w-0">
             <button class="tab-btn settings-tab"
@@ -23,8 +23,7 @@
                     hx-get="{{ url_for('settings.general_settings') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
-                    hx-trigger="load,click"
-                    preload="mouseover">
+                    hx-trigger="load,click">
               <svg class="w-4 h-4 me-2 text-white transition-colors"
                    fill="currentColor"
                    viewBox="0 0 24 24">
@@ -39,8 +38,7 @@
                     hx-get="{{ url_for('notify.list_agents') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
-                    hx-trigger="click"
-                    preload="mouseover">
+                    hx-trigger="click">
               <svg class="w-4 h-4 me-2 text-gray-400 transition-colors"
                    fill="currentColor"
                    viewBox="0 0 24 24">
@@ -55,8 +53,7 @@
                     hx-get="{{ url_for('media_servers.list_servers') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
-                    hx-trigger="click"
-                    preload="mouseover">
+                    hx-trigger="click">
               <svg class="w-4 h-4 me-2 text-gray-400 transition-colors"
                    fill="currentColor"
                    viewBox="0 0 24 24">
@@ -71,8 +68,7 @@
                     hx-get="{{ url_for('activity.activity_settings') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
-                    hx-trigger="click"
-                    preload="mouseover">
+                    hx-trigger="click">
               <svg class="w-4 h-4 me-2 text-gray-400 transition-colors"
                    fill="none"
                    stroke="currentColor"
@@ -88,8 +84,7 @@
                     hx-get="{{ url_for('connections.list_connections') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
-                    hx-trigger="click"
-                    preload="mouseover">
+                    hx-trigger="click">
               <svg xmlns="http://www.w3.org/2000/svg"
                    fill="none"
                    viewBox="0 0 24 24"
@@ -107,8 +102,7 @@
                     hx-get="{{ url_for('admin_accounts.list_admins') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
-                    hx-trigger="click"
-                    preload="mouseover">
+                    hx-trigger="click">
               <svg class="w-4 h-4 me-2 text-gray-400 transition-colors"
                    fill="currentColor"
                    viewBox="0 0 24 24">
@@ -123,8 +117,7 @@
                     hx-get="{{ url_for('settings.ldap_settings') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
-                    hx-trigger="click"
-                    preload="mouseover">
+                    hx-trigger="click">
               <svg class="w-4 h-4 me-2 text-gray-400 transition-colors"
                    fill="none"
                    stroke="currentColor"
@@ -141,8 +134,7 @@
                     hx-get="{{ url_for('wizard_admin.list_steps') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
-                    hx-trigger="click"
-                    preload="mouseover">
+                    hx-trigger="click">
               <svg class="w-4 h-4 me-2 text-gray-400 transition-colors"
                    fill="currentColor"
                    viewBox="0 0 24 24">
@@ -159,8 +151,7 @@
                       hx-get="/plus/audit/"
                       hx-target="#tab-body"
                       hx-swap="innerHTML"
-                      hx-trigger="click"
-                      preload="mouseover">
+                      hx-trigger="click">
                 <svg class="w-4 h-4 me-2 text-gray-400 transition-colors"
                      fill="none"
                      stroke="currentColor"
