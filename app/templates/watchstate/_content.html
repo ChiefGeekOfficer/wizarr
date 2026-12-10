@@ -97,9 +97,23 @@
           {% for phase in result.phases %}
             <div class="space-y-1 text-sm text-gray-600 dark:text-gray-300">
               <p class="font-medium">{{ _("Plex import") if phase.phase == 'import' and link.action == 'copy' else (_('Import') if phase.phase == 'import' else _('Emby export')) }} — {{ _("Completed") if phase.status == 'completed' else (_('Needs review') if phase.status == 'review' else _('Failed')) }}</p>
-              {% if phase.counts %}
+              {% if phase.phase == "import" and phase.counts %}
                 <p>{{ _("Imported into WatchState — movies") }}: {{ phase.counts.movies_added }} {{ _("added") }}, {{ phase.counts.movies_updated }} {{ _("updated") }}, {{ phase.counts.movies_failed }} {{ _("failed") }}</p>
                 <p>{{ _("Episodes") }}: {{ phase.counts.episodes_added }} {{ _("added") }}, {{ phase.counts.episodes_updated }} {{ _("updated") }}, {{ phase.counts.episodes_failed }} {{ _("failed") }}</p>
+              {% endif %}
+              {% if phase.phase == "export" %}
+                <div data-testid="export-counts" class="space-y-1">
+                  {% if phase.export_count_status in ["confirmed", "partial"] and phase.export_counts is not none %}
+                    <p>{{ _("Watched-state updates confirmed in Emby") }}: <strong>{{ phase.export_counts.watched_updates }}</strong></p>
+                    <p>{{ _("Resume-position updates confirmed in Emby") }}: <strong>{{ phase.export_counts.resume_updates }}</strong></p>
+                    <p>{{ _("Failed update requests reported") }}: <strong>{{ phase.export_counts.failed_updates }}</strong></p>
+                    {% if phase.export_count_status == "partial" %}<p>{{ _("The export needs review. Counts cover only reported operations.") }}</p>{% endif %}
+                    <p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Confirmed counts come from WatchState’s update acknowledgements, not a total of distinct movies or episodes.") }}</p>
+                  {% else %}
+                    <p>{{ _("Export counts unavailable for this run.") }}</p>
+                  {% endif %}
+                  {% if phase.export_count_status == "unavailable" and phase.export_count_reason %}<p class="text-xs text-gray-500 dark:text-gray-400">{{ phase.export_count_reason }}</p>{% endif %}
+                </div>
               {% endif %}
               {% if phase.reason %}<p>{{ phase.reason }}</p>{% endif %}
               {% if phase.exit_code is not none %}<p class="text-xs text-gray-500 dark:text-gray-400">{{ _("Command exit code") }}: {{ phase.exit_code }}</p>{% endif %}

@@ -179,9 +179,23 @@ does not label every movie or episode as independently verified. A completed
 one-time sync is labeled **Sync completed**, not **Needs attention**. The visible
 **Latest sync result** shows each phase's outcome, finish time, and the movie and
 episode added/updated/failed counters supplied by the import summary. These are
-imports into WatchState, not a count of items copied to Emby. WatchState's export
-completion record provides no aggregate exported-item count. Check a few watched
-items in Emby to confirm the result.
+imports into WatchState, not a count of items copied to Emby.
+
+New one-time exports request WatchState's structured JSONL output. Wizarr counts
+acknowledged watched-state and resume-position update operations for the exact
+Emby account, and separately shows recognized failed requests. These are
+operations recorded in the command output, not unique titles or an independent
+read-back of Emby's state. Repeated operations count separately; unlogged progress
+resets and suppressed records are not included. Queued/sent request totals are
+never presented as confirmed updates.
+
+An export that reports failures still shows its recorded counts with a review
+status; confirmed updates do not turn a failed command into a successful sync.
+An explicit zero requires a complete recognized run, not merely missing update
+records. Old runs, unrecognized output, or incomplete replay show **Export counts
+unavailable for this run**, never an assumed zero. Existing completed runs are
+not rerun to collect counts. Check a few watched items in Emby when you need to
+confirm the end result.
 
 When work needs review, the page shows the affected phase and a safe reason,
 including whether export was started. Raw warning/error text can contain tokens
@@ -189,7 +203,7 @@ or sensitive response details, so it stays in WatchState's command history;
 use the displayed phase, identity (under Match details), and finish time to find
 the corresponding command there. Existing successful copies mislabeled by an
 older Wizarr release display as complete without rerunning them. Old operations
-have no saved counters; only new phase completions collect these details. Media that cannot be matched between libraries cannot be copied merely
+may have import counters but no export counts; only new structured export runs collect export counts. Media that cannot be matched between libraries cannot be copied merely
 because the accounts are matched.
 
 Command submissions are journaled before the HTTP request. If a connection or

@@ -215,6 +215,9 @@ def test_failed_command_post_is_not_automatically_replayed(ws_http, ws_client):
     "command",
     [
         "state:import",
+        "state:import --user family_42 --select-backend plex_source --force-full -v --jsonl",
+        "state:export --user family_42 --select-backend emby_target --force-full -v --jsonl --ignore-date",
+        "state:export --user family_42 --select-backend emby_target --force-full -v --jsonl --jsonl",
         "state:export --user family_42 --force-full",
         "state:import --user family_42 --select-backend plex_source --force-full; env",
         "state:import --user family_42 --select-backend $(env) --force-full",
@@ -287,8 +290,11 @@ def test_completed_command_sse_replay_returns_only_output_text(ws_http, ws_clien
     ],
 )
 def test_incomplete_malformed_or_oversized_transcripts_fail_closed(
-    ws_http, ws_client, transcript
+    ws_http, ws_client, transcript, monkeypatch
 ):
+    monkeypatch.setattr(
+        "app.services.watchstate_client.MAX_COMMAND_OUTPUT_BYTES", 1_048_576
+    )
     ws_http.reply(
         "GET",
         "/system/command/" + "a" * 64,
@@ -351,3 +357,141 @@ def test_invalid_identity_names_never_reach_http(ws_http, ws_client, name):
     with pytest.raises(WatchStateError):
         ws_client.identity(name)
     assert ws_http.requests == []
+
+
+def _wire_event(sequence, event, data):
+    return f"id: {sequence}\nevent: {event}\ndata: {data}\n\n"
+
+
+def test_replay_deduplicates_events_but_not_actual_identical_update_records(
+    ws_http, ws_client
+):
+    record = json.dumps({"data": "NOTICE Updated same title.\n", "type": "out"})
+    first = _wire_event(2, "data", record)
+    transcript = (
+        _wire_event(1, "cmd", '"state:export"')
+        + first
+        + first
+        + ": ping\n\n"
+        + _wire_event(3, "data", record)
+        + _wire_event(4, "exit_code", "0")
+        + _wire_event(5, "close", "2026-12-09")
+    )
+    ws_http.reply(
+        "GET",
+        "/system/command/" + "a" * 64,
+        transcript.encode(),
+        headers={"Content-Type": "text/event-stream; charset=utf-8"},
+    )
+    assert ws_client.command_output("a" * 64) == "NOTICE Updated same title.\n" * 2
+    assert "Last-Event-ID" not in ws_http.requests[-1]["headers"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "gap",
+        "missing_id",
+        "conflicting_duplicate",
+        "malformed_object",
+        "unknown_type",
+        "close_without_exit",
+        "output_after_exit",
+        "event_after_close",
+        "invalid_utf8",
+        "wrong_content_type",
+        "partial_replay",
+        "unknown_event",
+        "duplicate_exit",
+        "nested_json",
+    ],
+)
+def test_replay_count_evidence_fails_closed_without_sensitive_output(
+    ws_http, ws_client, caplog, case
+):
+    cmd = _wire_event(1, "cmd", '"state:export"')
+    record = json.dumps({"data": UPSTREAM_SECRET, "type": "out"})
+    data = _wire_event(2, "data", record)
+    end = _wire_event(3, "exit_code", "0") + _wire_event(4, "close", "done")
+    transcript = cmd + data + end
+    content_type = "text/event-stream"
+    if case == "gap":
+        transcript = cmd + end
+    elif case == "missing_id":
+        transcript = transcript.replace("id: 2\n", "")
+    elif case == "conflicting_duplicate":
+        transcript = (
+            cmd
+            + data
+            + _wire_event(2, "data", record.replace(UPSTREAM_SECRET, "other"))
+            + end
+        )
+    elif case == "malformed_object":
+        transcript = (
+            cmd + _wire_event(2, "data", json.dumps({"data": 123, "type": "out"})) + end
+        )
+    elif case == "unknown_type":
+        transcript = transcript.replace('"type": "out"', '"type": "unknown"')
+    elif case == "close_without_exit":
+        transcript = cmd + data + _wire_event(3, "close", "done")
+    elif case == "output_after_exit":
+        transcript = (
+            cmd
+            + _wire_event(2, "exit_code", "0")
+            + _wire_event(3, "data", record)
+            + _wire_event(4, "close", "done")
+        )
+    elif case == "event_after_close":
+        transcript += _wire_event(5, "data", record)
+    elif case == "wrong_content_type":
+        content_type = "application/json"
+    elif case == "partial_replay":
+        transcript = data + end
+    elif case == "unknown_event":
+        transcript = transcript.replace("event: data", "event: unexpected")
+    elif case == "duplicate_exit":
+        transcript = cmd + _wire_event(2, "exit_code", "0") + end
+    elif case == "nested_json":
+        transcript = cmd + _wire_event(2, "data", "[" * 2000 + "0" + "]" * 2000) + end
+    payload = transcript.encode() + (b"\xff" if case == "invalid_utf8" else b"")
+    ws_http.reply(
+        "GET",
+        "/system/command/" + "a" * 64,
+        payload,
+        headers={"Content-Type": content_type},
+    )
+    with pytest.raises(WatchStateError) as caught:
+        ws_client.command_output("a" * 64)
+    assert caught.value.code == "job_output"
+    assert UPSTREAM_SECRET not in str(caught.value)
+    assert UPSTREAM_SECRET not in caplog.text
+
+
+def test_full_replay_reassembles_large_json_record_across_http_chunks(
+    ws_http, ws_client
+):
+    text = "A" * 20_000 + "終\n"
+    transcript = (
+        _wire_event(1, "cmd", '"state:export"')
+        + _wire_event(
+            2, "data", json.dumps({"data": text, "type": "out"}, ensure_ascii=False)
+        )
+        + _wire_event(3, "exit_code", "0")
+        + _wire_event(4, "close", "done")
+    ).replace("\n", "\r\n")
+    ws_http.reply(
+        "GET",
+        "/system/command/" + "a" * 64,
+        transcript.encode(),
+        headers={"Content-Type": "text/event-stream"},
+    )
+    assert ws_client.command_output("a" * 64) == text
+
+
+def test_export_command_enables_jsonl_with_only_scoped_safe_flags(ws_http, ws_client):
+    command = "state:export --user family_42 --select-backend emby_target --force-full -v --jsonl"
+    ws_http.reply("POST", "/system/command", {"token": "a" * 64})
+    assert ws_client.start_command(command) == {"token": "a" * 64}
+    assert ws_http.requests[-1]["json"]["command"] == command
+    assert ws_http.requests[-1]["json"]["force_color"] is False
+    assert ws_http.requests[-1]["json"]["pty"] is False

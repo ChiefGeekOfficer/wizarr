@@ -281,6 +281,12 @@ def test_copy_completion_streams_clear_result_and_counts(watchstate_page):
             "finished_at": "2026-12-09T22:00:02+00:00",
             "exit_code": 0,
             "reason": None,
+            "export_count_status": "confirmed",
+            "export_counts": {
+                "watched_updates": 32,
+                "resume_updates": 5,
+                "failed_updates": 0,
+            },
         },
     }
     db.session.commit()
@@ -291,11 +297,15 @@ def test_copy_completion_streams_clear_result_and_counts(watchstate_page):
     expect(page.get_by_text("Sync completed", exact=True)).to_be_visible()
     expect(page.get_by_text("Needs attention", exact=True)).to_have_count(0)
     expect(page.get_by_text("Could not finish", exact=True)).to_have_count(0)
+    results = page.get_by_test_id("watchstate-results")
+    expect(results).to_contain_text("Watched-state updates confirmed in Emby: 32")
+    expect(results).to_contain_text("Resume-position updates confirmed in Emby: 5")
+    expect(results).to_contain_text("Failed update requests reported: 0")
     expect(
         page.get_by_text(
             "WatchState does not report an exported-item total", exact=False
         )
-    ).to_be_visible()
+    ).to_have_count(0)
     assert "120" in page.locator("#watchstate-content").inner_text()
     assert "750" in page.locator("#watchstate-content").inner_text()
     expect(
@@ -565,3 +575,127 @@ def test_plex_access_failure_explains_next_step_without_command_history(
     )
     page.locator('button[value="choose_plex"]').click()
     expect(page.get_by_label("Plex account", exact=True)).to_be_visible()
+
+
+@pytest.mark.parametrize(
+    "scenario", ["zero", "legacy", "incomplete", "partial_failure", "partial_zero"]
+)
+def test_export_count_states_are_explicit_and_never_invent_success(
+    watchstate_page, scenario
+):
+    page, base, user_id, emby_id = watchstate_page
+    configure(page, base)
+    cached_discovery(user_id, "matched")
+    is_review = scenario in {"incomplete", "partial_failure", "partial_zero"}
+    export = {
+        "status": "review" if is_review else "completed",
+        "finished_at": "2026-12-09T22:00:02+00:00",
+        "exit_code": 0,
+        "reason": None,
+    }
+    if scenario == "zero":
+        export.update(
+            export_count_status="confirmed",
+            export_counts={
+                "watched_updates": 0,
+                "resume_updates": 0,
+                "failed_updates": 0,
+            },
+        )
+    elif scenario == "incomplete":
+        export.update(
+            export_count_status="unavailable",
+            export_count_reason="A complete export summary was not recorded.",
+        )
+    elif scenario == "partial_zero":
+        export.update(
+            export_count_status="partial",
+            export_counts={
+                "watched_updates": 0,
+                "resume_updates": 0,
+                "failed_updates": 0,
+            },
+            export_count_reason="The export log contains an unsupported record.",
+        )
+    elif scenario == "partial_failure":
+        export.update(
+            export_count_status="partial",
+            export_counts={
+                "watched_updates": 2,
+                "resume_updates": 1,
+                "failed_updates": 3,
+            },
+            export_count_reason="WatchState reported failed export update requests.",
+        )
+    link = WatchStateLink(
+        plex_user_id=user_id,
+        emby_user_id=emby_id,
+        identity="jane",
+        plex_backend="plex",
+        emby_backend="emby",
+        state="review" if is_review else "ready",
+        phase=None,
+        action="copy",
+        message=(
+            "WatchState export needs review."
+            if is_review
+            else watchstate.COPY_COMPLETED_MESSAGE
+        ),
+        result_details={
+            "import": {
+                "status": "completed",
+                "finished_at": "2026-12-09T22:00:00+00:00",
+                "exit_code": 0,
+                "reason": None,
+            },
+            "export": export,
+        },
+    )
+    db.session.add(link)
+    db.session.commit()
+    page.set_viewport_size({"width": 1440, "height": 1100})
+    page.goto(base + f"/users/{user_id}/watchstate")
+    results = page.get_by_test_id("watchstate-results")
+    if scenario == "zero":
+        expect(results).to_contain_text("Watched-state updates confirmed in Emby: 0")
+        expect(results).to_contain_text("Resume-position updates confirmed in Emby: 0")
+        expect(results).to_contain_text("Failed update requests reported: 0")
+        expect(results).not_to_contain_text("Export counts unavailable")
+        expect(page.get_by_text("Sync completed", exact=True)).to_be_visible()
+    elif scenario in {"legacy", "incomplete"}:
+        expect(results).to_contain_text("Export counts unavailable for this run.")
+        expect(results).not_to_contain_text(
+            "Watched-state updates confirmed in Emby: 0"
+        )
+        expect(results).not_to_contain_text(
+            "Resume-position updates confirmed in Emby: 0"
+        )
+        if scenario == "incomplete":
+            expect(results).to_contain_text(
+                "A complete export summary was not recorded."
+            )
+    elif scenario == "partial_zero":
+        expect(results).to_contain_text("Watched-state updates confirmed in Emby: 0")
+        expect(results).to_contain_text(
+            "The export needs review. Counts cover only reported operations."
+        )
+        expect(results).not_to_contain_text("Some updates were confirmed")
+    else:
+        expect(results).to_contain_text("Watched-state updates confirmed in Emby: 2")
+        expect(results).to_contain_text("Resume-position updates confirmed in Emby: 1")
+        expect(results).to_contain_text("Failed update requests reported: 3")
+        expect(results).to_contain_text(
+            "The export needs review. Counts cover only reported operations."
+        )
+    if is_review:
+        expect(page.get_by_text("Needs attention", exact=True)).to_be_visible()
+        expect(page.get_by_text("Sync completed", exact=True)).to_have_count(0)
+    expect(
+        page.get_by_text(
+            "WatchState does not report an exported-item total", exact=False
+        )
+    ).to_have_count(0)
+    capture(page, f"export-{scenario}-desktop.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    capture(page, f"export-{scenario}-mobile.png")

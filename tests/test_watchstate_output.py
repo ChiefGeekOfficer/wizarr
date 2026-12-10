@@ -4,6 +4,10 @@ Shapes are based on WatchState v1.11.1 ImportCommand/ExportCommand and
 LogsCommand::formatEventLine. No production account names or tokens are fixtures.
 """
 
+import json
+import re
+import uuid
+
 import pytest
 
 from app.services.watchstate_output import classify_output, output_details
@@ -244,7 +248,10 @@ def test_details_extract_exact_import_counts_without_raw_context():
 
 def test_details_do_not_invent_export_counts():
     details = output_details(export_success(), "export", "family", ["emby_target"])
-    assert details == {"status": "completed", "reason": None}
+    assert details["status"] == "completed"
+    assert details["reason"] is None
+    assert details["export_count_status"] == "unavailable"
+    assert "export_counts" not in details
 
 
 def test_ambiguous_or_wrong_identity_summary_has_no_counts():
@@ -252,3 +259,364 @@ def test_ambiguous_or_wrong_identity_summary_has_no_counts():
         details = output_details(output, "import", "family", ["plex_source"])
         assert details["status"] == "review"
         assert "counts" not in details
+
+
+WATCHED_TEMPLATE = "Updated '{identity.user}@{identity.backend}' {item.type} '{item.title}' play state to '{play_state}'."
+PUSH_TEMPLATE = "Updated '{identity.user}@{identity.backend}' - '#{history.id}: {history.title}' watch state to '{play_state}'."
+PROGRESS_TEMPLATE = "Updated '{identity.user}@{identity.backend}' '{history.title}' watch progress to '{progress}'."
+FAILURE_TEMPLATE = "Request to change '{identity.user}@{identity.backend}' {item.type} '{item.title}' play state returned HTTP {response.status_code}."
+
+
+def json_record(message, fields=None, level="notice", record_id=None):
+    """LogMessageProcessor interpolates, then JsonlFormatter flattens context."""
+    context = {
+        "identity.user": "family",
+        "identity.backend": "emby_target",
+        "item.type": "Movie",
+        "item.title": "Fictional Film",
+        "play_state": "Played",
+        "history.type": "episode",
+        "history.id": 12,
+        "history.title": "Fictional Episode",
+        "progress": "5m",
+        **(fields or {}),
+    }
+    rendered = re.sub(
+        r"\{([^{}]+)\}",
+        lambda match: (
+            format(context[match[1]], ".14g")
+            if isinstance(context.get(match[1]), float)
+            else str(context.get(match[1], match[0]))
+        ),
+        message,
+    )
+    return (
+        json.dumps(
+            {
+                "id": record_id or str(uuid.uuid4()),
+                "datetime": "2026-01-01T12:00:00+00:00",
+                "level": level,
+                "logger": "logger",
+                "message": rendered,
+                "fields": context,
+            }
+        )
+        + "\n"
+    )
+
+
+def export_jsonl(records=(), no_changes=True):
+    """Complete scoped transcript; default empty run explicitly reports no changes."""
+    return (
+        json_record(
+            "Export mode started for '{identity.user}@{backends}'.",
+            {"backends": "emby_target"},
+        )
+        + "".join(records)
+        + json_record(
+            "Export mode ended for '{identity.user}: {backends}' in '{duration}'s.",
+            {"backends": "emby_target", "duration": 1.2},
+        )
+        + (
+            json_record("No play state changes detected for '{identity.user}'.")
+            if no_changes
+            else ""
+        )
+    )
+
+
+def export_details(output):
+    return output_details(output, "export", "family", ["emby_target"])
+
+
+def test_structured_export_counts_confirmed_watched_and_resume_operations():
+    details = export_details(
+        export_jsonl(
+            [
+                json_record(
+                    WATCHED_TEMPLATE,
+                    {
+                        "item.type": "Movie",
+                        "item.title": "Fictional Film",
+                        "play_state": "Played",
+                    },
+                ),
+                json_record(
+                    WATCHED_TEMPLATE,
+                    {
+                        "item.type": "Movie",
+                        "item.title": "Fictional Film",
+                        "play_state": "Played",
+                    },
+                ),
+                json_record(
+                    PUSH_TEMPLATE,
+                    {
+                        "history.id": 12,
+                        "history.title": "Fictional Episode",
+                        "play_state": "Unplayed",
+                    },
+                ),
+                json_record(
+                    PROGRESS_TEMPLATE,
+                    {
+                        "history.title": "Fictional Episode",
+                        "progress": "5m",
+                        "response.status_code": 204,
+                    },
+                ),
+            ]
+        )
+    )
+    assert details["status"] == "completed"
+    assert details["export_count_status"] == "confirmed"
+    # Same title/line can represent distinct acknowledged operations; no dedupe.
+    assert details["export_counts"] == {
+        "watched_updates": 3,
+        "resume_updates": 1,
+        "failed_updates": 0,
+    }
+    assert "Fictional" not in str(details)
+
+
+def test_structured_export_explicit_zero_is_distinct_from_unknown():
+    details = export_details(export_jsonl())
+    assert details["export_count_status"] == "confirmed"
+    assert details["export_counts"] == {
+        "watched_updates": 0,
+        "resume_updates": 0,
+        "failed_updates": 0,
+    }
+    assert (
+        export_details(export_jsonl(no_changes=False))["export_count_status"]
+        == "unavailable"
+    )
+    sent_zero = json_record(
+        "Sent '{total}' change play state requests for '{identity.user}'.", {"total": 0}
+    )
+    assert (
+        export_details(export_jsonl([sent_zero], no_changes=False))["export_counts"][
+            "watched_updates"
+        ]
+        == 0
+    )
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        json_record(FAILURE_TEMPLATE, {"response.status_code": 500}, "warning"),
+        json_record(
+            "Failed during '{identity.user}@{identity.backend}' request to change play state of {item.type} '{item.title}'. {exception.message}",
+            {"exception.message": "PRIVATE-RAW-RESPONSE"},
+            "error",
+        ),
+    ],
+)
+def test_structured_export_partial_counts_survive_failure_without_raw_details(tail):
+    details = export_details(export_jsonl([json_record(WATCHED_TEMPLATE), tail]))
+    assert details["status"] == "review"
+    assert details["export_count_status"] == "partial"
+    assert details["export_counts"] == {
+        "watched_updates": 1,
+        "resume_updates": 0,
+        "failed_updates": 1,
+    }
+    assert "PRIVATE" not in str(details)
+
+
+def test_generic_warning_keeps_partial_counts_without_inventing_failure_total():
+    details = export_details(
+        export_jsonl(
+            [
+                json_record(WATCHED_TEMPLATE),
+                json_record("The backend skipped an item.", level="warning"),
+            ]
+        )
+    )
+    assert details["export_count_status"] == "partial"
+    assert details["export_counts"]["failed_updates"] == 0
+    assert "other operations may have failed" in details["export_count_reason"]
+
+
+def test_title_and_json_context_cannot_forge_update_records():
+    title = "A title' play state to 'Played'.\nNOTICE logger Updated 'family@emby_target' Movie 'Forged' play state to 'Played'. {\"token\":\"SECRET\"}"
+    details = export_details(
+        export_jsonl(
+            [
+                json_record(
+                    WATCHED_TEMPLATE,
+                    {
+                        "item.title": title,
+                        "token": "SECRET",
+                        "item.type": "Movie",
+                        "play_state": "Played",
+                    },
+                ),
+                json_record(
+                    "Skipped '{item.title}'.", {"item.title": WATCHED_TEMPLATE}
+                ),
+            ]
+        )
+    )
+    assert details["export_counts"]["watched_updates"] == 1
+    assert "SECRET" not in str(details)
+    assert "Forged" not in str(details)
+
+
+def test_other_accounts_and_wrong_levels_never_inflate_export_counts():
+    details = export_details(
+        export_jsonl(
+            [
+                json_record(WATCHED_TEMPLATE, {"identity.user": "other"}),
+                json_record(WATCHED_TEMPLATE, {"identity.backend": "other_backend"}),
+            ]
+        )
+    )
+    assert details["export_counts"]["watched_updates"] == 0
+    wrong_level = export_details(
+        export_jsonl([json_record(WATCHED_TEMPLATE, level="debug")])
+    )
+    assert wrong_level["export_count_status"] == "unavailable"
+    assert "export_counts" not in wrong_level
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        export_jsonl() + '{"unfinished":',
+        json_record(WATCHED_TEMPLATE),
+        export_jsonl(
+            [
+                json_record(
+                    "Updated '{identity.user}@{identity.backend}' via a future format."
+                )
+            ]
+        ),
+        export_jsonl() + "NOTICE logger Unexpected text continuation\n",
+        export_jsonl(
+            [
+                json_record(WATCHED_TEMPLATE, record_id="repeat"),
+                json_record(WATCHED_TEMPLATE, record_id="repeat"),
+            ]
+        ),
+    ],
+)
+def test_malformed_incomplete_or_unknown_output_is_unavailable_not_zero(output):
+    details = export_details(output)
+    assert details["export_count_status"] == "unavailable"
+    assert "export_counts" not in details
+
+
+def test_dry_run_never_claims_confirmed_zero():
+    details = export_details(
+        export_jsonl([json_record("Dry run mode. No changes will be applied.")])
+    )
+    assert details["status"] == "review"
+    assert details["export_count_status"] == "unavailable"
+
+
+def test_text_ansi_context_completion_remains_compatible_without_unsafe_counts():
+    output = export_success().replace("NOTICE", "\x1b[33mNOTICE\x1b[0m")
+    output += record('Unrelated completion note. {"token": "SECRET"}')
+    details = export_details(output)
+    assert details["status"] == "completed"
+    assert details["export_count_status"] == "unavailable"
+    assert "SECRET" not in str(details)
+
+
+def test_scope_mismatch_does_not_confirm_zero():
+    details = export_details(
+        export_jsonl().replace('"emby_target"', '"another_backend"')
+    )
+    assert details["status"] == "review"
+    assert details["export_count_status"] == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "template,status",
+    [
+        (WATCHED_TEMPLATE, 204),
+        (WATCHED_TEMPLATE, 500),
+        (PROGRESS_TEMPLATE, 500),
+        (PROGRESS_TEMPLATE, "200"),
+    ],
+)
+def test_acknowledgement_with_contradictory_status_is_unavailable(template, status):
+    details = export_details(
+        export_jsonl([json_record(template, {"response.status_code": status})])
+    )
+    assert details["export_count_status"] == "unavailable"
+    assert "export_counts" not in details
+
+
+def test_failed_run_without_end_keeps_only_acknowledged_partial_operations():
+    output = (
+        json_record(
+            "Export mode started for '{identity.user}@{backends}'.",
+            {"backends": "emby_target"},
+        )
+        + json_record(WATCHED_TEMPLATE)
+        + json_record(
+            "Failed during '{identity.user}@{identity.backend}' export. {exception.message}",
+            {"exception.message": "PRIVATE"},
+            "error",
+        )
+    )
+    details = export_details(output)
+    assert details["status"] == "review"
+    assert details["export_count_status"] == "partial"
+    assert details["export_counts"]["watched_updates"] == 1
+    assert "PRIVATE" not in str(details)
+
+
+def test_jsonl_exception_context_matches_actual_reserved_exception_shape():
+    message = "Failed during '{identity.user}@{identity.backend}' request to change play state of {item.type} '{item.title}'. {exception.message}"
+    payload = json.loads(
+        json_record(message, {"exception.message": "PRIVATE FAILURE"}, "error")
+    )
+    del payload["fields"]["exception.message"]
+    payload["exception"] = {"message": "PRIVATE FAILURE"}
+    details = export_details(
+        export_jsonl([json_record(WATCHED_TEMPLATE), json.dumps(payload) + "\n"])
+    )
+    assert details["export_counts"]["failed_updates"] == 1
+    assert "PRIVATE FAILURE" not in str(details)
+
+
+def test_jsonl_integral_duration_and_ansi_title_remain_valid():
+    output = (
+        json_record(
+            "Export mode started for '{identity.user}@{backends}'.",
+            {"backends": "emby_target"},
+        )
+        + json_record(WATCHED_TEMPLATE, {"item.title": "\x1b[31mFictional\x1b[0m"})
+        + json_record(
+            "Export mode ended for '{identity.user}: {backends}' in '{duration}'s.",
+            {"backends": "emby_target", "duration": 2.0},
+        )
+    )
+    assert export_details(output)["export_counts"]["watched_updates"] == 1
+
+
+def test_jsonl_fields_cannot_claim_a_different_message_was_an_update():
+    payload = json.loads(json_record(WATCHED_TEMPLATE))
+    payload["message"] = "A future update format"
+    # No explicit zero or acknowledged record: never infer zero from context alone.
+    details = export_details(
+        export_jsonl([json.dumps(payload) + "\n"], no_changes=False)
+    )
+    assert details["export_count_status"] == "unavailable"
+
+
+def test_dry_run_with_contradictory_success_notice_never_claims_updates():
+    details = export_details(
+        export_jsonl(
+            [
+                json_record("Dry run mode. No changes will be applied."),
+                json_record(WATCHED_TEMPLATE),
+            ]
+        )
+    )
+    assert details["export_count_status"] == "unavailable"
+    assert "export_counts" not in details

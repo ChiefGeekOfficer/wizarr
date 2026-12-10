@@ -444,6 +444,7 @@ def _command(link, kind, names):
             ],
             "--force-full",
             "-v",
+            *(["--jsonl"] if kind == "export" else []),
         ]
     )
 
@@ -580,9 +581,12 @@ def _prepare_import(api, link):
             )
 
 
-COPY_COMPLETED_MESSAGE = (
+OLD_COPY_COMPLETED_MESSAGE = (
     "One-time sync completed. Plex import and Emby export finished successfully. "
     "WatchState does not report an exported-item total; check a few watched items in Emby to confirm the result."
+)
+COPY_COMPLETED_MESSAGE = (
+    "One-time sync completed. Plex import and Emby export finished successfully."
 )
 LEGACY_COPY_MESSAGE = (
     "Copy commands finished. Review WatchState for unmatched items or per-item failures; "
@@ -603,27 +607,52 @@ def result_view(link):
         and link.message == LEGACY_COPY_MESSAGE
     )
     details = link.result_details if isinstance(link.result_details, dict) else {}
-    phases = [
-        {"phase": phase, **details[phase]}
-        for phase in ("import", "export")
-        if isinstance(details.get(phase), dict)
-    ]
+    phases = []
+    for phase in ("import", "export"):
+        if not isinstance(details.get(phase), dict):
+            continue
+        entry = {"phase": phase, **details[phase]}
+        if phase == "export":
+            counts = entry.get("export_counts")
+            available = (
+                entry.get("export_count_status") in ("confirmed", "partial")
+                and isinstance(counts, dict)
+                and all(
+                    type(counts.get(key)) is int and counts[key] >= 0
+                    for key in ("watched_updates", "resume_updates", "failed_updates")
+                )
+            )
+            if not available:
+                entry["export_counts"] = None
+                entry["export_count_status"] = "unavailable"
+            elif entry.get("status") != "completed":
+                entry["export_count_status"] = "partial"
+        phases.append(entry)
+    completed = legacy or (
+        link.action == "copy"
+        and link.state == "ready"
+        and link.phase is None
+        and all(
+            isinstance(details.get(phase), dict)
+            and details[phase].get("status") == "completed"
+            for phase in ("import", "export")
+        )
+    )
+    message = link.message
+    if legacy or (
+        completed and message in (COPY_COMPLETED_MESSAGE, OLD_COPY_COMPLETED_MESSAGE)
+    ):
+        message = COPY_COMPLETED_MESSAGE
+        if not any(
+            p.get("export_counts") is not None for p in phases if p["phase"] == "export"
+        ):
+            message += " Export counts are unavailable for this run."
     return {
         "state": "ready" if legacy else link.state,
-        "message": COPY_COMPLETED_MESSAGE if legacy else link.message,
+        "message": message,
         "phases": phases,
         "legacy_completion": legacy,
-        "completed_copy": legacy
-        or (
-            link.action == "copy"
-            and link.state == "ready"
-            and link.phase is None
-            and all(
-                isinstance(details.get(phase), dict)
-                and details[phase].get("status") == "completed"
-                for phase in ("import", "export")
-            )
-        ),
+        "completed_copy": completed,
     }
 
 
@@ -665,15 +694,29 @@ def _poll(api, link):
         link.updated_at = now()
         db.session.commit()
         return
-    if (
+    command_failed = (
         item.get("status") != "completed"
         or item.get("exit_code") != 0
         or item.get("outcome") != "success"
-    ):
-        reason = "WatchState did not finish the command successfully. Review its command history before retrying."
-        _record_result(link, {"status": "failed", "reason": reason}, item)
-        raise ValueError(reason)
-    output = api.command_output(link.command_token)
+    )
+    failed_reason = "WatchState did not finish the command successfully. Review its command history before retrying."
+    if command_failed and link.phase != "export":
+        _record_result(link, {"status": "failed", "reason": failed_reason}, item)
+        raise ValueError(failed_reason)
+    try:
+        output = api.command_output(link.command_token)
+    except WatchStateError as exc:
+        details = {
+            "status": "failed" if command_failed else "review",
+            "reason": str(exc),
+        }
+        if link.phase == "export":
+            details["export_count_status"] = "unavailable"
+            details["export_count_reason"] = (
+                "A complete export transcript could not be verified."
+            )
+        _record_result(link, details, item)
+        raise ValueError(str(exc)) from None
     details = output_details(
         output,
         link.phase,
@@ -682,6 +725,11 @@ def _poll(api, link):
         if link.phase == "import" and link.action == "two_way"
         else [link.plex_backend if link.phase == "import" else link.emby_backend],
     )
+    if command_failed:
+        details["status"] = "failed"
+        details["reason"] = failed_reason
+        if details.get("export_counts") is not None:
+            details["export_count_status"] = "partial"
     _record_result(link, details, item)
     reason = details["reason"]
     if reason:

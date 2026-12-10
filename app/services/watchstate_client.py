@@ -14,6 +14,8 @@ import requests
 
 from app.services.outbound import guarded_session, url_error
 
+MAX_COMMAND_OUTPUT_BYTES = 16 * 1_048_576
+
 
 class WatchStateError(Exception):
     """Only controlled messages may cross the integration's admin boundary."""
@@ -234,7 +236,15 @@ class WatchStateClient:
             args = []
         # Notice verbosity makes the import summary available for outcome checks.
         # Keep the historical no-verbosity shape valid for journal recovery.
-        scoped = args[:-1] if args and args[-1] == "-v" else args
+        scoped = args
+        if (
+            len(args) >= 3
+            and args[0] == "state:export"
+            and args[-2:] == ["-v", "--jsonl"]
+        ):
+            scoped = args[:-2]
+        elif args and args[-1] == "-v":
+            scoped = args[:-1]
         if (
             len(scoped) not in (6, 8)
             or scoped[0] not in ("state:import", "state:export")
@@ -317,9 +327,23 @@ class WatchStateClient:
                         "WatchState's job output is unavailable; its outcome could not be verified.",
                         response.status_code,
                     )
+                if (
+                    response.headers.get("Content-Type", "")
+                    .split(";", 1)[0]
+                    .strip()
+                    .lower()
+                    != "text/event-stream"
+                ):
+                    raise WatchStateError(
+                        "job_output",
+                        "WatchState returned an unsupported job transcript.",
+                    )
                 for chunk in response.iter_content(chunk_size=8192):
                     content.extend(chunk)
-                    if len(content) > 1_048_576 or time.monotonic() - started > 30:
+                    if (
+                        len(content) > MAX_COMMAND_OUTPUT_BYTES
+                        or time.monotonic() - started > 30
+                    ):
                         raise WatchStateError(
                             "job_output",
                             "WatchState's job output exceeded the verification limit. Review the job in WatchState.",
@@ -329,42 +353,88 @@ class WatchStateClient:
                 "connection",
                 "WatchState's job output could not be read. Refresh its status before retrying.",
             ) from None
-        output = []
-        closed = False
-        for event in (
-            content.decode("utf-8", errors="replace")
-            .replace("\r\n", "\n")
-            .split("\n\n")
-        ):
-            event_type = ""
-            data = []
-            for line in event.splitlines():
-                if line.startswith("event:"):
-                    event_type = line[6:].strip()
-                elif line.startswith("data:"):
-                    data.append(line[5:].lstrip())
-            if event_type == "close":
-                closed = True
-            if event_type == "data":
-                try:
-                    value = json.loads("\n".join(data))
-                    if isinstance(value, dict) and isinstance(value.get("data"), str):
-                        output.append(value["data"])
-                except ValueError:
-                    raise WatchStateError(
-                        "job_output",
-                        "WatchState returned an unreadable job transcript.",
-                    ) from None
-        if not closed:
-            raise WatchStateError(
-                "job_output", "WatchState did not return a complete job transcript."
-            )
-        return "".join(output)
+        return _command_transcript(content)
 
     def cancel_command(self, token: str):
         if not re.fullmatch(r"[a-fA-F0-9]{64}", token):
             raise WatchStateError("invalid_job", "Invalid WatchState job reference.")
         self._request("DELETE", "/system/command/" + token)
+
+
+def _command_transcript(content):
+    """Verify the v1.11.1 full replay before exposing any text to classifiers.
+
+    ConsoleSessionService assigns contiguous IDs starting at one, including
+    cmd/cwd/exit/close. A repeated transport event is safe to ignore only when
+    its payload is identical. Never deduplicate log lines: two actual updates
+    can have identical titles. No raw payload enters error messages.
+    """
+
+    def invalid():
+        return WatchStateError(
+            "job_output",
+            "WatchState did not return a complete, readable job transcript.",
+        )
+
+    try:
+        transcript = content.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        raise invalid() from None
+    output, seen = [], {}
+    closed = exited = False
+    for event in transcript.split("\n\n"):
+        fields = {"id": [], "event": [], "data": []}
+        for line in event.splitlines():
+            if not line or line.startswith(":"):
+                continue
+            name, sep, value = line.partition(":")
+            if not sep or name not in fields:
+                raise invalid()
+            fields[name].append(value.removeprefix(" "))
+        if not any(fields.values()):
+            continue
+        if len(fields["id"]) != 1 or len(fields["event"]) != 1:
+            raise invalid()
+        raw_id = fields["id"][0]
+        if not re.fullmatch(r"[1-9][0-9]{0,12}", raw_id):
+            raise invalid()
+        sequence = int(raw_id)
+        event_type, data = fields["event"][0], "\n".join(fields["data"])
+        payload = (event_type, data)
+        if sequence in seen:
+            if seen[sequence] != payload:
+                raise invalid()
+            continue
+        if closed or sequence != len(seen) + 1:
+            raise invalid()
+        seen[sequence] = payload
+        if event_type == "data":
+            if exited:
+                raise invalid()
+            try:
+                value = json.loads(data)
+            except (ValueError, RecursionError):
+                raise invalid() from None
+            if (
+                not isinstance(value, dict)
+                or not isinstance(value.get("data"), str)
+                or value.get("type") not in ("out", "err", "stdout", "stderr")
+            ):
+                raise invalid()
+            output.append(value["data"])
+        elif event_type == "exit_code":
+            if exited or not re.fullmatch(r"-?[0-9]+", data):
+                raise invalid()
+            exited = True
+        elif event_type == "close":
+            if not exited:
+                raise invalid()
+            closed = True
+        elif event_type not in ("cmd", "cwd") or exited:
+            raise invalid()
+    if not closed:
+        raise invalid()
+    return "".join(output)
 
 
 def _task_covers_pair(task, identity, backend_names):

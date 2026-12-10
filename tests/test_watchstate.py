@@ -220,14 +220,15 @@ def test_one_time_copy_runs_import_then_scoped_export_and_restores_flags(
     assert link.state == "exporting", link.message
     assert (
         fake.jobs[1]["command"]
-        == "state:export --user family --select-backend emby_target --force-full -v"
+        == "state:export --user family --select-backend emby_target --force-full -v --jsonl"
     )
     fake.complete("Export mode ended for 'family: emby_target' in '1.2's.")
     service.process_pending(app)
     link = refreshed(session, link)
     assert link.state == "ready"
     assert "One-time sync completed" in link.message
-    assert "does not report an exported-item total" in link.message
+    assert link.message == service.COPY_COMPLETED_MESSAGE
+    assert "Export counts are unavailable" in service.result_view(link)["message"]
     assert link.result_details["import"]["status"] == "completed"
     assert link.result_details["import"]["counts"]["movies_failed"] == 0
     assert link.result_details["export"]["status"] == "completed"
@@ -1149,3 +1150,174 @@ def test_create_retry_coalesces_exact_home_external_account_without_sync(
     assert fake.configs == before and len(fake.writes) == 3
     assert all(kind != "plex" for kind, *_ in probes)
     assert fake.jobs == fake.patch_calls == []
+
+
+@pytest.mark.parametrize(
+    "counts,status,expected",
+    [
+        (
+            {"watched_updates": 0, "resume_updates": 0, "failed_updates": 0},
+            "confirmed",
+            "confirmed",
+        ),
+        (
+            {"watched_updates": 5, "resume_updates": 1, "failed_updates": 2},
+            "partial",
+            "partial",
+        ),
+        (
+            {"watched_updates": True, "resume_updates": 0, "failed_updates": 0},
+            "confirmed",
+            "unavailable",
+        ),
+        (
+            {"watched_updates": -1, "resume_updates": 0, "failed_updates": 0},
+            "confirmed",
+            "unavailable",
+        ),
+        ({"watched_updates": 5}, "confirmed", "unavailable"),
+        (
+            {"watched_updates": 5, "resume_updates": 0, "failed_updates": 0},
+            "unknown",
+            "unavailable",
+        ),
+    ],
+)
+def test_result_view_validates_export_counts_without_mutating_saved_result(
+    counts, status, expected
+):
+    details = {
+        "export": {
+            "status": "completed",
+            "export_counts": counts,
+            "export_count_status": status,
+        }
+    }
+    before = copy.deepcopy(details)
+    link = SimpleNamespace(
+        action="copy", state="ready", phase=None, message="", result_details=details
+    )
+    phase = service.result_view(link)["phases"][0]
+    assert phase["export_count_status"] == expected
+    assert phase["export_counts"] == (None if expected == "unavailable" else counts)
+    assert details == before
+
+
+def test_old_completed_export_message_is_corrected_without_rerunning_or_mutating():
+    details = {"import": {"status": "completed"}, "export": {"status": "completed"}}
+    link = SimpleNamespace(
+        action="copy",
+        state="ready",
+        phase=None,
+        message=service.OLD_COPY_COMPLETED_MESSAGE,
+        result_details=details,
+    )
+    view = service.result_view(link)
+    assert view["completed_copy"] is True
+    assert "Export counts are unavailable" in view["message"]
+    assert "does not report" not in view["message"]
+    assert link.message == service.OLD_COPY_COMPLETED_MESSAGE
+    assert "export_count_status" not in details["export"]
+
+
+def test_unreadable_export_replay_records_unavailable_without_losing_import(
+    app, session, pair, monkeypatch
+):
+    source, destination, fake = pair
+    before = copy.deepcopy(fake.configs)
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    fake.complete()
+    service.process_pending(app)
+    fake.complete("not used")
+
+    def incomplete(_):
+        raise WatchStateError(
+            "job_output", "WatchState did not return a complete job transcript."
+        )
+
+    monkeypatch.setattr(fake, "command_output", incomplete)
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "error"
+    assert link.result_details["import"]["status"] == "completed"
+    assert link.result_details["export"]["export_count_status"] == "unavailable"
+    assert "export_counts" not in link.result_details["export"]
+    assert service.result_view(link)["phases"][1]["export_counts"] is None
+    assert fake.configs == before
+
+
+@pytest.mark.parametrize(
+    "failed, logged_failure", [(False, False), (True, True), (True, False)]
+)
+def test_export_worker_persists_confirmed_operations_and_never_hides_failure(
+    app, session, pair, failed, logged_failure
+):
+    from tests.test_watchstate_output import (
+        FAILURE_TEMPLATE,
+        PROGRESS_TEMPLATE,
+        WATCHED_TEMPLATE,
+        export_jsonl,
+        json_record,
+    )
+
+    source, destination, fake = pair
+    before = copy.deepcopy(fake.configs)
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    fake.complete()
+    service.process_pending(app)
+    assert fake.jobs[-1]["command"].endswith("-v --jsonl")
+    records = [
+        json_record(
+            WATCHED_TEMPLATE,
+            {
+                "item.title": "Fictional Film",
+                "item.type": "Movie",
+                "play_state": "Played",
+            },
+        ),
+        json_record(
+            WATCHED_TEMPLATE,
+            {
+                "item.title": "Fictional Film",
+                "item.type": "Movie",
+                "play_state": "Unplayed",
+            },
+        ),
+        json_record(
+            PROGRESS_TEMPLATE, {"history.title": "Fictional Film", "progress": "5m"}
+        ),
+    ]
+    if logged_failure:
+        records.append(
+            json_record(
+                FAILURE_TEMPLATE,
+                {
+                    "response.status_code": 500,
+                    "item.title": "PRIVATE-FIXTURE-TITLE",
+                    "item.type": "Movie",
+                },
+                "warning",
+            )
+        )
+    fake.complete(export_jsonl(records), exit_code=7 if failed else 0)
+    service.process_pending(app)
+    link = refreshed(session, link)
+    entry = link.result_details["export"]
+    assert entry["status"] == ("failed" if failed else "completed")
+    assert entry["export_count_status"] == ("partial" if failed else "confirmed")
+    assert entry["export_counts"] == {
+        "watched_updates": 2,
+        "resume_updates": 1,
+        "failed_updates": int(logged_failure),
+    }
+    assert link.state == ("error" if failed else "ready")
+    assert service.result_view(link)["completed_copy"] is (not failed)
+    assert "Fictional" not in str(link.result_details)
+    assert "PRIVATE-FIXTURE" not in str(service.result_view(link))
+    assert fake.configs == before
+    saved = copy.deepcopy(link.result_details)
+    service.process_pending(app)
+    assert refreshed(session, link).result_details == saved
+    assert len(fake.jobs) == 2
