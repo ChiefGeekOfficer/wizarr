@@ -223,8 +223,13 @@ def test_one_time_copy_runs_import_then_scoped_export_and_restores_flags(
     fake.complete("Export mode ended for 'family: emby_target' in '1.2's.")
     service.process_pending(app)
     link = refreshed(session, link)
-    assert link.state == "review"
-    assert "does not verify every item" in link.message
+    assert link.state == "ready"
+    assert "One-time sync completed" in link.message
+    assert "does not report an exported-item total" in link.message
+    assert link.result_details["import"]["status"] == "completed"
+    assert link.result_details["import"]["counts"]["movies_failed"] == 0
+    assert link.result_details["export"]["status"] == "completed"
+    assert "counts" not in link.result_details["export"]
     assert fake.configs == before
 
 
@@ -744,8 +749,9 @@ def test_admin_inspect_queues_without_remote_writes_on_http_request(admin_client
     assert fake.writes == []
     status = admin_client.get(response.location)
     assert status.status_code == 200
-    assert "Next status update in {seconds}s" in status.text
-    assert "visibilitychange" in status.text
+    assert "watchstate-status.js" in status.text
+    assert "data-watchstate-countdown" not in status.text
+    assert "/watchstate/events" in status.text
 
 
 def test_unrelated_users_cannot_reuse_a_mapping_action(admin_client, session, pair):
@@ -842,8 +848,8 @@ def test_successful_title_words_do_not_prevent_emby_export(app, session, pair):
     assert len(fake.jobs) == 2
     fake.complete("Export mode ended for 'family: emby_target' in '1.2's.")
     service.process_pending(app)
-    assert refreshed(session, link).state == "review"
-    assert "Copy commands finished" in link.message
+    assert refreshed(session, link).state == "ready"
+    assert "One-time sync completed" in link.message
 
 
 def test_import_warning_explains_export_did_not_start(app, session, pair):
@@ -858,3 +864,133 @@ def test_import_warning_explains_export_did_not_start(app, session, pair):
     assert "Emby export was not started" in link.message
     assert "SECRET-NOT-FOR-UI" not in link.message
     assert len(fake.jobs) == 1
+
+
+def test_failed_import_preserves_safe_counts_and_never_exports(app, session, pair):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    fake.complete(
+        "Imported 'family' play states: 10 added, 2 updated, 3 failed (movies); "
+        "20 added, 4 updated, 5 failed (episodes).\n"
+        "ERROR logger Private response https://secret.invalid/?token=DO-NOT-SAVE"
+    )
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "error"
+    assert len(fake.jobs) == 1
+    result = service.result_view(link)
+    assert result["phases"][0]["status"] == "review"
+    assert result["phases"][0]["counts"]["movies_failed"] == 3
+    assert "DO-NOT-SAVE" not in str(result)
+    assert "3 movie and 5 episode" in result["phases"][0]["reason"]
+
+
+def test_new_copy_clears_previous_run_phase_results(app, session, pair):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "copy")
+    link.state = "ready"
+    link.result_details = {"export": {"status": "completed"}}
+    session.commit()
+    link = service.queue_pair(source, destination, "copy")
+    assert link.result_details is None
+
+
+def test_legacy_success_presentation_does_not_hide_real_review_or_mutate_journal():
+    from types import SimpleNamespace
+
+    link = SimpleNamespace(
+        action="copy",
+        state="review",
+        phase=None,
+        message=service.LEGACY_COPY_MESSAGE,
+        result_details=None,
+    )
+    view = service.result_view(link)
+    assert view["state"] == "ready"
+    assert view["legacy_completion"] is True
+    assert view["completed_copy"] is True
+    assert view["phases"] == []
+    assert link.state == "review"
+    link.message = "WatchState logged a warning."
+    assert service.result_view(link)["state"] == "review"
+    link.message = service.LEGACY_COPY_MESSAGE
+    link.phase = "uncertain"
+    assert service.result_view(link)["state"] == "review"
+
+
+def test_failed_job_records_exit_code_without_remote_payload(app, session, pair):
+    source, destination, fake = pair
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    fake.complete("SECRET RAW LOG", exit_code=7)
+    service.process_pending(app)
+    link = refreshed(session, link)
+    details = link.result_details["import"]
+    assert details["status"] == "failed"
+    assert details["exit_code"] == 7
+    assert "SECRET" not in str(service.result_view(link))
+    assert len(fake.jobs) == 1
+
+
+def test_export_warning_keeps_import_counts_and_restores_flags(app, session, pair):
+    source, destination, fake = pair
+    before = copy.deepcopy(fake.configs)
+    link = service.queue_pair(source, destination, "copy")
+    service.process_pending(app)
+    fake.complete()
+    service.process_pending(app)
+    fake.complete("WARNING logger A remote response contained SECRET")
+    service.process_pending(app)
+    link = refreshed(session, link)
+    assert link.state == "error"
+    assert link.result_details["import"]["status"] == "completed"
+    assert link.result_details["import"]["counts"]["movies_failed"] == 0
+    assert link.result_details["export"]["status"] == "review"
+    assert "Emby export needs review" in link.message
+    assert "SECRET" not in str(service.result_view(link))
+    assert fake.configs == before
+
+
+@pytest.mark.parametrize(
+    "state,phase,details,completed",
+    [
+        ("ready", None, None, False),
+        ("ready", None, {"import": {"status": "completed"}}, False),
+        (
+            "ready",
+            None,
+            {"import": {"status": "completed"}, "export": {"status": "review"}},
+            False,
+        ),
+        (
+            "ready",
+            None,
+            {"import": {"status": "completed"}, "export": {"status": "completed"}},
+            True,
+        ),
+        (
+            "error",
+            None,
+            {"import": {"status": "completed"}, "export": {"status": "completed"}},
+            False,
+        ),
+        (
+            "ready",
+            "uncertain",
+            {"import": {"status": "completed"}, "export": {"status": "completed"}},
+            False,
+        ),
+    ],
+)
+def test_copy_badge_requires_both_completed_phases(state, phase, details, completed):
+    from types import SimpleNamespace
+
+    link = SimpleNamespace(
+        action="copy",
+        state=state,
+        phase=phase,
+        message="Existing match found",
+        result_details=details,
+    )
+    assert service.result_view(link)["completed_copy"] is completed

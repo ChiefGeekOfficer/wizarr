@@ -37,23 +37,7 @@ def classify_output(output, phase, identity, backends):
         rf"{COUNT} updated, {COUNT} failed \(movies\); "
         rf"{COUNT} added, {COUNT} updated, {COUNT} failed \(episodes\)\."
     )
-    for raw in ANSI.sub("", output).splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        record = LOG.fullmatch(line)
-        level, message = record.groups() if record else (None, line)
-        # ConsoleHandler may append structured context when logs.context is on.
-        # Strip only a valid JSON object suffix; never expose its contents.
-        if record and message.endswith("}"):
-            for suffix in re.finditer(r" \{", message):
-                try:
-                    context = json.loads(message[suffix.start() + 1 :])
-                except ValueError:
-                    continue
-                if isinstance(context, dict):
-                    message = message[: suffix.start()]
-                    break
+    for level, message in _records(output):
         if level in ("ERROR", "CRITICAL", "ALERT", "EMERGENCY"):
             return "WatchState logged an error during this command. Review its command history for details."
         if re.match(
@@ -116,3 +100,66 @@ def classify_output(output, phase, identity, backends):
     if phase == "export" and not finished:
         return "WatchState did not confirm export completion for the selected Emby account."
     return None
+
+
+def _records(output):
+    """Normalize console records without returning their context to callers."""
+    for raw in ANSI.sub("", output).splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        record = LOG.fullmatch(line)
+        level, message = record.groups() if record else (None, line)
+        # ConsoleHandler may append structured context when logs.context is on.
+        # Strip only a valid JSON object suffix; never expose its contents.
+        if record and message.endswith("}"):
+            for suffix in re.finditer(r" \{", message):
+                try:
+                    context = json.loads(message[suffix.start() + 1 :])
+                except ValueError:
+                    continue
+                if isinstance(context, dict):
+                    message = message[: suffix.start()]
+                    break
+        yield level, message
+
+
+COUNTERS = (
+    "movies_added",
+    "movies_updated",
+    "movies_failed",
+    "episodes_added",
+    "episodes_updated",
+    "episodes_failed",
+)
+
+
+def output_details(output, phase, identity, backends):
+    """Extract only controlled status and exact-identity import counters.
+
+    ExportCommand provides an end marker, not aggregate item totals. Never turn
+    the import totals into a count of items copied to Emby.
+    """
+    reason = classify_output(output, phase, identity, backends)
+    details = {"status": "review" if reason else "completed", "reason": reason}
+    if phase != "import" or not isinstance(output, str) or not identity:
+        return details
+    pattern = re.compile(
+        rf"Imported '{re.escape(identity)}' play states: {COUNT} added, "
+        rf"{COUNT} updated, {COUNT} failed \(movies\); "
+        rf"{COUNT} added, {COUNT} updated, {COUNT} failed \(episodes\)\."
+    )
+    summaries = [
+        match
+        for _, message in _records(output)
+        if (match := pattern.fullmatch(message))
+    ]
+    if len(summaries) == 1:
+        details["counts"] = dict(
+            zip(
+                COUNTERS,
+                (int(value.replace(",", "")) for value in summaries[0].groups()),
+                strict=True,
+            )
+        )
+    return details

@@ -1456,6 +1456,7 @@ class WatchStateLink(db.Model):
     command = db.Column(db.String(512), nullable=True)
     phase = db.Column(db.String(24), nullable=True)
     original_flags = db.Column(db.JSON, nullable=True)
+    result_details = db.Column(db.JSON, nullable=True)
     created_at = db.Column(
         db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
     )

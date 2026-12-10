@@ -88,3 +88,42 @@ def test_discovery_cache_upgrade_and_rollback_preserve_saved_matches(tmp_path):
                 text("SELECT identity,state,message FROM watchstate_link")
             ).one() == ("family", "review", "Preserve sync outcome")
     engine.dispose()
+
+
+def test_phase_results_upgrade_and_rollback_preserve_previous_sync(tmp_path):
+    database_url = f"sqlite:///{tmp_path / 'watchstate-results-upgrade.db'}"
+
+    class Config(BaseConfig):
+        TESTING = True
+        SQLALCHEMY_DATABASE_URI = database_url
+
+    app = create_app(Config)
+    engine = create_engine(database_url)
+    with app.app_context():
+        upgrade(revision="20261210_ws_discovery")
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO watchstate_link (id,automatic,state,action,mode,identity,message,created_at,updated_at) VALUES (1,0,'review','copy','map','family','Existing outcome','2026-12-01','2026-12-01')"
+                )
+            )
+        upgrade(revision="20261211_ws_results")
+        with engine.begin() as conn:
+            assert conn.execute(
+                text(
+                    "SELECT identity,state,message,result_details FROM watchstate_link"
+                )
+            ).one() == ("family", "review", "Existing outcome", None)
+            conn.execute(
+                text("UPDATE watchstate_link SET result_details=:details WHERE id=1"),
+                {"details": '{"import":{"status":"completed"}}'},
+            )
+        downgrade(revision="20261210_ws_discovery")
+        assert "result_details" not in {
+            column["name"] for column in inspect(engine).get_columns("watchstate_link")
+        }
+        with engine.connect() as conn:
+            assert conn.execute(
+                text("SELECT identity,state,message FROM watchstate_link")
+            ).one() == ("family", "review", "Existing outcome")
+    engine.dispose()

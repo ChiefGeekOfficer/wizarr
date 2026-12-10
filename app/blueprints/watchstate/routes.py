@@ -1,10 +1,19 @@
-from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
+from flask import (
+    Blueprint,
+    Response,
+    abort,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    stream_with_context,
+    url_for,
+)
 from flask_login import login_required
-from sqlalchemy import or_
 
 from app.extensions import db, limiter
-from app.models import MediaServer, User, WatchStateLink
-from app.services import watchstate, watchstate_discovery
+from app.models import User, WatchStateLink
+from app.services import watchstate, watchstate_discovery, watchstate_events
 from app.services.watchstate_client import WatchStateError
 
 watchstate_bp = Blueprint("watchstate", __name__)
@@ -79,35 +88,48 @@ def user(db_id):
             return redirect(url_for("watchstate.user", db_id=db_id))
         except (ValueError, WatchStateError) as exc:
             error = str(exc)
-    links = (
-        WatchStateLink.query.filter(
-            or_(
-                WatchStateLink.plex_user_id == db_id,
-                WatchStateLink.emby_user_id == db_id,
-            )
-        )
-        .order_by(WatchStateLink.updated_at.desc())
-        .all()
-    )
-    other = "emby" if account.server.server_type == "plex" else "plex"
-    candidates = (
-        User.query.join(MediaServer)
-        .filter(MediaServer.server_type == other, User.is_disabled.is_(False))
-        .order_by(User.username)
-        .all()
-    )
-    cfg = watchstate.config()
+    context = watchstate_events.page_context(db_id, error)
+    initial = watchstate_events.render_snapshot(context)
     return render_template(
-        "watchstate/user.html",
-        user=account,
-        candidates=candidates,
-        links=links,
-        config=cfg,
-        discovery=watchstate_discovery.status(account),
-        error=error,
-        active=cfg["enabled"]
-        and any(link.state in watchstate.ACTIVE for link in links),
+        "watchstate/user.html", version=initial["version"], **context
     )
+
+
+@watchstate_bp.get("/users/<int:db_id>/watchstate/status")
+@login_required
+@limiter.limit("60 per minute")
+def status(db_id):
+    response = jsonify(watchstate_events.snapshot(db_id))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@watchstate_bp.get("/users/<int:db_id>/watchstate/events")
+@login_required
+@limiter.limit("30 per minute")
+def events(db_id):
+    # Render before headers: CSRF token generation may modify the session cookie.
+    initial = watchstate_events.snapshot(db_id)
+    release = watchstate_events.acquire()
+    if release is None:
+        return (
+            "Live update capacity reached; use status polling.",
+            503,
+            {"Retry-After": "5", "Cache-Control": "private, no-store"},
+        )
+
+    def generate():
+        try:
+            yield from watchstate_events.stream(db_id, initial)
+        finally:
+            db.session.remove()
+            release()
+
+    response = Response(stream_with_context(generate()), mimetype="text/event-stream")
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Accel-Buffering"] = "no"
+    response.call_on_close(release)
+    return response
 
 
 @watchstate_bp.post("/users/<int:db_id>/watchstate/discover")

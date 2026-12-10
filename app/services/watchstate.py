@@ -19,7 +19,7 @@ from app.models import EmbyConnectOnboarding, Invitation, Settings, User, WatchS
 from app.services import outbound
 from app.services.invitation_email import public_base_url
 from app.services.watchstate_client import WatchStateError, check_schedule
-from app.services.watchstate_output import classify_output
+from app.services.watchstate_output import output_details
 
 PREFIX = "watchstate_"
 ACTIVE = (
@@ -199,6 +199,9 @@ def queue_pair(source, destination, action, plex_remote_id=None, *, automatic=Fa
             "automatic": automatic,
             "message": "Queued for the background worker.",
             "phase": None,
+            "result_details": None
+            if action in ("copy", "two_way")
+            else link.result_details,
             "command": None,
             "command_token": None,
             "updated_at": now(),
@@ -553,6 +556,67 @@ def _prepare_import(api, link):
             )
 
 
+COPY_COMPLETED_MESSAGE = (
+    "One-time sync completed. Plex import and Emby export finished successfully. "
+    "WatchState does not report an exported-item total; check a few watched items in Emby to confirm the result."
+)
+LEGACY_COPY_MESSAGE = (
+    "Copy commands finished. Review WatchState for unmatched items or per-item failures; "
+    "command completion does not verify every item was copied."
+)
+
+
+def result_view(link):
+    """Presentation of persisted outcomes; no remote calls or command log data.
+
+    Older releases labeled every successful one-time copy as needing review.
+    Normalize only that exact terminal message, never a genuine warning.
+    """
+    legacy = (
+        link.action == "copy"
+        and link.state == "review"
+        and link.phase is None
+        and link.message == LEGACY_COPY_MESSAGE
+    )
+    details = link.result_details if isinstance(link.result_details, dict) else {}
+    phases = [
+        {"phase": phase, **details[phase]}
+        for phase in ("import", "export")
+        if isinstance(details.get(phase), dict)
+    ]
+    return {
+        "state": "ready" if legacy else link.state,
+        "message": COPY_COMPLETED_MESSAGE if legacy else link.message,
+        "phases": phases,
+        "legacy_completion": legacy,
+        "completed_copy": legacy
+        or (
+            link.action == "copy"
+            and link.state == "ready"
+            and link.phase is None
+            and all(
+                isinstance(details.get(phase), dict)
+                and details[phase].get("status") == "completed"
+                for phase in ("import", "export")
+            )
+        ),
+    }
+
+
+def _record_result(link, details, item):
+    """Commit before advancing/restoring so later failures retain phase evidence."""
+    if link.phase not in ("import", "export"):
+        return
+    exit_code = item.get("exit_code")
+    entry = {
+        **details,
+        "finished_at": now().isoformat() + "Z",
+        "exit_code": exit_code if type(exit_code) is int else None,
+    }
+    link.result_details = {**(link.result_details or {}), link.phase: entry}
+    db.session.commit()
+
+
 def _poll(api, link):
     item = next(
         (s for s in api.commands() if s.get("token") == link.command_token), None
@@ -582,11 +646,11 @@ def _poll(api, link):
         or item.get("exit_code") != 0
         or item.get("outcome") != "success"
     ):
-        raise ValueError(
-            "WatchState did not finish the command successfully. Review its logs before retrying."
-        )
+        reason = "WatchState did not finish the command successfully. Review its command history before retrying."
+        _record_result(link, {"status": "failed", "reason": reason}, item)
+        raise ValueError(reason)
     output = api.command_output(link.command_token)
-    reason = classify_output(
+    details = output_details(
         output,
         link.phase,
         link.identity,
@@ -594,6 +658,8 @@ def _poll(api, link):
         if link.phase == "import" and link.action == "two_way"
         else [link.plex_backend if link.phase == "import" else link.emby_backend],
     )
+    _record_result(link, details, item)
+    reason = details["reason"]
     if reason:
         stage = (
             "Plex import needs review. Emby export was not started. "
@@ -636,8 +702,8 @@ def _poll(api, link):
         link.phase = None
         _save(
             link,
-            "review",
-            "Copy commands finished. Review WatchState for unmatched items or per-item failures; command completion does not verify every item was copied.",
+            "ready",
+            COPY_COMPLETED_MESSAGE,
         )
 
 

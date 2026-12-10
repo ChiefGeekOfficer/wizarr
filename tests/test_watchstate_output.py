@@ -6,7 +6,7 @@ LogsCommand::formatEventLine. No production account names or tokens are fixtures
 
 import pytest
 
-from app.services.watchstate_output import classify_output
+from app.services.watchstate_output import classify_output, output_details
 
 
 def record(message, level="NOTICE"):
@@ -223,3 +223,32 @@ def test_metadata_only_import_does_not_confirm_watch_state_import():
         "metadata & play state changes", "metadata changes"
     )
     assert check(output)
+
+
+def test_details_extract_exact_import_counts_without_raw_context():
+    output = import_success().replace(
+        "failed (episodes).", 'failed (episodes). {"token": "SECRET"}'
+    )
+    details = output_details(output, "import", "family", ["plex_source"])
+    assert details["status"] == "completed"
+    assert details["counts"] == {
+        "movies_added": 1764,
+        "movies_updated": 0,
+        "movies_failed": 0,
+        "episodes_added": 5975,
+        "episodes_updated": 0,
+        "episodes_failed": 0,
+    }
+    assert "SECRET" not in str(details)
+
+
+def test_details_do_not_invent_export_counts():
+    details = output_details(export_success(), "export", "family", ["emby_target"])
+    assert details == {"status": "completed", "reason": None}
+
+
+def test_ambiguous_or_wrong_identity_summary_has_no_counts():
+    for output in (import_success() + import_success(), import_success("other")):
+        details = output_details(output, "import", "family", ["plex_source"])
+        assert details["status"] == "review"
+        assert "counts" not in details

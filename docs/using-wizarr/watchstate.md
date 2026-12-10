@@ -44,8 +44,8 @@ selecting the other account or pressing a check button.
 
 Opening the page only checks existing configuration; it does not create a remote
 match or start synchronization. Results are cached for five minutes, with a
-**Refresh match** action when you need a fresh check. The status page shows the
-next update countdown while background work is pending. Changing the account or
+**Refresh match** action when you need a fresh check. The status page receives live updates while background work is pending, without
+reloading the page or showing a countdown. Changing the account or
 connection invalidates the cached check.
 
 If no match exists, select the other account and choose **Create watch-history
@@ -128,9 +128,19 @@ enable WatchState's optional resume-position transfer flag, but that does not
 guarantee existing resume positions remain untouched. Test existing-account merge
 behavior before applying it to a household's real history.
 
-Wizarr's background leader checks work every 15 seconds. An open active status
-page refreshes its saved state every 15 seconds; work continues after the browser
-closes. A queued status describes durable requested work, not proof that WatchState
+Wizarr's background leader checks WatchState work every 15 seconds. An open
+active status page receives saved changes through server-sent events (SSE),
+usually within a second of Wizarr recording them. This removes browser reloads
+and countdowns; it does not stream WatchState's raw command output or shorten
+its background check interval. Work continues after the browser closes.
+
+The live connection renews periodically and closes when work finishes or the tab
+is hidden. If SSE is unavailable, the page says so and checks saved status every
+five seconds, with a reconnect button. Both paths are authenticated, read-only,
+and never resubmit a sync. Proxy buffering is disabled by response headers;
+proxies must allow streaming for live updates. Streams reserve at least two
+Gunicorn threads for normal requests; configurations with two or fewer threads
+use the status-check fallback. A queued status describes durable requested work, not proof that WatchState
 has started executing it. A reachable WatchState worker is required.
 
 Wizarr scopes commands to one identity and exact, unambiguous backend names. It
@@ -152,8 +162,20 @@ zero failures and evidence that every selected backend was processed; export
 requires the selected Emby backend’s completion record. Status messages distinguish
 an import stopped before export from an export that may have changed some items. It
 does not label every movie or episode as independently verified. A completed
-one-time sync directs you to review unmatched items and per-item failures in
-WatchState. Media that cannot be matched between libraries cannot be copied merely
+one-time sync is labeled **Sync completed**, not **Needs attention**. The visible
+**Latest sync result** shows each phase's outcome, finish time, and the movie and
+episode added/updated/failed counters supplied by the import summary. These are
+imports into WatchState, not a count of items copied to Emby. WatchState's export
+completion record provides no aggregate exported-item count. Check a few watched
+items in Emby to confirm the result.
+
+When work needs review, the page shows the affected phase and a safe reason,
+including whether export was started. Raw warning/error text can contain tokens
+or sensitive response details, so it stays in WatchState's command history;
+use the displayed phase, identity (under Match details), and finish time to find
+the corresponding command there. Existing successful copies mislabeled by an
+older Wizarr release display as complete without rerunning them. Old operations
+have no saved counters; only new phase completions collect these details. Media that cannot be matched between libraries cannot be copied merely
 because the accounts are matched.
 
 Command submissions are journaled before the HTTP request. If a connection or
@@ -174,7 +196,8 @@ need remote synchronization stopped, and review any configured webhooks.
 1. Stop Wizarr and back up its full appdata, including the database and persistent
    secret, and record the currently running image digest.
 2. Pull the tested stable fork image and keep the existing data/port mappings.
-   Startup applies the additive WatchState migration. The integration remains off
+   Startup applies the additive WatchState migrations, including nullable result
+   summaries on existing match rows. The integration remains off
    until configured.
 3. Test administrator access and existing invitations, then configure WatchState
    and test one disposable Plex/Emby account pair. Automated API-contract tests do

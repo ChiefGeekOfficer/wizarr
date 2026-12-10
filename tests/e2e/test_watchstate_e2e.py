@@ -23,6 +23,27 @@ def capture(page, filename):
         page.screenshot(path=str(Path(output) / filename), full_page=True)
 
 
+def observe_streams(page):
+    """Keep native networking while exposing stream lifecycle to assertions."""
+    page.add_init_script("""(() => {
+      window.watchstateStreams = [];
+      const NativeEventSource = window.EventSource;
+      window.EventSource = class extends NativeEventSource {
+        constructor(...args) {
+          super(...args);
+          window.watchstateStreams.push(this);
+        }
+      };
+    })();""")
+
+
+def assert_streams_closed(page):
+    page.wait_for_function(
+        "window.watchstateStreams.length > 0 && "
+        "window.watchstateStreams.every(stream => stream.readyState === 2)"
+    )
+
+
 @pytest.fixture
 def watchstate_page(existing_user, monkeypatch):  # noqa: F811
     page, user_id, _plex_id, emby_id, *_ = existing_user
@@ -86,8 +107,9 @@ def test_watchstate_settings_saved_test_and_user_navigation(watchstate_page):
     expect(page.get_by_text("Choose the other account", exact=True)).to_be_visible()
 
 
-def test_watchstate_pair_actions_mobile_and_real_status_refresh(watchstate_page):
+def test_watchstate_pair_actions_mobile_and_real_status_stream(watchstate_page):
     page, base, user_id, emby_id = watchstate_page
+    observe_streams(page)
     configure(page, base)
     cached_discovery(user_id)
     page.set_viewport_size({"width": 390, "height": 844})
@@ -100,6 +122,7 @@ def test_watchstate_pair_actions_mobile_and_real_status_refresh(watchstate_page)
     ).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     capture(page, "identity-check-mobile.png")
+    page.evaluate("window.watchstateDocumentMarker = true")
     db.session.expire_all()
     link = WatchStateLink.query.one()
     link.identity = "jane"
@@ -108,8 +131,13 @@ def test_watchstate_pair_actions_mobile_and_real_status_refresh(watchstate_page)
     link.state = "ready"
     link.message = "Exact Plex and Emby accounts are connected in WatchState."
     db.session.commit()
-    # The active page must actually GET again, not merely display a progress label.
+    # A real SSE response updates the existing document, without navigation.
     expect(page.get_by_text("Matched", exact=True)).to_be_visible(timeout=20_000)
+    assert page.evaluate("window.watchstateDocumentMarker === true")
+    assert_streams_closed(page)
+    expect(page.locator("#watchstate-live-status")).to_contain_text(
+        "Status is up to date"
+    )
     expect(
         page.get_by_role("button", name="Create watch-history match")
     ).not_to_be_visible()
@@ -196,3 +224,146 @@ def test_removed_account_keeps_recovery_without_new_sync_controls(watchstate_pag
     expect(
         page.get_by_role("button", name="Resume tracking this command")
     ).to_be_visible()
+
+
+def test_copy_completion_streams_clear_result_and_counts(watchstate_page):
+    page, base, user_id, emby_id = watchstate_page
+    observe_streams(page)
+    configure(page, base)
+    cached_discovery(user_id, "matched")
+    link = WatchStateLink(
+        plex_user_id=user_id,
+        emby_user_id=emby_id,
+        identity="jane",
+        plex_backend="plex",
+        emby_backend="emby",
+        state="exporting",
+        phase="export",
+        action="copy",
+        command_token="PRIVATE-COMMAND-TOKEN",
+        message="Updating Emby watch history.",
+    )
+    db.session.add(link)
+    db.session.commit()
+    page.set_viewport_size({"width": 1440, "height": 1100})
+    page.goto(base + f"/users/{user_id}/watchstate")
+    expect(page.get_by_test_id("watchstate-pair")).to_have_attribute(
+        "data-state", "exporting"
+    )
+    page.evaluate("window.watchstateDocumentMarker = true")
+    page.get_by_text("Match details", exact=True).click()
+    db.session.expire_all()
+    link = db.session.get(WatchStateLink, link.id)
+    link.state = "ready"
+    link.phase = None
+    link.message = (
+        "One-time sync completed. Plex import and Emby export finished successfully. "
+        "WatchState does not report an exported-item total; check a few watched "
+        "items in Emby to confirm the result."
+    )
+    link.result_details = {
+        "import": {
+            "status": "completed",
+            "finished_at": "2026-12-09T22:00:00+00:00",
+            "exit_code": 0,
+            "reason": None,
+            "counts": {
+                "movies_added": 120,
+                "movies_updated": 3,
+                "movies_failed": 0,
+                "episodes_added": 750,
+                "episodes_updated": 12,
+                "episodes_failed": 0,
+            },
+        },
+        "export": {
+            "status": "completed",
+            "finished_at": "2026-12-09T22:00:02+00:00",
+            "exit_code": 0,
+            "reason": None,
+        },
+    }
+    db.session.commit()
+    expect(page.get_by_test_id("watchstate-pair")).to_have_attribute(
+        "data-state", "ready", timeout=10_000
+    )
+    expect(page.get_by_text("One-time sync completed.", exact=False)).to_be_visible()
+    expect(page.get_by_text("Sync completed", exact=True)).to_be_visible()
+    expect(page.get_by_text("Needs attention", exact=True)).to_have_count(0)
+    expect(page.get_by_text("Could not finish", exact=True)).to_have_count(0)
+    expect(
+        page.get_by_text(
+            "WatchState does not report an exported-item total", exact=False
+        )
+    ).to_be_visible()
+    assert "120" in page.locator("#watchstate-content").inner_text()
+    assert "750" in page.locator("#watchstate-content").inner_text()
+    expect(
+        page.locator("details").filter(
+            has=page.get_by_text("Match details", exact=True)
+        )
+    ).to_have_attribute("open", "")
+    assert "PRIVATE-COMMAND-TOKEN" not in page.content()
+    assert page.evaluate("window.watchstateDocumentMarker === true")
+    assert_streams_closed(page)
+    capture(page, "sync-completed-desktop.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    capture(page, "sync-completed-mobile.png")
+    acknowledgement = page.get_by_label(
+        "These accounts belong to the same person. Sync may change watched status and resume progress.",
+        exact=True,
+    )
+    acknowledgement.check()
+    page.wait_for_timeout(1200)
+    expect(acknowledgement).to_be_checked()
+
+
+def test_sync_needing_attention_explains_phase_and_failure_counts(watchstate_page):
+    page, base, user_id, emby_id = watchstate_page
+    configure(page, base)
+    cached_discovery(user_id, "matched")
+    reason = "WatchState reported 2 movie and 1 episode import failures."
+    db.session.add(
+        WatchStateLink(
+            plex_user_id=user_id,
+            emby_user_id=emby_id,
+            identity="jane",
+            plex_backend="plex",
+            emby_backend="emby",
+            state="review",
+            action="copy",
+            phase=None,
+            message=reason,
+            result_details={
+                "import": {
+                    "status": "review",
+                    "finished_at": "2026-12-09T22:00:00+00:00",
+                    "exit_code": 0,
+                    "reason": reason,
+                    "counts": {
+                        "movies_added": 120,
+                        "movies_updated": 3,
+                        "movies_failed": 2,
+                        "episodes_added": 750,
+                        "episodes_updated": 12,
+                        "episodes_failed": 1,
+                    },
+                }
+            },
+        )
+    )
+    db.session.commit()
+    page.set_viewport_size({"width": 1440, "height": 1100})
+    page.goto(base + f"/users/{user_id}/watchstate")
+    expect(page.get_by_text("Needs attention", exact=True)).to_be_visible()
+    results = page.get_by_test_id("watchstate-results")
+    expect(results).to_contain_text("Plex import — Needs review")
+    expect(results).to_contain_text(reason)
+    expect(results).to_contain_text("movies: 120 added, 3 updated, 2 failed")
+    expect(results).to_contain_text("Episodes: 750 added, 12 updated, 1 failed")
+    expect(results).not_to_contain_text("Emby export — Completed")
+    capture(page, "sync-needs-attention-desktop.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    capture(page, "sync-needs-attention-mobile.png")
