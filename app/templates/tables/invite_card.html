@@ -7,21 +7,21 @@
          id="invite_status"
          name="status"
          value="{{ status_filter }}">
-  <nav class="flex flex-wrap gap-2 mb-4"
+  <nav class="grid grid-cols-4 gap-1 sm:flex sm:flex-wrap sm:gap-2 mb-4"
        aria-label="{{ _('Invitation status') }}">
     {% for value, label in [('active', _('Active')), ('used', _('Used')), ('expired', _('Expired')), ('all', _('All'))] %}
       <button type="button"
               id="invite_status_{{ value }}"
               aria-pressed="{{ 'true' if status_filter == value else 'false' }}"
-              class="px-4 py-2 rounded-lg text-sm font-medium border transition-colors
-                     {% if status_filter == value %}bg-primary text-white border-primary{% else %}bg-white text-gray-600 border-gray-200 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700{% endif %}"
+              class="flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 min-h-11 px-1 sm:px-4 py-1 sm:py-2 rounded-lg text-xs sm:text-sm font-medium border transition-colors [overflow-wrap:anywhere]
+                     {% if status_filter == value %}bg-primary text-gray-950 border-primary{% else %}bg-white text-gray-600 border-gray-200 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700{% endif %}"
               hx-post="/invite/table"
               hx-target="#invite_table"
               hx-swap="outerHTML"
               hx-sync="#invite-filters:replace"
               hx-include="#invite-filters"
               hx-vals='{"status": "{{ value }}"}'>
-        {{ label }} <span class="ml-1 opacity-80">{{ status_counts[value] }}</span>
+        {{ label }} <span class="tabular-nums font-semibold">{{ status_counts[value] }}</span>
       </button>
     {% endfor %}
   </nav>

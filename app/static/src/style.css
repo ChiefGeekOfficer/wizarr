@@ -580,7 +580,7 @@ Make sure disabled buttons don't get the pointer cursor.
 
 .admin-container {
   width: 100%;
-  max-width: 90rem;
+  max-width: 80rem;
 }
 
 .admin-page-header h1 {
@@ -633,19 +633,75 @@ Make sure disabled buttons don't get the pointer cursor.
   min-height: 2.75rem;
 }
 
-.user-filters {
-  grid-template-columns: minmax(0, 1fr);
+.admin-shell .nav-btn[aria-current="page"],
+.admin-shell .mobile-nav-btn[aria-current="page"],
+.settings-navigation .tab-btn.settings-tab[aria-pressed="true"] {
+  @apply bg-rose-50 text-rose-700 font-semibold dark:bg-rose-400/15 dark:text-rose-300;
 }
 
-@media (min-width: 640px) {
+.admin-shell .mobile-nav-btn[aria-current="page"] {
+  box-shadow: inset 0 3px var(--color-primary);
+}
+
+.admin-page #newInviteBtn {
+  @apply bg-rose-700 hover:bg-rose-800 min-h-11 px-3 sm:px-5 py-2 text-sm;
+}
+
+.admin-filter-panel input[type="search"] {
+  padding-inline-start: 2.5rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%2394a3b8' stroke-width='2' fill='none'%3E%3Ccircle cx='10' cy='10' r='7'/%3E%3Cpath d='m15 15 6 6'/%3E%3C/svg%3E");
+  background-position: left .75rem center;
+  background-repeat: no-repeat;
+  background-size: 1.125rem;
+}
+
+.admin-filter-panel input[type="search"]:dir(rtl) {
+  background-position: right .75rem center;
+}
+
+.admin-filter-panel select {
+  padding-inline-end: 2.25rem;
+  text-overflow: ellipsis;
+}
+
+.admin-filter-panel input::placeholder {
+  @apply text-gray-500 dark:text-gray-300;
+}
+
+.user-filters {
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)) auto;
+}
+
+@media (max-width: 1023px) {
   .user-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (min-width: 1024px) {
-  .user-filters {
-    grid-template-columns: minmax(10rem, 1fr) minmax(12rem, 2fr) minmax(12rem, 1fr) auto;
+@media (max-width: 639px) {
+  .admin-page .admin-page-header {
+    margin-bottom: 1rem;
+  }
+
+  .admin-page-header h1 {
+    font-size: 1.5rem;
+  }
+
+  .admin-filter-panel {
+    padding: .75rem;
+    margin-bottom: 1rem;
+  }
+
+  .user-filters #search_query {
+    grid-column: 1 / -1;
+    margin-inline-end: 3.25rem;
+    grid-row: 1;
+  }
+
+  .user-filters #sync_users_btn {
+    grid-area: 1 / 2;
+    justify-self: end;
+    width: 2.75rem;
   }
 }
 
@@ -654,13 +710,22 @@ Make sure disabled buttons don't get the pointer cursor.
   @apply inline-flex w-full min-h-11 items-center justify-center gap-2 rounded-lg border border-transparent bg-transparent px-3 py-2 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white;
 }
 
+.settings-navigation {
+  @apply p-2;
+}
+
+.settings-navigation .settings-tab {
+  @apply flex-col gap-1 px-1 text-xs lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-sm;
+  overflow-wrap: anywhere;
+}
+
 .settings-tab svg {
   color: currentColor;
   flex-shrink: 0;
 }
 
 .tab-btn.settings-tab[aria-pressed="true"] {
-  @apply border-primary/20 bg-primary/10 text-primary dark:bg-primary/15 dark:text-primary;
+  @apply border-rose-200 dark:border-rose-400/30;
 }
 
 .settings-link {

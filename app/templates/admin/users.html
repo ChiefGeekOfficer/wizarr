@@ -2,7 +2,7 @@
   <div class="admin-container px-4 mx-auto animate__animated animate__fadeIn animate__faster">
     <div class="admin-page-header mb-6">
       <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ _("Users") }}</h1>
-      <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">{{ _("Manage access, invite someone to another server, and copy their watch history.") }}</p>
+      <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">{{ _("Manage access and invitations. Open user details to copy watch history.") }}</p>
     </div>
     <!-- Expiring This Week Section -->
     {# Expired-user history is available below the active list. #}
@@ -90,18 +90,7 @@
     {% endif %}
     <!-- Filters -->
     <div class="admin-filter-panel mb-6 flex flex-col gap-4">
-      <div class="user-filters grid gap-3">
-        <label for="server_filter" class="sr-only">{{ _("Filter users by server") }}</label>
-        <select id="server_filter"
-                name="server"
-                class="w-full bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary focus:border-primary p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                hx-get="/users/table"
-                hx-target="#user_table"
-                hx-swap="outerHTML"
-                hx-include="#server_filter,#search_query,#order_sel">
-          <option value="">All Servers</option>
-          {% for s in servers %}<option value="{{ s.id }}">{{ s.name }} ({{ s.server_type }})</option>{% endfor %}
-        </select>
+      <div class="user-filters grid gap-2 sm:gap-3">
         <label for="search_query" class="sr-only">{{ _("Search users") }}</label>
         <input id="search_query"
                name="q"
@@ -113,6 +102,17 @@
                hx-target="#user_table"
                hx-swap="outerHTML"
                hx-include="#server_filter,#search_query,#order_sel" />
+        <label for="server_filter" class="sr-only">{{ _("Filter users by server") }}</label>
+        <select id="server_filter"
+                name="server"
+                class="w-full bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary focus:border-primary p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                hx-get="/users/table"
+                hx-target="#user_table"
+                hx-swap="outerHTML"
+                hx-include="#server_filter,#search_query,#order_sel">
+          <option value="">{{ _("All Servers") }}</option>
+          {% for s in servers %}<option value="{{ s.id }}">{{ s.name }} ({{ s.server_type }})</option>{% endfor %}
+        </select>
         <label for="order_sel" class="sr-only">{{ _("Sort users") }}</label>
         <select id="order_sel"
                 name="order"
@@ -145,7 +145,7 @@
                viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
           </svg>
-          <span>{{ _("Refresh server users") }}</span>
+          <span class="sr-only sm:not-sr-only">{{ _("Refresh server users") }}</span>
         </button>
       </div>
       <div id="link-bar"
@@ -170,7 +170,6 @@
         </button>
       </div>
     </div>
-    <p class="mb-4 text-xs text-gray-500 dark:text-gray-400">{{ _("Refresh server users updates this list from your media servers. Copy watch history is available in a user’s details.") }}</p>
     <!-- HTMX removes the "from:body" listener when this element leaves the page. -->
     <!-- #users_page keeps the current page when the table refreshes. -->
     <div hx-get="/users/table"

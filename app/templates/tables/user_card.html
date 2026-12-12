@@ -42,7 +42,7 @@
                               hx-swap="innerHTML"
                               onclick="event.stopPropagation()"
                               title="{{ _('Edit nickname') }}"
-                              class="ml-2 inline-flex items-center justify-center w-6 h-6 text-muted-foreground hover:text-primary hover:bg-gray-100 dark:text-gray-400 dark:hover:text-primary dark:hover:bg-gray-700 rounded transition-colors">
+                              class="ml-2 inline-flex items-center justify-center w-6 h-6 text-gray-600 hover:text-primary hover:bg-gray-100 dark:text-gray-400 dark:hover:text-primary dark:hover:bg-gray-700 rounded transition-colors">
                         <svg class="w-4 h-4"
                              fill="currentColor"
                              viewBox="0 0 20 20"
@@ -52,7 +52,7 @@
                         </svg>
                       </button>
                     </div>
-                    <p class="text-sm text-muted-foreground dark:text-gray-400 truncate">{{ user.email or _("Home User") }}</p>
+                    <p class="text-sm text-gray-600 dark:text-gray-400 truncate">{{ user.email or _("Home User") }}</p>
                   </div>
                 </div>
                 <!-- Status Badges -->
@@ -88,7 +88,7 @@
                 {% set expiry_values = accs|map(attribute='expires')|list %}
                 {% set has_mixed_expiry = expiry_values|unique|list|length > 1 and accs|length > 1 %}
                 {% if has_mixed_expiry %}
-                  <div class="flex items-start text-sm text-muted-foreground dark:text-gray-400">
+                  <div class="flex items-start text-sm text-gray-600 dark:text-gray-400">
                     <svg class="h-4 w-4 mr-2 mt-0.5"
                          fill="currentColor"
                          viewBox="0 0 20 20"
@@ -109,7 +109,7 @@
                     </div>
                   </div>
                 {% else %}
-                  <div class="flex items-center text-sm text-muted-foreground dark:text-gray-400">
+                  <div class="flex items-center text-sm text-gray-600 dark:text-gray-400">
                     <svg class="h-4 w-4 mr-2"
                          fill="currentColor"
                          viewBox="0 0 20 20"
@@ -128,7 +128,7 @@
                 {% endif %}
                 <!-- Invited date -->
                 {% if user.invited_date %}
-                  <div class="flex items-center text-sm text-muted-foreground dark:text-gray-400">
+                  <div class="flex items-center text-sm text-gray-600 dark:text-gray-400">
                     <svg class="h-4 w-4 mr-2"
                          fill="currentColor"
                          viewBox="0 0 20 20"
@@ -141,7 +141,7 @@
                 {% endif %}
                 <!-- Invite code -->
                 {% if user.code and user.code != "None" and user.code != "empty" %}
-                  <div class="flex items-center text-sm text-muted-foreground dark:text-gray-400">
+                  <div class="flex items-center text-sm text-gray-600 dark:text-gray-400">
                     <svg class="h-4 w-4 mr-2"
                          fill="currentColor"
                          viewBox="0 0 20 20"
@@ -153,7 +153,7 @@
                 {% endif %}
                 <!-- Notes -->
                 {% if user.notes and user.notes.strip() %}
-                  <div class="flex items-start text-sm text-muted-foreground dark:text-gray-400">
+                  <div class="flex items-start text-sm text-gray-600 dark:text-gray-400">
                     <svg class="h-4 w-4 mr-2 mt-0.5"
                          fill="currentColor"
                          viewBox="0 0 20 20"
@@ -174,7 +174,7 @@
                       hx-target="#invite-modal"
                       hx-swap="innerHTML"
                       onclick="event.stopPropagation()"
-                      class="mt-4 rounded-lg border border-primary px-3 py-2 text-sm font-medium text-primary hover:bg-primary/10">
+                      class="mt-4 rounded-lg border border-rose-200 dark:border-rose-800 px-3 py-2 text-sm font-medium text-rose-700 dark:text-rose-300 hover:bg-primary/10">
                 {{ _("Invite to another server") }}
               </button>
               {% for emby_account in accs if emby_account.server and emby_account.server.server_type == "emby" %}
@@ -224,7 +224,7 @@
                 </div>
                 <div class="flex items-center space-x-2">
                   <!-- View details -->
-                  <button class="h-8 w-8 p-0 inline-flex items-center justify-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300 rounded-md hover:bg-gray-100/50 dark:hover:bg-gray-700/50 transition-colors"
+                  <button class="h-8 w-8 p-0 inline-flex items-center justify-center text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-300 rounded-md hover:bg-gray-100/50 dark:hover:bg-gray-700/50 transition-colors"
                           hx-get="/user/{{ user.id }}/details"
                           hx-target="#modal-user"
                           hx-swap="innerHTML"
@@ -242,7 +242,7 @@
                     </svg>
                   </button>
                   <!-- Edit user -->
-                  <button class="h-8 w-8 p-0 inline-flex items-center justify-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300 rounded-md hover:bg-gray-100/50 dark:hover:bg-gray-700/50 transition-colors"
+                  <button class="h-8 w-8 p-0 inline-flex items-center justify-center text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-300 rounded-md hover:bg-gray-100/50 dark:hover:bg-gray-700/50 transition-colors"
                           hx-get="/user/{{ user.id }}"
                           hx-target="#modal-user"
                           hx-swap="innerHTML"
@@ -262,7 +262,7 @@
                   <!-- Reset password - Only show when the card has a Jellyfin account -->
                   {% set jellyfin_acct = accs | selectattr("server") | selectattr("server.server_type", "equalto", "jellyfin") | first %}
                   {% if jellyfin_acct %}
-                    <button class="h-8 w-8 p-0 inline-flex items-center justify-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300 rounded-md hover:bg-gray-100/50 dark:hover:bg-gray-700/50 transition-colors"
+                    <button class="h-8 w-8 p-0 inline-flex items-center justify-center text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-300 rounded-md hover:bg-gray-100/50 dark:hover:bg-gray-700/50 transition-colors"
                             type="button"
                             hx-get="{{ url_for('admin.reset_password_modal', user_id=jellyfin_acct.id) }}"
                             hx-target="#modal-user"
@@ -283,7 +283,7 @@
                     </button>
                   {% endif %}
                   <!-- Delete user -->
-                  <button class="h-8 w-8 p-0 inline-flex items-center justify-center text-white bg-red-500 hover:bg-red-600 dark:bg-red-600 dark:hover:bg-red-700 rounded-md transition-colors"
+                  <button class="h-8 w-8 p-0 inline-flex items-center justify-center text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950 rounded-md transition-colors"
                           hx-get="{{ url_for('admin.delete_user_modal', user_id=user.id) }}"
                           hx-target="#modal-user"
                           hx-swap="innerHTML"

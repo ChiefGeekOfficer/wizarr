@@ -1,10 +1,10 @@
 <section class="admin-page py-6 sm:py-8 animate__animated animate__fadeIn animate__faster">
   <div class="admin-container px-4 mx-auto">
     <!-- Header with New Invite button -->
-    <div class="admin-page-header flex flex-wrap justify-between items-start gap-4 mb-6">
-      <div>
+    <div class="admin-page-header flex flex-wrap justify-between items-center gap-3 mb-6">
+      <div class="contents sm:block">
         <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ _("Invitations") }}</h1>
-        <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">{{ _("Send access to your servers and track who has joined.") }}</p>
+        <p class="order-last sm:order-none sm:mt-2 text-sm text-gray-600 dark:text-gray-400">{{ _("Send access to your servers and track who has joined.") }}</p>
       </div>
       <button id="newInviteBtn"
               class="bg-primary hover:bg-primary_hover text-white font-medium px-6 py-3 rounded-lg shadow-sm transition-all duration-200 flex items-center gap-2"
@@ -24,7 +24,7 @@
                name="q"
                type="search"
                maxlength="200"
-               placeholder="{{ _('Search recipient, code or private note') }}"
+               placeholder="{{ _('Recipient, code or private note') }}"
                class="w-full bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                hx-post="/invite/table"
                hx-trigger="input changed delay:300ms, search"

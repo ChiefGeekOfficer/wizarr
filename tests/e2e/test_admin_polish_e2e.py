@@ -26,7 +26,7 @@ def no_horizontal_overflow(page):
     assert page.locator("#content").evaluate("el => el.scrollWidth <= el.clientWidth")
 
 
-@pytest.mark.parametrize("width", [390, 1440])
+@pytest.mark.parametrize("width", [320, 390, 768, 1024, 1440])
 def test_admin_filters_tabs_and_mobile_actions(existing_user, width, monkeypatch):  # noqa: F811
     monkeypatch.setattr(
         "app.blueprints.media_servers.routes._check_connection",
@@ -52,6 +52,10 @@ def test_admin_filters_tabs_and_mobile_actions(existing_user, width, monkeypatch
     page.get_by_label("Filter users by server", exact=True).select_option(str(plex_id))
     expect(page.locator(f'.user-card[data-user-id="{user_id}"]')).to_be_visible()
     no_horizontal_overflow(page)
+    if width < 640:
+        search = page.locator("#search_query").bounding_box()
+        sync = page.locator("#sync_users_btn").bounding_box()
+        assert search["y"] == sync["y"]
     capture(page, f"users-{width}.png")
     page.get_by_text("Expired user history", exact=True).click()
     expect(page.locator("#expired_users_table")).to_be_visible()
@@ -66,6 +70,9 @@ def test_admin_filters_tabs_and_mobile_actions(existing_user, width, monkeypatch
     expect(page.locator(".invite-card")).to_have_count(1)
     expect(page.get_by_role("button", name="New Invite", exact=True)).to_be_visible()
     no_horizontal_overflow(page)
+    active = page.locator("#invite_status_active").bounding_box()
+    all_status = page.locator("#invite_status_all").bounding_box()
+    assert active["y"] == all_status["y"]
     capture(page, f"invitations-{width}.png")
 
     for iteration in range(2):
@@ -84,6 +91,13 @@ def test_admin_filters_tabs_and_mobile_actions(existing_user, width, monkeypatch
         general.click()
         expect(general).to_have_attribute("aria-pressed", "true")
         no_horizontal_overflow(page)
+        expect(page.locator("#tab-body form")).to_be_visible()
+        tabs = page.locator("#settings-tabs").bounding_box()
+        panel = page.locator("#tab-body").bounding_box()
+        if width >= 1024:
+            assert tabs["x"] + tabs["width"] <= panel["x"]
+        else:
+            assert tabs["y"] + tabs["height"] <= panel["y"] < 750
         capture(page, f"settings-{width}.png")
         if iteration == 1:
             page.get_by_role("button", name="Toggle color theme", exact=True).click()

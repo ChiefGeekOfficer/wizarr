@@ -31,8 +31,8 @@
     <!-- Desktop Navigation -->
     <nav aria-label="{{ _('Main navigation') }}"
          hx-ext="preload"
-         class="hidden md:block bg-white border-b border-gray-200 px-2 sm:px-4 py-2.5 rounded-sm dark:bg-gray-900">
-      <div class="container flex flex-wrap items-center justify-between mx-auto">
+         class="hidden md:block bg-white border-b border-gray-200 px-2 sm:px-4 py-2.5 dark:border-gray-700 dark:bg-gray-900">
+      <div class="admin-container flex flex-wrap items-center justify-between mx-auto">
         <a href="{{ url_for('admin.home') }}" class="flex items-center">
           <img src="{{ url_for('static', filename='wizarr-logo.png') }}"
                alt="Wizarr Logo"
@@ -40,9 +40,9 @@
           <span class="self-center text-xl font-semibold whitespace-nowrap dark:text-white">Wizarr</span>
         </a>
         <div class="w-full md:w-auto" id="navbar-default">
-          <div class="flex flex-col md:flex-row md:items-center gap-4 md:gap-8 text-sm font-medium">
+          <div class="flex flex-col md:flex-row md:items-center gap-4 lg:gap-8 text-sm font-medium">
             <!-- Main Navigation -->
-            <ul class="flex flex-col md:flex-row md:items-center gap-2 md:gap-4 md:space-y-0 space-y-2">
+            <ul class="flex flex-col md:flex-row md:items-center gap-2 lg:gap-4 md:space-y-0 space-y-2">
               {% set activity_url = url_for('activity.activity_dashboard') %}
               {% set tabs = [('/home', '#', 'Home'), ('/invites', '#invites', 'Invitations'), ('/users', '#users', 'Users'), (activity_url, '#activity', 'Activity'), ('/settings', '#settings', 'Settings')] %}
               {% for href, hash, label in tabs %}
@@ -53,7 +53,7 @@
                           hx-target="#content"
                           hx-swap="innerHTML"
                           hx-push-url="{{ hash }}"
-                          class="nav-btn block px-4 py-2 rounded-lg text-gray-600 dark:text-gray-400 hover:text-primary hover:bg-gray-50 dark:hover:text-white dark:hover:bg-gray-800 transition-all duration-200">
+                          class="nav-btn block px-2 lg:px-4 py-2 rounded-lg text-gray-600 dark:text-gray-400 hover:text-primary hover:bg-gray-50 dark:hover:text-white dark:hover:bg-gray-800 transition-all duration-200">
                     {{ _(label) }}
                   </button>
                 </li>
@@ -78,7 +78,7 @@
                       </path>
                     </svg>
                   </div>
-                  <span class="text-sm font-medium">{{ current_user.username }}</span>
+                  <span class="hidden lg:inline max-w-36 truncate text-sm font-medium">{{ current_user.username }}</span>
                   <svg class="w-4 h-4 transition-transform"
                        :class="open ? 'rotate-180' : ''"
                        fill="none"
@@ -270,7 +270,7 @@
         </span>
         <!-- Avatars provided by the Flask template variable `sponsors` -->
         <div id="sponsor-carousel"
-             class="flex items-center gap-6 overflow-hidden min-h-[60px]">
+             class="flex items-center gap-6 overflow-hidden min-h-11 not-has-[a]:hidden">
           {# sponsors come as [{"sponsorEntity": {...}}, ...] #}
           {% for s in sponsors %}
             {% set p = s.sponsorEntity %}
@@ -324,36 +324,11 @@
       })();
   </script>
   <script>
-      // Highlight active tab with pill-style background instead of underline
       function highlightNav() {
           const hash = window.location.hash || "#";
-
-          // Highlight desktop navigation
-          document.querySelectorAll('.nav-btn').forEach(btn => {
-              const target = btn.getAttribute('hx-push-url');
-              if (target === hash) btn.setAttribute("aria-current", "page");
+          document.querySelectorAll('.nav-btn, .mobile-nav-btn').forEach(btn => {
+              if (btn.getAttribute('hx-push-url') === hash) btn.setAttribute("aria-current", "page");
               else btn.removeAttribute("aria-current");
-              if (target === hash) {
-                  btn.classList.add('bg-primary', 'text-white', 'font-semibold', 'shadow-sm');
-                  btn.classList.remove('text-gray-600', 'dark:text-gray-400', 'hover:text-primary', 'hover:bg-gray-50', 'dark:hover:text-white', 'dark:hover:bg-gray-800');
-              } else {
-                  btn.classList.remove('bg-primary', 'text-white', 'font-semibold', 'shadow-sm');
-                  btn.classList.add('text-gray-600', 'dark:text-gray-400', 'hover:text-primary', 'hover:bg-gray-50', 'dark:hover:text-white', 'dark:hover:bg-gray-800');
-              }
-          });
-
-          // Highlight mobile navigation
-          document.querySelectorAll('.mobile-nav-btn').forEach(btn => {
-              const target = btn.getAttribute('hx-push-url');
-              if (target === hash) btn.setAttribute("aria-current", "page");
-              else btn.removeAttribute("aria-current");
-              if (target === hash) {
-                  btn.classList.add('text-primary', 'dark:text-primary');
-                  btn.classList.remove('text-gray-500', 'dark:text-gray-400');
-              } else {
-                  btn.classList.remove('text-primary', 'dark:text-primary');
-                  btn.classList.add('text-gray-500', 'dark:text-gray-400');
-              }
           });
       }
 
