@@ -13,7 +13,10 @@
      hx-swap="outerHTML"
      aria-live="polite"
      onclick="event.stopPropagation()">
-  <p class="font-medium">{{ _("Emby Connect") }} · {{ status_user.server.name }}: {{ _(live_status.label) }}</p>
+  <p class="font-medium ud-state">
+    <strong>{{ _("Emby Connect") }}{% if status_user.server.name and status_user.server.name|lower != "emby" %} · {{ status_user.server.name }}{% endif %}</strong>
+    <span>{{ _(live_status.label) }}</span>
+  </p>
   <p data-status-note
      {% if live_status.state not in ['unavailable', 'review'] %}hidden{% endif %}
      class="text-xs text-gray-500 dark:text-gray-400">

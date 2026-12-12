@@ -24,6 +24,7 @@ class AccountInfo:
     allow_live_tv: bool
     allow_camera_upload: bool
     expires: datetime | None = None
+    unavailable: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,7 @@ class UserDetailsService:
                         allow_live_tv=False,
                         allow_camera_upload=False,
                         expires=account.expires,
+                        unavailable=True,
                     )
                 )
 

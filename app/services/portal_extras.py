@@ -6,7 +6,7 @@ from uuid import uuid4
 from flask_babel import lazy_gettext as _
 
 from app.extensions import db
-from app.models import ActivitySession, User
+from app.models import ActivitySession, Settings, User
 
 REQUEST_TYPES = {
     "extension": _("Extend access"),
@@ -28,6 +28,11 @@ class PortalRequest(db.Model):
     created_at = db.Column(
         db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
     )
+
+
+def requests_enabled():
+    setting = Settings.query.filter_by(key="portal_requests_enabled").first()
+    return bool(setting and (setting.value or "").lower() == "true")
 
 
 def pending_requests():
@@ -67,6 +72,7 @@ def portal_extras(accounts):
         .all()
     )
     return {
+        "requests_enabled": requests_enabled(),
         "access_requests": requests,
         "request_types": REQUEST_TYPES,
         "devices": devices,

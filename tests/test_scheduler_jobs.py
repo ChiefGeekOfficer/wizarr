@@ -58,9 +58,9 @@ def test_jobs_have_sensible_first_run_times(app):
     # The startup thread runs the first optimize, so the job waits one day.
     assert "next_run_time" not in jobs["sqlite_optimize"]
     assert jobs["sqlite_optimize"]["hours"] == 24
-    assert jobs["native_migration_pending"]["seconds"] == 15
+    assert jobs["native_migration_pending"]["seconds"] == 5
     assert jobs["native_migration_pending"]["next_run_time"] == now + timedelta(
-        seconds=25
+        seconds=3
     )
 
 

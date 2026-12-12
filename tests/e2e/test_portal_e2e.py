@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import expect
 
-from app.models import Identity, MediaServer, User
+from app.models import Identity, MediaServer, Settings, User
 from app.services import invitation_email, portal_auth, portal_sync
 from app.services.portal_extras import PortalRequest
 from tests.e2e.test_auth_flows_csrf_e2e import guarded_url  # noqa: F401
@@ -48,6 +48,7 @@ def portal_inbox(session, admin_user, monkeypatch):
         )
         user.set_accessible_libraries(["Movies", "TV"] if service == "emby" else ["TV"])
         users.append(user)
+    session.add(Settings(key="portal_requests_enabled", value="true"))
     session.add_all(users)
     session.flush()
     portal_auth.grant_portal(users, True)
@@ -149,9 +150,13 @@ def test_admin_portal_controls(invite_admin, session):  # noqa: F811
     details = page.get_by_title("View details", exact=True)
     details.click()
     portal = page.get_by_text("Self-service portal", exact=True)
-    portal.click()
-    enable = page.get_by_role("button", name="Enable portal access")
-    revoke = page.get_by_role("button", name="Revoke portal access")
+    expect(portal).to_be_visible()
+    enable = page.get_by_role(
+        "switch", name=re.compile("Portal access for"), checked=False
+    )
+    revoke = page.get_by_role(
+        "switch", name=re.compile("Portal access for"), checked=True
+    )
     enable.click()
     expect(revoke).to_be_visible()
     assert portal_auth.portal_granted(account)
@@ -160,18 +165,60 @@ def test_admin_portal_controls(invite_admin, session):  # noqa: F811
 
     session.add(PortalRequest(user_id=account.id, kind="library", details="Movies"))
     session.commit()
-    page.reload()
-    users.click()
+    page.get_by_role("button", name="Home", exact=True).click()
+    page.get_by_role("button", name="Review requests").click()
     requests = page.locator("#portal-requests")
     expect(requests).to_contain_text("Movies")
+    expect(page).to_have_url(re.compile(r"#users$"))
+    requests.get_by_role("button", name="Edit user").click()
+    expect(page.locator("#modal-user")).to_contain_text("Edit User")
+    page.get_by_role("button", name="Close modal").click()
     requests.get_by_role("button", name="Decline").click()
     expect(requests).to_be_empty()
     session.expire_all()
     assert session.get(PortalRequest, account.id).status == "declined"
 
     details.click()
-    portal.click()
+    expect(portal).to_be_visible()
     revoke.click()
     expect(enable).to_be_visible()
     session.expire_all()
     assert not portal_auth.portal_granted(account)
+
+
+def test_admin_portal_server_request(invite_admin, session):  # noqa: F811
+    """Requests submitted before opt-out can still be reviewed and resolved."""
+    page = invite_admin
+    account = User(
+        username="Jane",
+        email="jane@example.org",
+        server=MediaServer.query.filter_by(name="EMPTY").one(),
+        token="jane",
+        remote_user_id="jane",
+        code="invite",
+    )
+    session.add(
+        MediaServer(
+            name="Family",
+            server_type="emby",
+            url="https://family.invalid",
+            api_key="test",
+        )
+    )
+    session.add(PortalRequest(user=account, kind="server", details="Please add Family"))
+    session.commit()
+    page.get_by_role("button", name="Users", exact=True).click()
+    requests = page.locator("#portal-requests")
+    requests.get_by_role("button", name="Invite to another server").click()
+    dialog = page.locator("#invite-modal #invite-dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog).to_contain_text("Family")
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    requests.get_by_role("button", name="Mark complete").click()
+    expect(requests).to_be_empty()
+    session.expire_all()
+    assert session.get(PortalRequest, account.id).status == "completed"
+    page.get_by_role("button", name="Home", exact=True).click()
+    expect(page.get_by_role("heading", name="Dashboard")).to_be_visible()
+    expect(page.get_by_role("button", name="Review requests")).to_have_count(0)

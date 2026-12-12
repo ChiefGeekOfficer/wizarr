@@ -11,6 +11,9 @@ class GeneralSettingsForm(FlaskForm):
     hide_support_banner = BooleanField(
         "Hide support banner", default=False, validators=[Optional()]
     )
+    portal_requests_enabled = BooleanField(
+        "Allow portal access requests", default=False, validators=[Optional()]
+    )
     expiry_action = SelectField(
         "Expiry Action",
         choices=[

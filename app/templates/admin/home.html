@@ -14,6 +14,20 @@
         {{ _("New Invite") }}
       </button>
     </div>
+    {% if pending_count %}
+      <section class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white p-4 text-gray-900 shadow-sm dark:border-gray-700 dark:bg-gray-800 dark:text-white">
+        <h2 class="text-lg font-semibold">
+          {{ _("Pending access requests") }}
+          <span class="ml-1 rounded-full bg-rose-50 px-2 py-1 text-sm text-rose-700 dark:bg-rose-400/15 dark:text-rose-300">{{ pending_count }}</span>
+        </h2>
+        <button type="button"
+                hx-get="{{ url_for('admin.users') }}"
+                hx-target="#content"
+                hx-swap="innerHTML scroll:#content:top"
+                hx-push-url="#users"
+                class="rounded-lg border px-3 py-2 text-sm font-semibold dark:border-gray-600">{{ _("Review requests") }}</button>
+      </section>
+    {% endif %}
     <!-- Dashboard Grid Layout -->
     <div class="dashboard-content space-y-6">
       <!-- Now Playing Section (adaptive height based on content) -->

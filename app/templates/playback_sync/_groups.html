@@ -1,0 +1,64 @@
+{% import "playback_sync/_ui.html" as ui %}
+<section id="playback-groups"
+         class="ps-stack"
+         {% if queue %}hx-get="{{ url_for('playback_sync.index', partial='groups', page=page.page) }}" hx-trigger="every 6s" hx-swap="outerHTML"{% endif %}>
+  {% if page.items %}
+    <dl class="ps-stats">
+      {% for key, label, icon, tone in [("total", _("Sync groups"), "link", "neutral"), ("automatic", _("Automatic"), "calendar", "green"), ("pending", _("Pending"), "clock", "blue"), ("attention", _("Needs attention"), "warning", "amber")] %}
+        <div>
+          <dt><span class="ps-tile ps-{{ tone }}">{{ ui.icon(icon) }}</span>{{ label }}</dt>
+          <dd>
+            {{ stats.get(key, 0) }}
+          </dd>
+        </div>
+      {% endfor %}
+    </dl>
+    <section class="ps-panel ps-group-list">
+      <div class="ps-heading">
+        <h3>{{ _("Configured syncs") }}</h3>
+        {% if queue %}<span class="ps-muted">{{ _("Updating automatically") }}</span>{% endif %}
+      </div>
+      {% for group in page.items %}
+        {% set job = queue.get(group.id) %}
+        <a href="{{ url_for('playback_sync.detail', group_id=group.id) }}"
+           class="ps-group">
+          <div class="ps-stack">
+            <div class="ps-heading">
+              {% set first = accounts.get(group.user_ids[0]) %}
+              <strong class="ps-name">{{ (first.identity.nickname or first.identity.primary_username or first.username) if first and first.identity else _("Sync group") ~ " #" ~ group.id }}</strong>
+              {{ ui.status(group, job) }}
+            </div>
+            <div class="ps-accounts">
+              {% for uid in group.user_ids %}
+                {% if not loop.first %}{{ ui.icon("both") }}{% endif %}
+                <span class="ps-media">{{ ui.account(accounts.get(uid)) }}</span>
+              {% endfor %}
+            </div>
+            {% if job %}
+              <div class="ps-line">{{ ui.icon("clock") }}{{ ui.queue_status(job) }}</div>
+            {% elif group.status in ("error", "preview") or group.user_paused %}
+              <p class="ps-muted">{{ group.message }}</p>
+            {% else %}
+              <p class="ps-muted">{{ _("Last successful sync") }} · {{ ui.timestamp(group.last_success) }}</p>
+            {% endif %}
+          </div>
+          <span class="ps-open">{{ _("Review") if group.status == "preview" else _("Manage") }}{{ ui.icon("next") }}</span>
+        </a>
+      {% endfor %}
+      {% if page.pages > 1 %}
+        <nav class="ps-actions" aria-label="{{ _('Sync groups') }}">
+          {% if page.has_prev %}<a class="ps-button"
+   href="{{ url_for('playback_sync.index', page=page.prev_num) }}">{{ _("Previous") }}</a>{% endif %}
+          {% if page.has_next %}<a class="ps-button"
+   href="{{ url_for('playback_sync.index', page=page.next_num) }}">{{ _("Next") }}</a>{% endif %}
+        </nav>
+      {% endif %}
+    </section>
+  {% else %}
+    <section class="ps-empty">
+      <span class="ps-tile ps-neutral">{{ ui.icon("sync") }}</span>
+      <h3>{{ _("No sync groups yet") }}</h3>
+      <p class="ps-muted">{{ _("Your first preview is read-only. Review changes before applying them or enabling automatic checks.") }}</p>
+    </section>
+  {% endif %}
+</section>

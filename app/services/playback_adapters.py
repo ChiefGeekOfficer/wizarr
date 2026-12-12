@@ -24,6 +24,13 @@ def _same_item(left, right):
 
 class _VerifiedWrites:
     supports_resume = True
+    report_progress = None
+    _read_count = 0
+
+    def _scanned(self):
+        if self.report_progress is not None:
+            self._read_count += 1
+            self.report_progress(self._read_count)
 
     def apply(self, expected: dict, watched: bool, progress_ms: int) -> dict:
         """Return the observed state only when the exact item reflects the write."""
@@ -124,6 +131,8 @@ class _Plex(_VerifiedWrites, media.PlexAccount):
         return active
 
     def _normalize(self, row, *, fresh=False):
+        if not fresh:
+            self._scanned()
         item = super()._normalize(row, fresh=fresh)
         item["duration_ms"] = media._number(row.get("duration"), default=0) or None
         item["last_played"] = media._number(row.get("lastViewedAt"), default=0) or None
@@ -188,6 +197,8 @@ class _MediaBrowser(_VerifiedWrites, media.MediaBrowserAccount):
             raise NativeStateError("The media server or user is no longer available.")
 
     def _normalize(self, row, playing, *, fresh=False):
+        if not fresh:
+            self._scanned()
         item = super()._normalize(row, playing, fresh=fresh)
         item["duration_ms"] = (
             media._number(row.get("RunTimeTicks"), default=0) // 10000 or None

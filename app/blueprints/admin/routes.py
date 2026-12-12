@@ -48,7 +48,7 @@ from app.services.media.service import (
     scan_libraries_for_server,
     upsert_scanned_libraries,
 )
-from app.services.portal_extras import REQUEST_TYPES, pending_requests
+from app.services.portal_extras import REQUEST_TYPES, PortalRequest, pending_requests
 from app.services.update_check import (
     check_update_available,
     get_manifest_last_fetch,
@@ -104,7 +104,11 @@ def home():
         return redirect(url_for(".dashboard"))
 
     servers = MediaServer.query.order_by(MediaServer.name).all()
-    return render_template("admin/home.html", servers=servers)
+    return render_template(
+        "admin/home.html",
+        servers=servers,
+        pending_count=PortalRequest.query.filter_by(status="pending").count(),
+    )
 
 
 # HTMX endpoint for now playing cards
@@ -1492,7 +1496,8 @@ def _group_users_for_display(user_list):
 @admin_bp.route("/user/<int:db_id>/details")
 @login_required
 def user_details_modal(db_id: int):
-    """Return a read-only modal with extended information about a user."""
+    """Show the linked accounts and their individual portal controls."""
+    from app.services import portal_auth
     from app.services.user_details import UserDetailsService
 
     service = UserDetailsService()
@@ -1503,6 +1508,7 @@ def user_details_modal(db_id: int):
         user=details.user,
         join_date=details.join_date,
         accounts_info=details.accounts_info,
+        portal_auth=portal_auth,
         source_invites=user_server_invites.history(details.user),
         source_invite_status=user_server_invites.status,
     )

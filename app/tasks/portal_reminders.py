@@ -9,6 +9,7 @@ from app.extensions import db
 from app.models import User
 from app.services import invitation_email, portal_auth
 from app.services.portal_auth import PortalGrant, PortalReminder
+from app.services.portal_extras import requests_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -49,12 +50,16 @@ def _send_once(user_id, expires):
     ):
         return
     date = invitation_email._aware(expires).strftime("%Y-%m-%d at %H:%M UTC")
+    instructions = (
+        "To request more time, sign in to your media account and choose Request access."
+        if requests_enabled()
+        else "Contact your administrator if you need more time."
+    )
     mail = portal_auth.prepare_mail(
         user.email,
         "/account",
         "Your media access expires soon",
-        f"Access to {user.server.name} expires on {date}. "
-        "To request more time, sign in to your media account and choose Request access.",
+        f"Access to {user.server.name} expires on {date}. {instructions}",
     )
     if not mail:
         return

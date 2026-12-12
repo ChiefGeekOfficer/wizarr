@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.models import MediaServer, User
+from app.models import MediaServer, Settings, User
 from app.services import invitation_email
 from app.services.portal_auth import PortalReminder, PortalToken, grant_portal
 from app.tasks.portal_reminders import send_expiry_reminders
@@ -79,10 +79,13 @@ def test_reminders_once_per_expiry_without_credentials(app, session, reminders):
     assert "token=" not in message and "private-" not in message
     assert PortalToken.query.count() == before
     assert PortalReminder.query.one().state == "sent"
+    assert "Request access" not in message
+    session.add(Settings(key="portal_requests_enabled", value="true"))
     user.expires += timedelta(days=1)
     session.commit()
     send_expiry_reminders(app)
     assert len(reminders) == 2
+    assert "Request access" in reminders[-1][0]
 
 
 def test_skip_ambiguous_accounts_and_revoked_or_ineligible_users(

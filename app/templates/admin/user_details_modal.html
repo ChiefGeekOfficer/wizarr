@@ -1,73 +1,76 @@
+{% import "playback_sync/_ui.html" as ui %}
+{% set linked = user.identity.accounts if user.identity else [user] %}
+{% set native = linked|selectattr("server")|selectattr("server.server_type", "in", ["jellyfin", "emby"])|list %}
 <div class="user-details-dialog flex w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white text-left shadow-xl dark:bg-gray-800"
      style="max-height: calc(100dvh - 2rem)"
      role="dialog"
      aria-modal="true"
      aria-labelledby="user-details-title"
      onkeydown="handleUserDetailsKeydown(event, this)">
-  <header class="flex shrink-0 items-center justify-between gap-4 border-b border-gray-200 px-5 py-4 dark:border-gray-700">
-    <div class="min-w-0">
-      <h2 id="user-details-title"
-          class="text-xl font-bold text-gray-900 dark:text-white">{{ _("User Details") }}</h2>
-      <p class="mt-1 break-words text-sm text-gray-500 dark:text-gray-400">{{ user.username }} · {{ user.email or _("Home User") }}</p>
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/user-details.css') }}">
+  <header>
+    <span class="ud-avatar" aria-hidden="true">{{ (user.username or '?')[:1]|upper }}</span>
+    <div class="ud-person">
+      <h2 id="user-details-title" class="sr-only">{{ _("User Details") }}</h2>
+      <strong>{{ user.username }}</strong>
+      <p>{{ user.email or _("Home User") }}</p>
     </div>
+    {% if join_date %}<small class="ud-joined">{{ ui.icon("calendar") }} {{ _("Joined") }} {{ join_date|human_date }}</small>{% endif %}
     <button type="button"
             aria-label="{{ _('Close user details') }}"
-            class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-xl text-gray-500 hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-primary dark:hover:bg-gray-700"
             onclick="closeModal()">×</button>
   </header>
-  <div class="min-h-0 overflow-y-auto overscroll-contain px-5 py-4 text-sm text-gray-600 dark:text-gray-300">
-    <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">{{ _("Joined") }}: {{ join_date|human_date if join_date else _("Unknown") }}</p>
-    {% set linked = user.identity.accounts if user.identity else [user] %}
-    {% set native = linked|selectattr("server")|selectattr("server.server_type", "in", ["jellyfin", "emby"])|list %}
-    {% if native %}
-      <details id="portal-grants"
-               class="mb-4 rounded-xl border border-gray-200 p-3 dark:border-gray-600">
-        <summary class="cursor-pointer font-semibold">{{ _("Self-service portal") }}</summary>
-        <p class="my-2">{{ _("Verify the address before enabling access. Anyone with this mailbox can change the local password for the enabled account.") }}</p>
-        {% for account in native %}
-          <div hx-get="{{ url_for('admin.portal_grant', user_id=account.id) }}"
-               hx-trigger="toggle once from:#portal-grants"
-               hx-swap="outerHTML">{{ account.server.name }}</div>
-        {% endfor %}
-      </details>
-    {% endif %}
-    <div class="grid gap-3 md:grid-cols-2" data-account-cards>
+  <div class="ud-body">
+    <div data-account-cards>
       {% for info in accounts_info %}
-        <section class="min-w-0 rounded-xl border border-gray-200 p-4 dark:border-gray-600"
-                 data-account-card>
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="break-words font-semibold text-gray-900 dark:text-white">{{ info.username }}</h3>
-            {{ info.server_type|server_name_tag(info.server_name) }}
+        <section data-account-card>
+          <div class="ud-row">
+            {{ ui.logo(info.server_type) }}
+            <div class="ud-person">
+              <h3>{{ info.server_name or info.server_type|capitalize }}</h3>
+              <p>{{ info.username }}</p>
+            </div>
+            <span class="ud-expiry">{{ ui.icon("clock") }} {{ _("Expires") }}: {{ info.expires|human_date if info.expires else _("Never") }}</span>
           </div>
-          <dl class="space-y-3">
-            <div class="flex flex-wrap justify-between gap-2">
-              <dt>{{ _("Expires") }}</dt>
-              <dd>
-                {{ info.expires|human_date if info.expires else _("Never") }}
-              </dd>
-            </div>
-            <div>
-              <dt class="mb-1 font-medium">{{ _("Libraries") }}</dt>
-              <dd class="flex flex-wrap gap-1">
-                {% for lib in info.libraries or [] %}<span class="rounded-md bg-blue-50 px-2 py-1 text-xs text-blue-800 dark:bg-blue-900 dark:text-blue-200">{{ lib }}</span>{% else %}<span>{{ _("All libraries") }}</span>{% endfor %}
-              </dd>
-            </div>
-            <div>
-              <dt class="mb-1 font-medium">{{ _("Permissions") }}</dt>
-              <dd class="flex flex-wrap gap-1">
-                {% for allowed, label in [(info.is_admin, 'Admin'), (info.allow_downloads, 'Downloads'), (info.allow_live_tv, 'Live TV'), (info.allow_camera_upload, 'Camera Upload')] %}
-                  {% if allowed %}<span class="rounded-md bg-gray-100 px-2 py-1 text-xs dark:bg-gray-700">{{ _(label) }}</span>{% endif %}
-                {% endfor %}
-                {% if not info.is_admin and not info.allow_downloads and not info.allow_live_tv and not info.allow_camera_upload %}<span>{{ _("Basic Access") }}</span>{% endif %}
-              </dd>
-            </div>
-          </dl>
+          {% if info.unavailable %}
+            <p class="ud-warning">{{ _("Could not load libraries or permissions. Check the server connection and reopen User Details.") }}</p>
+          {% else %}
+            <dl>
+              <div>
+                <dt class="mb-1 font-medium">{{ _("Libraries") }}</dt>
+                <dd class="flex flex-wrap gap-1">
+                  {% for lib in info.libraries or [] %}<span class="rounded-md bg-blue-50 px-2 py-1 text-xs text-blue-800 dark:bg-blue-900 dark:text-blue-200">{{ lib }}</span>{% else %}<span>{{ _("All libraries") }}</span>{% endfor %}
+                </dd>
+              </div>
+              <div>
+                <dt class="mb-1 font-medium">{{ _("Permissions") }}</dt>
+                <dd class="flex flex-wrap gap-1">
+                  {% for allowed, label in [(info.is_admin, 'Admin'), (info.allow_downloads, 'Downloads'), (info.allow_live_tv, 'Live TV'), (info.allow_camera_upload, 'Camera Upload')] %}
+                    {% if allowed %}<span class="rounded-md bg-gray-100 px-2 py-1 text-xs dark:bg-gray-700">{{ _(label) }}</span>{% endif %}
+                  {% endfor %}
+                  {% if not info.is_admin and not info.allow_downloads and not info.allow_live_tv and not info.allow_camera_upload %}<span>{{ _("Basic Access") }}</span>{% endif %}
+                </dd>
+              </div>
+            </dl>
+          {% endif %}
         </section>
       {% endfor %}
     </div>
+    {% if native %}
+      <section id="portal-grants">
+        <h3>{{ ui.icon("user") }} {{ _("Self-service portal") }}</h3>
+        <p>{{ _("Verify the email before enabling access. Anyone with this mailbox can reset the account password.") }}</p>
+        {% set ready = portal_auth.portal_available() %}
+        {% for account in native %}
+          {% with binding=portal_auth.user_binding(account), enabled=portal_auth.portal_granted(account), eligible=portal_auth.portal_eligible(account) %}
+            {% include "portal/_grant.html" %}
+          {% endwith %}
+        {% endfor %}
+      </section>
+    {% endif %}
     {% for emby_account in (user.identity.accounts if user.identity else [user]) if emby_account.server and emby_account.server.server_type == "emby" %}
-      <section class="mt-3 rounded-xl border border-gray-200 px-4 pb-3 dark:border-gray-600"
-               aria-label="{{ _('Emby Connect status') }}">
+      <section class="ud-connect" aria-label="{{ _('Emby Connect status') }}">
         {% with status_user=emby_account %}
           {% include "admin/emby_connect_status_placeholder.html" %}
         {% endwith %}
@@ -75,23 +78,21 @@
     {% endfor %}
     {% if user.identity_id and linked|length >= 2 %}
       <a href="{{ url_for('playback_sync.setup', identity_id=user.identity_id) }}"
-         class="mt-3 inline-flex min-h-11 items-center font-semibold text-rose-700 underline underline-offset-4 dark:text-rose-300">
-        {{ _("Manage playback sync") }}
-      </a>
+         class="ud-sync">{{ ui.icon("sync") }} {{ _("Manage playback sync") }} {{ ui.icon("next") }}</a>
     {% endif %}
     {% include "partials/user_server_invites.html" %}
   </div>
   <footer class="flex shrink-0 flex-wrap gap-2 border-t border-gray-200 px-5 py-3 dark:border-gray-700">
     {% if user.server and user.server.server_type in ("plex", "emby", "jellyfin") %}
       <a href="{{ url_for('native_migration.user', db_id=user.id) }}"
-         class="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 py-2 font-medium text-white hover:bg-primary_hover">{{ _("Copy watch history") }}</a>
+         class="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 py-2 font-medium text-white hover:bg-primary_hover">{{ ui.icon("history") }} {{ _("Copy watch history") }}</a>
     {% endif %}
     <button type="button"
             hx-get="{{ url_for('admin.invite', source_user_id=user.id) }}"
             hx-target="#invite-modal"
             hx-swap="innerHTML"
             onclick="document.getElementById('modal').classList.add('hidden')"
-            class="min-h-11 rounded-lg border border-gray-300 px-4 py-2 font-medium text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700">{{ _("Invite to another server") }}</button>
+            class="min-h-11 rounded-lg border border-gray-300 px-4 py-2 font-medium text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700">{{ ui.icon("plus") }} {{ _("Invite to another server") }}</button>
     <button type="button"
             class="ml-auto min-h-11 rounded-lg px-4 py-2 font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
             onclick="closeModal()">{{ _("Close") }}</button>

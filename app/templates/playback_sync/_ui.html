@@ -1,48 +1,117 @@
-{% set card = "min-w-0 space-y-4 rounded-xl border border-gray-200 bg-white p-4 sm:p-5 dark:border-gray-700 dark:bg-gray-800" %}
-{% set muted = "text-sm text-gray-600 dark:text-gray-300" %}
-{% set primary = "inline-flex min-h-11 items-center justify-center rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-800" %}
-{% set secondary = "inline-flex min-h-11 items-center justify-center rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold hover:bg-gray-100 dark:border-gray-500 dark:hover:bg-gray-700" %}
-{% set link = "inline-flex min-h-11 items-center font-semibold text-rose-700 underline underline-offset-4 dark:text-rose-300" %}
-{% set field = "w-full min-w-0 rounded-lg border-gray-300 bg-gray-50 text-sm dark:border-gray-500 dark:bg-gray-700" %}
-{% macro status(group) %}
-  {% set statuses = {"queued": _("Queued"), "running": _("Running"), "preview": _("Preview ready"), "error": _("Needs attention"), "idle": _("Automatic") if group.enabled else _("Manual")} %}
-  {% if group.user_paused %}
-    <span class="rounded-md bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-800">{{ _("Paused by user") }}</span>
-  {% elif group.status == "error" or group.counts.get("conflict") %}
-    <span class="rounded-md bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900">{{ _("Needs attention") }}</span>
+{% set symbols = {
+  "sync": "M3 10a9 9 0 0 1 15-5l3 3m0-5v5h-5M21 14a9 9 0 0 1-15 5l-3-3m0 5v-5h5",
+  "clock": "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
+  "user": "M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2",
+  "theme": "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 3v18M15 5v14M18 7v10",
+  "next": "m9 5 7 7-7 7",
+  "plus": "M5 12h14M12 5v14",
+  "check": "m4 12 5 5L20 6",
+  "pause": "M9 5v14M15 5v14",
+  "warning": "M10 5a2.3 2.3 0 0 1 4 0l8 14a1.5 1.5 0 0 1-1.4 2H3.4A1.5 1.5 0 0 1 2 19ZM12 9v4m0 4h.01",
+  "arrow": "M4 12h16m-6-6 6 6-6 6",
+  "both": "M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4",
+  "history": "M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2",
+  "back": "M20 12H4m6-6-6 6 6 6",
+  "film": "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM3 9h18M8 4 5 9m10-5-3 5m8-5-3 5m-7 3 5 2.5-5 2.5Z",
+  "preview": "M2 12Q12-4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  "link": "m10 14 4-4m-4-3 2-2a5 5 0 0 1 7 7l-2 2M14 17l-2 2a5 5 0 0 1-7-7l2-2",
+  "calendar": "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM8 3v4m8-4v4M3 10h18m-13 5 3 3 5-5",
+  "settings": "M4 7h5m4 0h7M4 17h9m4 0h3M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  "remove": "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7"
+} %}
+{% macro icon(name) %}
+  <svg class="ps-icon"
+       width="18"
+       height="18"
+       fill="none"
+       stroke="currentColor"
+       stroke-linejoin="round"
+       stroke-linecap="round"
+       stroke-width="1.8"
+       viewBox="0 0 24 24"
+       aria-hidden="true">
+    <path d="{{ symbols[name] }}" />
+  </svg>
+{% endmacro %}
+{% macro logo(platform) %}
+  {% if platform in ("plex", "jellyfin", "emby") %}
+    <span class="ps-logo ps-{{ platform }}">
+      <img src="{{ url_for('static', filename='img/svg-logos/' ~ platform ~ '.svg') }}"
+           alt=""
+           width="24"
+           height="24">
+    </span>
   {% else %}
-    <span class="rounded-md bg-teal-100 px-2 py-1 text-xs font-semibold text-teal-900">{{ statuses.get(group.status, group.status) }}</span>
+    <span class="ps-logo">{{ icon("user") }}</span>
   {% endif %}
+{% endmacro %}
+{% macro status(group, job=none) %}
+  {% set states = {"queued": _("Queued"), "running": _("Syncing"), "preview": _("Preview ready"), "error": _("Needs attention"), "idle": _("Automatic") if group.enabled else _("Manual")} %}
+  {% set label = states.get(group.status, group.status) %}
+  {% set tone = "blue" if group.status in ("queued", "running") else "green" if group.enabled else "neutral" %}
+  {% if group.user_paused %}
+    {% set label, tone = _("Paused by user"), "neutral" %}
+  {% elif job and job.state in ("blocked", "disabled", "delayed", "recovering") %}
+    {% set label, tone = {"blocked": _("Blocked"), "disabled": _("Worker off"), "delayed": _("Delayed"), "recovering": _("Recovering")}[job.state], "amber" %}
+  {% elif group.status == "preview" %}
+    {% set tone = "rose" %}
+  {% elif group.status == "error" or group.counts.get("conflict") %}
+    {% set label, tone = _("Needs attention"), "amber" %}
+  {% elif job and job.state == "waiting" %}
+    {% set label, tone = _("Queued"), "blue" %}
+  {% endif %}
+  <span class="ps-pill ps-{{ tone }}">{{ label }}</span>
 {% endmacro %}
 {% macro account(account) %}
   {% if account and account.server %}
-    {{ account.username }} · {{ account.server.name }} ({{ account.server.server_type|capitalize }})
+    {{ logo(account.server.server_type) }}
+    <span class="ps-text">
+      <strong>{{ account.server.name }}</strong>
+      <span class="ps-muted">{{ account.server.server_type|capitalize }} · <bdi>{{ account.username }}</bdi></span>
+    </span>
   {% else %}
-    {{ _("Account unavailable") }}
+    {{ logo(none) }}<span>{{ _("Account unavailable") }}</span>
   {% endif %}
 {% endmacro %}
 {% macro timestamp(value) %}
-  {{ value.strftime("%Y-%m-%d %H:%M UTC") if value else _("Never") }}
+  {% if value %}
+    <time datetime="{{ value.strftime('%Y-%m-%dT%H:%M:%SZ') }}">{{ value.strftime("%b %d, %Y · %H:%M UTC") }}</time>
+  {% else %}
+    {{ _("Never") }}
+  {% endif %}
 {% endmacro %}
-{% macro action(group, name, label, confirmation="", change_id=none, style=secondary) %}
+{% macro queue_status(job) %}
+  <span class="ps-text">
+    <strong>{{ job.message }}</strong>
+    {% if job.position or job.elapsed is not none %}
+      <span class="ps-muted">
+        {% if job.position %}{{ _("Queue position %(number)s", number=job.position) }}{% endif %}
+        {% if job.position and job.elapsed is not none %}·{% endif %}
+        {% if job.elapsed is not none %}
+          {{ _("Elapsed %(time)s", time="%d:%02d"|format(job.elapsed // 60, job.elapsed % 60)) }}
+        {% endif %}
+      </span>
+    {% endif %}
+  </span>
+{% endmacro %}
+{% macro action(group, name, label, confirmation="", change_id=none, style="") %}
   <form action="{{ url_for('playback_sync.detail', group_id=group.id) }}"
         method="post"
-        class="flex flex-wrap items-center gap-3">
+        class="ps-action">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="revision" value="{{ group.revision }}">
     <input type="hidden" name="action" value="{{ name }}">
     {% if change_id %}<input type="hidden" name="change_id" value="{{ change_id }}">{% endif %}
     {% if confirmation %}
-      <label class="flex items-start gap-3 text-sm">
-        <input type="checkbox"
-               class="mt-1 rounded"
-               name="confirm"
-               value="yes"
-               required>
+      <label class="ps-check">
+        <input type="checkbox" name="confirm" value="yes" required>
         {{ confirmation }}
       </label>
     {% endif %}
-    <button type="submit" class="{{ style }}">{{ label }}</button>
+    <button type="submit" class="ps-button {{ style }}">
+      {{ icon({"sync":"sync", "pause":"pause", "enable":"calendar", "preview":"preview", "approve":"check", "rollback":"history", "remove":"remove", "cancel":"pause"}[name]) }}
+      {{ label }}
+    </button>
   </form>
 {% endmacro %}
 {% macro state(value) %}

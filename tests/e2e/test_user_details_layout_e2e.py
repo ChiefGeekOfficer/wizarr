@@ -1,6 +1,7 @@
 """Compact account comparison and the single native watch-history entry point."""
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -105,3 +106,49 @@ def test_linked_accounts_and_actions_fit_desktop_and_phone(existing_user, width)
     expect(page.locator("#invite-dialog")).to_be_visible()
     expect(page.locator('[name="watchstate_mode"]')).to_have_count(0)
     expect(page.locator("#recipient_email")).to_have_value("jane@example.com")
+
+
+@pytest.mark.parametrize("width", [1024, 390, 320])
+def test_single_account_inline_portal(existing_user, monkeypatch, width):  # noqa: F811
+    page, user_id, _, emby_id, *_ = existing_user
+    user = db.session.get(User, user_id)
+    user.server = db.session.get(MediaServer, emby_id)
+    user.token = "demo-user"
+    user.is_admin = False
+    user.is_ldap_user = False
+    db.session.commit()
+    monkeypatch.setattr("app.services.portal_auth.portal_available", lambda: True)
+    monkeypatch.setattr(
+        "app.services.emby_account_status.check_user",
+        lambda _: {
+            "state": "linked",
+            "label": "Connect linked",
+            "can_verify": True,
+            "can_setup": False,
+            "checked_at": datetime.now(UTC),
+        },
+    )
+    page.set_viewport_size({"width": width, "height": 844})
+    page.get_by_role("button", name="Users", exact=True).click()
+    page.get_by_title("View details", exact=True).click()
+    dialog = page.get_by_role("dialog", name="User Details")
+    expect(dialog.get_by_text("Connect linked", exact=True)).to_be_visible()
+    toggle = dialog.get_by_role(
+        "switch", name="Portal access for Aunt Jane on Family Emby"
+    )
+    expect(toggle).to_be_visible()
+    expect(toggle).not_to_be_checked()
+    cards = dialog.locator("[data-account-cards]")
+    assert (
+        cards.bounding_box()["width"]
+        == cards.locator("section").bounding_box()["width"]
+    )
+    assert dialog.locator(".ud-body").evaluate("el => el.scrollWidth <= el.clientWidth")
+    toggle.click()
+    expect(toggle).to_be_checked()
+    expect(toggle).to_be_focused()
+    if directory := os.environ.get("WIZARR_USER_DETAILS_SCREENSHOTS"):
+        Path(directory).mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(Path(directory) / f"single-{width}.png"))
+        page.locator("html").evaluate("el => el.classList.add('dark')")
+        page.screenshot(path=str(Path(directory) / f"dark-{width}.png"))

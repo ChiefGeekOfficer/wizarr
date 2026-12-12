@@ -1,12 +1,14 @@
-<div class="flex flex-wrap items-center justify-between gap-2 border-t py-3 dark:border-gray-600">
-  <div class="min-w-0 break-words">
-    <strong>{{ account.server.name }} · {{ account.username }}</strong>
+<div class="ud-grant" aria-live="polite">
+  <div class="ud-person">
+    <strong>{{ account.server.name or account.server.server_type|capitalize }} · {{ account.username }}</strong>
     <p>{{ account.email or _("No email") }}</p>
-    <p class="text-xs">{{ account.server.server_type|capitalize }} · {{ _("Server ID") }} {{ account.server_id }}</p>
-    {% if not ready %}<p>{{ _("Configure invitation email with an HTTPS public URL to allow sign-in.") }}</p>{% endif %}
+    {% if not ready %}<p class="ud-warning">{{ _("Configure invitation email with an HTTPS public URL to allow sign-in.") }}</p>{% endif %}
+    {% if not eligible %}<p class="ud-warning">{{ _("Requires an active local non-admin account with a valid email.") }}</p>{% endif %}
   </div>
   {% if eligible or enabled %}
     <form hx-post="{{ url_for('admin.portal_grant', user_id=account.id) }}"
+          hx-sync="this:drop"
+          hx-on::after-request="if (event.detail.failed) this.querySelector('[role=alert]').hidden = false"
           hx-target="closest div"
           hx-swap="outerHTML">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -15,11 +17,16 @@
              name="action"
              value="{{ 'revoke' if enabled else 'enable' }}">
       <button type="submit"
-              class="rounded-lg border px-3 py-2 font-medium dark:border-gray-500">
-        {{ _("Revoke portal access") if enabled else _("Enable portal access") }}
+              id="portal-toggle-{{ account.id }}"
+              title="{{ _('Revoke portal access') if enabled else _("Enable portal access") }}"
+              role="switch"
+              aria-checked="{{ 'true' if enabled else 'false' }}"
+              aria-label="{{ _('Portal access for %(user)s on %(server)s', user=account.username, server=account.server.name) }}">
+        {{ _("On") if enabled else _("Off") }}<span aria-hidden="true"></span>
       </button>
+      <p class="ud-warning"
+         role="alert"
+         hidden>{{ _("Could not confirm the change. Reopen User Details to check access.") }}</p>
     </form>
-  {% else %}
-    <p>{{ _("Requires an active local non-admin account with a valid email.") }}</p>
   {% endif %}
 </div>

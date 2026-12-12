@@ -6,7 +6,7 @@ The portal lets approved users check their media access and recover a forgotten 
 
 1. Open **Settings → Invitation email**, enable outgoing mail, enter your SMTP details and set **Public Wizarr URL** to the HTTPS address your users can reach. Save and send a test email. The portal builds links from this address.
 2. In **Users**, open a user’s details and find **Self-service portal**. Verify the server, username and email with the account owner. Anyone who controls this mailbox can reset the local media password.
-3. Select **Enable portal access** for each account the person should manage. Only active local Emby and Jellyfin users are eligible. Administrators, LDAP accounts and disabled or expired users are excluded.
+3. Turn on the **Self-service portal** switch for each account the person should manage. Only active local Emby and Jellyfin users are eligible. Administrators, LDAP accounts and disabled or expired users are excluded.
 4. Share the portal address, for example `https://invite.example.com/account`. Keep URL query strings out of access logs because confirmation links contain temporary credentials.
 
 For two accounts, link them explicitly in Wizarr or through the same invitation. Use the same email on both accounts and approve each one separately. Automatic matches by email cannot combine accounts for portal access. If multiple approved accounts share an address but belong to different people or the same server, resolve the conflict before trying again.
@@ -22,19 +22,26 @@ For library and permission changes, see [Emby and Jellyfin access synchronizatio
 ## Other account tasks
 
 - **Change sign-in email** sends a verification link to the new address. Confirm in the browser where you started the change, then sign in again with the new email. This updates the Wizarr address for the accounts shown.
-- **Request access** lets you ask for more time, another library or an invitation to another server. One request can be pending per account. An administrator reviews and applies changes separately.
 - **Recent devices** shows recorded playback activity. You cannot revoke device sessions here.
+
+## Optional access requests
+
+New requests are off by default. In **Settings → General → Access Control**, select **Allow portal access requests** and save. Members can then request more time, another library or an invitation to another server. Each account can have one pending request.
+
+On the admin dashboard, select **Review requests** or open **Users**. The oldest pending requests appear first. Edit the account or send the invitation before choosing **Mark complete**. Choose **Decline** to close a request without making any changes. Both buttons record a decision for the member to see in the portal.
+
+Turning off requests hides the form and blocks new submissions. Administrators can still review pending requests, and members can see the latest request and decision for each account.
 
 ## Troubleshooting and revocation
 
 The sign-in page gives the same reply for eligible and unknown addresses. If no message arrives, check spam, verify SMTP delivery and confirm the exact email and approval under **Users**. After changing the email administratively, reassigning an account or replacing a server, review and re-enable the affected grants.
 
-Choose **Revoke portal access** to invalidate outstanding links and portal sessions for that account. This leaves the media account and its existing media app sessions intact.
+Turn off the **Self-service portal** switch to invalidate outstanding links and portal sessions for that account. This leaves the media account and its existing media app sessions intact.
 
 ## Optional expiry reminders
 
 Set `PORTAL_EXPIRY_REMINDERS=true` and restart Wizarr to enable reminder emails. The default is off. Keep the scheduler enabled and configure portal email as described above.
 
-The scheduler first checks three minutes after startup, then hourly. For each approved account expiring within seven days, it sends the server name, expiry time in UTC and a link to `/account`. Recipients must sign in to request an extension. The reminder contains no sign-in token.
+The scheduler first checks three minutes after startup, then hourly. For each approved account expiring within seven days, it sends the server name, expiry time in UTC and a link to `/account`. If requests are enabled, recipients can sign in to request an extension. Otherwise the reminder directs them to their administrator. The reminder contains no sign-in token.
 
 Wizarr attempts delivery once per account and expiry timestamp. Extending an account makes the new expiry eligible for its own notice. To avoid duplicates, failed or interrupted submissions are not retried automatically.

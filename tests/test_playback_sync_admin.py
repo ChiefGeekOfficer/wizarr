@@ -1,5 +1,7 @@
 """Admin forms only queue worker jobs and always revalidate the person."""
 
+import re
+
 import pytest
 
 from app.extensions import db
@@ -23,9 +25,9 @@ def playback_people(session):
         )
         user = User(
             username=f"jane{index}",
-            token=f"PRIVATE-TOKEN-{index}",
+            token="PRIVATE-PLEX" if platform == "plex" else f"member{index}",
             code="existing",
-            remote_user_id=f"member{index}",
+            remote_user_id="123" if platform == "plex" else f"member{index}",
             identity=person,
             identity_link_source="manual",
             server=server,
@@ -83,14 +85,13 @@ def test_setup_filters_and_validates_identity(admin_client, playback_people, ses
         "user_ids": [first.id, third.id],
         "minutes": 5,
     }
+    page = admin_client.get(path, query_string={"identity_id": first.identity_id}).text
+    assert "jane3" in page and "confirm_pair" in page
     assert (
-        "jane3"
-        not in admin_client.get(
-            path, query_string={"identity_id": first.identity_id}
-        ).text
+        "Confirm that the selected accounts" in admin_client.post(path, data=data).text
     )
+    assert third.identity_link_source == "email"
     for ids in (
-        [first.id, third.id],
         [first.id, first.id],
         [first.id, second.id, "bad"],
     ):
@@ -183,3 +184,100 @@ def test_bulk_preview_is_paged_and_polling_omits_it(
     assert (
         "Title 000" not in admin_client.get(path, headers={"HX-Request": "true"}).text
     )
+
+
+def _suggested(admin_client, users, session):
+    for user in users:
+        user.identity_link_source = "email"
+    session.commit()
+    identity = users[0].identity_id
+    assert "Aunt Jane" in admin_client.get(BASE).text
+    page = admin_client.get(f"{BASE}/new?identity_id={identity}").text
+    assert "PRIVATE" not in page
+    token = re.search(r'name="pairing_token"\s+value="([^"]+)"', page)[1]
+    return {
+        "identity_id": identity,
+        "user_ids": [u.id for u in users[:2]],
+        "minutes": 5,
+        "confirm_pair": "yes",
+        "pairing_token": token,
+    }
+
+
+def test_confirm_email_pair_in_place(admin_client, playback_people, session):
+    first, second, other = playback_people
+    data = _suggested(admin_client, playback_people, session)
+    response = admin_client.post(BASE + "/new", data=data)
+    assert response.status_code == 303
+    assert first.identity_link_source == second.identity_link_source == "manual"
+    assert other.identity_link_source == "email"
+    group = PlaybackGroup.query.one()
+    assert set(group.user_ids) == {first.id, second.id}
+    assert group.task == "preview" and not group.approved and not group.enabled
+    assert admin_client.post(BASE + "/new", data=data).location == response.location
+    assert PlaybackGroup.query.count() == 1
+
+
+@pytest.mark.parametrize("change", ["tamper", "rename", "other", "missing", "invalid"])
+def test_confirmation_is_bound_to_reviewed_accounts(
+    admin_client, playback_people, session, change
+):
+    data = _suggested(admin_client, playback_people, session)
+    user = playback_people[0]
+    if change == "tamper":
+        data["pairing_token"] += "extra"
+    elif change == "rename":
+        user.username = "reassigned"
+    elif change == "other":
+        user.identity = Identity(primary_username="Elsewhere")
+    elif change == "missing":
+        data.pop("pairing_token")
+    else:
+        data["minutes"] = 0
+    session.commit()
+    assert admin_client.post(BASE + "/new", data=data).status_code == 200
+    assert PlaybackGroup.query.count() == 0
+    assert all(u.identity_link_source == "email" for u in playback_people)
+
+
+def test_reasons_and_refresh_stay_on_setup(
+    admin_client, playback_people, session, monkeypatch
+):
+    first, second, third = playback_people
+    first.remote_user_id = None
+    second.is_disabled = True
+    third.is_admin = True
+    session.commit()
+    path = f"{BASE}/new?identity_id={first.identity_id}"
+    html = admin_client.get(path).text
+    assert "Missing server user ID" in html and "Account disabled" in html
+    assert "Administrator accounts" in html and "Prepare preview" not in html
+    assert "PRIVATE" not in html
+    seen = []
+
+    def sync(server, force):
+        assert force
+        seen.append(server.id)
+        return server.id != first.server_id
+
+    monkeypatch.setattr("app.blueprints.playback_sync.sync_users", sync)
+    result = admin_client.post(
+        f"{BASE}/{first.identity_id}/refresh", follow_redirects=True
+    )
+    assert "Could not confirm" in result.text
+    assert sorted(seen) == sorted(u.server_id for u in playback_people)
+    assert PlaybackGroup.query.count() == 0
+
+
+def test_list_updates_and_cancel_before_claim(admin_client, playback_people, session):
+    group = create_group(playback_people)
+    fragment = admin_client.get(
+        BASE + "?partial=groups", headers={"HX-Request": "true"}
+    ).text
+    assert 'id="playback-groups"' in fragment and 'id="playback-person"' not in fragment
+    path = f"{BASE}/{group.id}"
+    data = {"action": "cancel", "revision": group.revision}
+    assert "Confirm this action" in admin_client.post(path, data=data).text
+    assert group.status == "queued"
+    assert admin_client.post(path, data=dict(data, confirm="yes")).status_code == 303
+    assert group.status == "idle" and not group.approved

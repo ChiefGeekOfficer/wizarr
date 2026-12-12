@@ -3,7 +3,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from app.models import ActivitySession, MediaServer, User
+from app.models import ActivitySession, MediaServer, Settings, User
 from app.services import portal_auth as auth
 from app.services.portal_extras import PortalRequest, portal_extras
 
@@ -67,6 +67,7 @@ def test_grant_and_revocation(admin_client, account, app):
 
 def test_request_review_and_isolation(admin_client, account, app, session):
     browser = app.test_client()
+    session.add(Settings(key="portal_requests_enabled", value="true"))
     auth.grant_portal([account], True)
     session.commit()
     _login(browser, account)
@@ -90,6 +91,49 @@ def test_request_review_and_isolation(admin_client, account, app, session):
     assert item.status == "completed" and account.expires is None
     assert browser.post(path, data=data).status_code == 303
     assert admin_client.post(review, data=choice).status_code == 409
+
+
+def test_requests_are_opt_in_and_preserved_when_disabled(
+    admin_client, account, app, session
+):
+    browser = app.test_client()
+    auth.grant_portal([account], True)
+    session.commit()
+    _login(browser, account)
+    path = "/account/request"
+    request = {"user_id": account.id, "kind": "server", "details": "Family server"}
+    assert b"Request access" not in browser.get("/account").data
+    assert browser.post(path, data=request).status_code == 403
+    assert PortalRequest.query.count() == 0
+    headers = {"HX-Request": "true"}
+    form = {"server_name": "Wizarr", "expiry_action": "disable"}
+
+    def configure(enabled):
+        data = form.copy()
+        if enabled:
+            data["portal_requests_enabled"] = "y"
+        response = admin_client.post("/settings/general", headers=headers, data=data)
+        assert response.status_code == 200
+        assert b"Allow portal access requests" in response.data
+
+    configure(True)
+    assert b"Send request" in browser.get("/account").data
+    assert browser.post(path, data=request).status_code == 303
+    configure(False)
+    assert browser.post(path, data=request).status_code == 403
+    assert b"Review requests" in admin_client.get("/home", headers=headers).data
+    assert b"Family server" in admin_client.get("/users", headers=headers).data
+    body = browser.get("/account").data
+    assert b"Awaiting review" in body and b"Send request" not in body
+    choice = {"reference": PortalRequest.query.one().reference, "status": "declined"}
+    assert (
+        admin_client.post(f"/users/requests/{account.id}", data=choice).status_code
+        == 200
+    )
+    assert b"Review requests" not in admin_client.get("/home", headers=headers).data
+    assert b"Declined" in browser.get("/account").data
+    assert browser.post(path, data=request).status_code == 403
+    assert PortalRequest.query.one().status == "declined"
 
 
 def test_email_requires_confirmation_and_rotates_grant(

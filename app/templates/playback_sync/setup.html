@@ -1,54 +1,115 @@
 {% extends "playback_sync/base.html" %}
 {% import "playback_sync/_ui.html" as ui %}
 {% block content %}
-  <h1 class="text-2xl font-bold">{{ _("Set up playback sync") }}</h1>
-  <p class="{{ ui.muted }}">{{ _("Start with a read-only preview. Review it before applying any changes or enabling automatic sync.") }}</p>
-  {% if accounts|length < 2 %}
-    <p class="{{ ui.card }}">{{ _("Refresh server users and group at least two active non-admin accounts with verified server IDs under this person.") }}</p>
-  {% else %}
-    <form method="post" class="space-y-4">
+  <div class="ps-stack">
+    <div class="ps-heading">
+      <div>
+        <h1 class="ps-title">{{ _("Set up playback sync") }}</h1>
+        <p class="ps-muted">{{ _("Preview changes first. You decide when to apply them and enable automatic checks.") }}</p>
+      </div>
+      <form method="post"
+            action="{{ url_for('playback_sync.refresh', identity_id=person.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="ps-button" type="submit">{{ ui.icon("sync") }}{{ _("Refresh accounts") }}</button>
+      </form>
+    </div>
+    <form method="post" class="ps-stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="identity_id" value="{{ person.id }}">
-      <fieldset class="{{ ui.card }}">
-        <legend class="float-left w-full text-lg font-semibold">{{ person.nickname or person.primary_username or _("Linked accounts") }}</legend>
-        <p class="{{ ui.muted }}">{{ _("Choose two or three accounts belonging to this person, one per platform.") }}</p>
-        {% for account in accounts %}
-          <label class="flex min-h-11 items-center gap-3 rounded-lg border p-3 dark:border-gray-600">
-            <input type="checkbox"
-                   name="user_ids"
-                   value="{{ account.id }}"
-                   class="rounded">
-            {{ ui.account(account) }}
+      <input type="hidden" name="pairing_token" value="{{ pairing_token }}">
+      <section class="ps-panel ps-stack">
+        <div class="ps-media">
+          <span class="ps-tile ps-rose">{{ ui.icon("user") }}</span>
+          <div class="ps-text">
+            <h2>{{ person.nickname or person.primary_username or _("Linked accounts") }}</h2>
+            <p class="ps-muted">{{ _("Choose two or three accounts, one per platform.") }}</p>
+          </div>
+        </div>
+        <div class="ps-options">
+          {% for account in accounts %}
+            {% set reason = reasons.get(account.id) %}
+            <label class="ps-option">
+              <input type="checkbox"
+                     name="user_ids"
+                     value="{{ account.id }}"
+                     {% if reason %}disabled{% elif account.id in selected_ids %}checked{% endif %}>
+              <span class="ps-media">{{ ui.account(account) }}</span>
+              {% if reason %}
+                <span class="ps-reason">{{ reason }}</span>
+              {% elif account.id in unconfirmed %}
+                <span class="ps-muted">{{ _("Confirm ownership below") }}</span>
+              {% endif %}
+            </label>
+          {% endfor %}
+        </div>
+        {% if unconfirmed and can_preview %}
+          <label class="ps-check ps-ack">
+            <input type="checkbox" name="confirm_pair" value="yes">
+            <span>{{ _("I confirm the selected accounts belong to the same person. Save this pairing for future syncs.") }}</span>
           </label>
-        {% endfor %}
-      </fieldset>
-      <section class="{{ ui.card }}">
-        <h2 class="text-lg font-semibold">{{ _("What to sync") }}</h2>
-        <p class="{{ ui.muted }}">{{ _("Sync watched movies and episodes in every direction. Leave both options off to add watched marks only.") }}</p>
-        <label class="flex items-start gap-3">
-          <input type="checkbox"
-                 name="sync_unwatched"
-                 value="yes"
-                 class="mt-1 rounded">
-          {{ _("Sync unwatched resets. Clearing a watched mark after the initial merge can clear it on the other servers.") }}
-        </label>
-        <label class="flex items-start gap-3">
-          <input type="checkbox" name="sync_resume" value="yes" class="mt-1 rounded">
-          {{ _("Sync resume positions where supported. Later changes can replace an existing position on other servers.") }}
-        </label>
-        <label class="block">
-          {{ _("Interval in minutes if automatic sync is enabled later") }}
-          <input type="number"
-                 name="minutes"
-                 step="1"
-                 value="5"
-                 min="5"
-                 max="1440"
-                 required
-                 class="{{ ui.field }} mt-1 block max-w-40">
-        </label>
+        {% endif %}
+        {% if not can_preview %}
+          <div class="ps-notice ps-amber">
+            {{ ui.icon("warning") }}
+            <div>
+              <strong>{{ _("Two eligible platforms are required.") }}</strong>
+              <p>{{ _("Refresh linked accounts to check their server IDs. Use active non-admin accounts.") }}</p>
+              <a class="ps-link"
+                 href="{{ url_for('admin.dashboard', _anchor='users') }}">{{ _("Review accounts in Users") }}</a>
+            </div>
+          </div>
+        {% endif %}
       </section>
-      <button class="{{ ui.primary }}" type="submit">{{ _("Prepare preview") }}</button>
+      {% if can_preview %}
+        <section class="ps-panel ps-stack">
+          <div class="ps-media">
+            <span class="ps-tile ps-rose">{{ ui.icon("both") }}</span>
+            <div class="ps-text">
+              <h2>{{ _("What to sync") }}</h2>
+              <p class="ps-muted">{{ _("Watched movies and episodes sync in every direction. Choose any additional changes to include.") }}</p>
+            </div>
+          </div>
+          <label class="ps-check">
+            <input type="checkbox"
+                   name="sync_resume"
+                   value="yes"
+                   {% if request.form.get("sync_resume") == "yes" %}checked{% endif %}>
+            <span class="ps-text">
+              <strong>{{ _("Sync resume positions") }}</strong>
+              <span class="ps-muted">{{ _("On supported servers, later progress can replace an existing position.") }}</span>
+            </span>
+          </label>
+          <label class="ps-check">
+            <input type="checkbox"
+                   name="sync_unwatched"
+                   value="yes"
+                   {% if request.form.get("sync_unwatched") == "yes" %}checked{% endif %}>
+            <span class="ps-text">
+              <strong>{{ _("Sync unwatched resets") }}</strong>
+              <span class="ps-muted">{{ _("After the first sync, clearing a watched mark can clear it on the other servers.") }}</span>
+            </span>
+          </label>
+          <label class="ps-heading ps-interval">
+            <span class="ps-text">
+              <strong>{{ _("Check interval") }}</strong>
+              <span class="ps-muted">{{ _("Used only if you enable automatic checks after review.") }}</span>
+            </span>
+            <span>
+              <input type="number"
+                     name="minutes"
+                     step="1"
+                     value="{{ request.form.get('minutes', '5') }}"
+                     min="5"
+                     max="1440"
+                     required>
+            {{ _("minutes") }}</span>
+          </label>
+        </section>
+        <div class="ps-heading">
+          <a class="ps-back" href="{{ url_for('playback_sync.index') }}">{{ _("Cancel") }}</a>
+          <button class="ps-button ps-primary" type="submit">{{ ui.icon("preview") }}{{ _("Prepare preview") }}</button>
+        </div>
+      {% endif %}
     </form>
-  {% endif %}
+  </div>
 {% endblock %}

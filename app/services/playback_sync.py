@@ -2,15 +2,17 @@
 
 import hashlib
 import json
+import os
 from contextlib import ExitStack
 from datetime import timedelta
+from time import monotonic
 
-from sqlalchemy import case, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
 
-from app.extensions import db
+from app.extensions import db, scheduler_disabled_by_env
 from app.models import User
-from app.native_models import utcnow
+from app.native_models import NativeMigrationJob, utcnow
 from app.playback_models import PlaybackChange, PlaybackGroup, revision
 from app.services.identity_linking import EXPLICIT_LINK_SOURCES
 from app.services.native_matching import fingerprint, keys, protected
@@ -98,6 +100,10 @@ def create_group(users, *, sync_resume=False, sync_unwatched=False, interval_min
 
 def _update(group, **values):
     """Reject duplicate submissions if another request or worker has won."""
+    if values.get("status") == "queued":
+        # For queued jobs next_run records enqueue time, preserving creation
+        # time on established groups. A new group defaults to created_at.
+        values["next_run"] = utcnow()
     won = PlaybackGroup.query.filter_by(
         id=group.id, revision=group.revision, status=group.status
     ).update(dict(values, revision=revision()), synchronize_session=False)
@@ -199,6 +205,25 @@ def rollback(group, change_id):
     )
 
 
+def cancel_queued(group):
+    """Cancel before claim only. A worker racing this request must win or lose atomically."""
+    if group.status != "queued":
+        raise ValueError("This job is no longer queued. Refresh to see its progress.")
+    _update(
+        group,
+        status="idle",
+        task="preview",
+        signature=None,
+        preview=[],
+        counts={},
+        enabled=False,
+        approved=False,
+        rollback_id=None,
+        next_run=None,
+        message="Queued job cancelled. Prepare a new preview when ready.",
+    )
+
+
 def remove_group(group):
     if group.status in ("running", "queued"):
         raise ValueError("Wait until the current job finishes.")
@@ -215,7 +240,7 @@ def _due(now):
     g = PlaybackGroup
     return or_(
         g.status == "queued",
-        (g.status == "running") & (g.lease_until <= now),
+        (g.status == "running") & or_(g.lease_until.is_(None), g.lease_until <= now),
         g.status.in_(("idle", "error"))
         & g.enabled
         & g.approved
@@ -224,20 +249,108 @@ def _due(now):
     )
 
 
-def due_ids():
+def _queue(now):
     g = PlaybackGroup
-    return [
-        row.id
-        for row in db.session.query(g.id)
-        .filter(_due(utcnow()))
+    return (
+        db.session.query(g.id, g.identity_id)
+        .filter(_due(now))
         .order_by(
             case((g.status == "queued", 0), (g.status == "running", 1), else_=2),
-            g.next_run,
-            g.created_at,
+            func.coalesce(g.next_run, g.created_at),
             g.id,
         )
-        .all()
+    )
+
+
+def due_ids():
+    return [row.id for row in _queue(utcnow())]
+
+
+def migration_blockers():
+    from app.services.native_migration import ACTIVE
+
+    return {
+        row.identity_id
+        for row in db.session.query(NativeMigrationJob.identity_id)
+        .filter(NativeMigrationJob.state.in_((*ACTIVE, "rechecking")))
+        .distinct()
+    }
+
+
+def _scheduler_issue():
+    from app.background import is_background_leader
+    from app.extensions import scheduler
+
+    if scheduler_disabled_by_env():
+        return "Scheduling is disabled. Remove WIZARR_DISABLE_SCHEDULER and restart Wizarr."
+    if os.getenv("FLASK_SKIP_SCHEDULER") == "true":
+        return "Background tasks are disabled. Remove FLASK_SKIP_SCHEDULER and restart Wizarr."
+    # Other web processes have no local scheduler by design.
+    if is_background_leader() and not scheduler.running:
+        return "The background scheduler did not start. Check Wizarr’s startup logs."
+    return None
+
+
+def queue_info(groups):
+    """Batch diagnostics using the same ordering and exclusions as the worker."""
+    now = utcnow()
+    active = [
+        g
+        for g in groups
+        if g.status in ("queued", "running")
+        or (
+            g.enabled
+            and g.approved
+            and not g.user_paused
+            and g.next_run
+            and g.next_run <= now
+        )
     ]
+    if not active:
+        return {}
+    disabled = _scheduler_issue()
+    blocked = migration_blockers()
+    ordered = [row.id for row in _queue(now) if row.identity_id not in blocked]
+    positions = {gid: i for i, gid in enumerate(ordered, 1)}
+    info = {}
+    for group in active:
+        queued = group.status == "queued"
+        running = group.status == "running"
+        since = group.next_run or (group.created_at if queued else None)
+        elapsed = max(0, int((now - since).total_seconds())) if since else None
+        position = positions.get(group.id)
+        if disabled:
+            state, message = "disabled", disabled
+        elif running and group.lease_until and group.lease_until > now:
+            state, message = "running", group.message
+        elif group.identity_id in blocked:
+            state, message = (
+                "blocked",
+                "Waiting for this person’s watch history copy to finish.",
+            )
+        elif running:
+            state, message = (
+                "recovering",
+                "An interrupted check needs recovery. The worker will verify the journal before continuing.",
+            )
+        elif elapsed is not None and elapsed >= 60:
+            state, message = (
+                "delayed",
+                "Waiting longer than usual. Check for other active jobs and review the background worker logs.",
+            )
+        else:
+            state, message = (
+                "waiting",
+                "Waiting for the next available background worker.",
+            )
+        info[group.id] = {
+            "state": state,
+            "message": message,
+            "elapsed": elapsed,
+            "position": position,
+            "cancellable": queued,
+        }
+    return info
 
 
 def _components(snapshots):
@@ -350,8 +463,52 @@ def _remember(baseline, key, rows):
         baseline[key] = [*state, *(row["last_played"] for row in rows.values())]
 
 
-def _plan(group, accounts, names):
-    snapshots = {uid: account.snapshot() for uid, account in accounts.items()}
+def _scan_progress(gid, token, message):
+    """Publish without committing the ORM session holding live server credentials."""
+    now = utcnow()
+    g = PlaybackGroup
+    with db.engine.begin() as connection:
+        result = connection.execute(
+            db.update(g)
+            .where(
+                g.id == gid,
+                g.lease == token,
+                g.lease_until > now,
+                ~g.user_paused,
+                or_(g.task != "auto", g.enabled),
+            )
+            .values(message=message, lease_until=now + _LEASE)
+        )
+        if result.rowcount != 1:
+            raise _Blocked("Playback scan stopped. No further changes were made.")
+
+
+def _scan_library(account, gid, token, label):
+    started = monotonic()
+
+    def report(count):
+        nonlocal started
+        if monotonic() - started >= 10:
+            _scan_progress(gid, token, f"{label} · {count:,} items read")
+            started = monotonic()
+
+    _scan_progress(gid, token, label)
+    account.report_progress = report
+    try:
+        return account.snapshot()
+    finally:
+        account.report_progress = None
+
+
+def _plan(group, accounts, names, token):
+    snapshots = {}
+    for idx, (uid, account) in enumerate(accounts.items(), 1):
+        label = f"Reading {names[uid][:100]} (server {idx} of {len(accounts)})"
+        snapshots[uid] = _scan_library(account, group.id, token, label)
+    total = sum(len(items) for items in snapshots.values())
+    _scan_progress(
+        group.id, token, f"Matching {total:,} items across {len(accounts)} servers."
+    )
     baseline = group.baseline.copy()
     counts = dict.fromkeys(
         ("matched", "pending", "conflict", "skipped", "verified", "deferred"), 0
@@ -530,7 +687,13 @@ def _apply(gid, token, accounts, changes, counts, baseline):
             # watched, and clearing progress is not supported on all servers.
             change.reversible = bool(row["progress_ms"]) == bool(desired[1])
             counts["verified"] += 1
-            _save(gid, token, counts=counts, lease_until=utcnow() + _LEASE)
+            _save(
+                gid,
+                token,
+                counts=counts,
+                lease_until=utcnow() + _LEASE,
+                message=f"Verified {counts['verified']:,} of {counts['pending']:,} playback changes.",
+            )
         _remember(baseline, key, rows)
 
 
@@ -587,10 +750,15 @@ def _run(group, token):
                 "Server account identifiers changed. Recreate the group after review."
             )
         if group.task == "rollback":
+            _scan_progress(
+                gid, token, "Verifying the previously updated item before undoing."
+            )
             _undo(group, token, accounts)
             return
         names = {u.id: u.server.name for u in users}
-        counts, display, changes, signature, baseline = _plan(group, accounts, names)
+        counts, display, changes, signature, baseline = _plan(
+            group, accounts, names, token
+        )
         group = _guard(gid, token)
         if group.task == "auto":
             _guard(gid, token, writing=True)
@@ -621,7 +789,14 @@ def _run(group, token):
         if not group.refs or not (manual or (group.task == "auto" and group.approved)):
             raise _Blocked("A new preview is required.")
         _guard(gid, token, writing=True)
-        _save(gid, token, counts=counts, preview=display, lease_until=utcnow() + _LEASE)
+        _save(
+            gid,
+            token,
+            counts=counts,
+            preview=display,
+            lease_until=utcnow() + _LEASE,
+            message=f"Verifying {counts['pending']:,} playback changes.",
+        )
         _apply(gid, token, accounts, changes, counts, baseline)
         counts["pending"] = 0
         review = counts["conflict"] + counts["deferred"]
@@ -666,6 +841,7 @@ def process_group(group_id):
             ),
             g.counts: {},
             g.status: "running",
+            g.next_run: now,
             g.message: "Checking playback on all accounts.",
             g.lease: token,
             g.lease_until: now + _LEASE,

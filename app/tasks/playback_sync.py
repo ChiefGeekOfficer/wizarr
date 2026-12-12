@@ -3,31 +3,36 @@
 from time import monotonic
 
 from app.extensions import db
-from app.native_models import NativeMigrationJob
 from app.services import native_migration
 
 
 def process_pending(app):
-    # The only scheduler runs under the existing cross-process leader lock.
-    # One max_instances=1 job for both writers also prevents thread overlap.
-    native_migration.process_pending(app)
+    # One max_instances=1 job under the existing leader lock for both writers.
+    # Service the preview queue before another potentially long copy batch.
+    # Isolate failures so a broken job cannot indefinitely starve the other queue.
+    try:
+        _process_syncs(app)
+    except Exception:
+        app.logger.error("Cannot dispatch playback sync jobs")
+    try:
+        native_migration.process_pending(app)
+    except Exception:
+        app.logger.error("Cannot dispatch watch history copies")
 
+
+def _process_syncs(app):
     from app.playback_models import PlaybackGroup
     from app.services import playback_sync
 
     with app.app_context():
-        busy = {
-            row.identity_id
-            for row in db.session.query(NativeMigrationJob.identity_id)
-            .filter(
-                NativeMigrationJob.state.in_((*native_migration.ACTIVE, "rechecking"))
-            )
-            .distinct()
-        }
+        pending = playback_sync.due_ids()
+        if not pending:
+            return
+        busy = playback_sync.migration_blockers()
         # Return control for the next migration batch even if many users are
         # due. The reconciler orders groups by queue priority and due time.
         deadline = monotonic() + 12
-        for group_id in playback_sync.due_ids():
+        for group_id in pending:
             if monotonic() >= deadline:
                 break
             try:

@@ -13,7 +13,12 @@ from app.extensions import db, limiter
 from app.models import PasswordResetToken, User
 from app.services import portal_auth as auth
 from app.services.invitation_email import email_address
-from app.services.portal_extras import REQUEST_TYPES, PortalRequest, pending_requests
+from app.services.portal_extras import (
+    REQUEST_TYPES,
+    PortalRequest,
+    pending_requests,
+    requests_enabled,
+)
 
 
 @admin_bp.route("/user/<int:user_id>/portal", methods=["GET", "POST"])
@@ -73,6 +78,11 @@ def _home(message, success=False):
 @limiter.limit("10 per hour")
 def request_access():
     accounts = portal_accounts()
+    if not requests_enabled():
+        abort(
+            403,
+            description=_("Access requests are disabled. Contact your administrator."),
+        )
     uid = request.form.get("user_id", type=int)
     if uid not in {account.id for account in accounts}:
         abort(403)

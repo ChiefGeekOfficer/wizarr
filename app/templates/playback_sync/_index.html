@@ -1,53 +1,63 @@
 {% import "playback_sync/_ui.html" as ui %}
-<section class="min-w-0 space-y-4 text-sm text-gray-900 [overflow-wrap:anywhere] dark:text-white">
-  <div>
-    <h2 class="mb-1 text-xl font-bold">{{ _("Playback sync") }}</h2>
-    <p class="{{ ui.muted }}">{{ _("Keep one person's watch history in sync across Plex, Emby and Jellyfin. Changes can flow in any direction.") }}</p>
+{% if request.headers.get("HX-Request") %}
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/playback-sync.css') }}">
+{% endif %}
+<section class="playback ps-stack">
+  <div class="ps-intro">
+    <div>
+      {% if request.headers.get("HX-Request") %}
+        <h2 class="ps-title">{{ _("Playback sync") }}</h2>
+      {% else %}
+        <h1 class="ps-title">{{ _("Playback sync") }}</h1>
+      {% endif %}
+      <p class="ps-muted">{{ _("Share watched history and resume positions across a person's media servers.") }}</p>
+    </div>
+    <div class="ps-services">
+      {% for platform in ("plex", "emby", "jellyfin") %}
+        {% if not loop.first %}{{ ui.icon("both") }}{% endif %}
+        <span>{{ ui.logo(platform) }}{{ platform|capitalize }}</span>
+      {% endfor %}
+    </div>
   </div>
-  <section class="{{ ui.card }}">
-    <h3 class="text-base font-semibold">{{ _("Set up a sync") }}</h3>
+  <section class="ps-panel ps-new">
+    <div class="ps-media">
+      <span class="ps-tile ps-rose">{{ ui.icon("link") }}</span>
+      <div class="ps-text">
+        <h3>{{ _("Set up a sync") }}</h3>
+        <p class="ps-muted">{{ _("Select a person to check their accounts and preview changes.") if people else _("Group two or three accounts belonging to the same person to start a new sync.") }}</p>
+      </div>
+    </div>
     {% if people %}
-      <form action="{{ url_for('playback_sync.setup') }}"
-            class="flex flex-wrap items-end gap-3">
-        <label class="min-w-0 grow">
-          {{ _("Linked person") }}
-          <select class="{{ ui.field }} mt-1" name="identity_id" required>
-            <option value="">{{ _("Choose a person") }}</option>
-            {% for person in people %}
-              <option value="{{ person.id }}">{{ person.nickname or person.primary_username or _("Linked accounts") }} · #{{ person.id }}</option>
-            {% endfor %}
-          </select>
-        </label>
-        <button class="{{ ui.primary }}" type="submit">{{ _("Choose accounts") }}</button>
+      <form action="{{ url_for('playback_sync.setup') }}" class="ps-select">
+        <label for="playback-person">{{ _("Linked person") }}</label>
+        <select id="playback-person" name="identity_id" required>
+          <option value="">{{ _("Choose a person") }}</option>
+          {% for person in people %}
+            <option value="{{ person.id }}">{{ person.nickname or person.primary_username or _("Linked accounts") }} · {{ platforms.get(person.id, [])|map("capitalize")|join(" / ") }} · #{{ person.id }}</option>
+          {% endfor %}
+        </select>
+        <button class="ps-button ps-primary" type="submit">{{ _("Choose accounts") }}{{ ui.icon("arrow") }}</button>
       </form>
+      <p class="ps-muted">
+        {{ _("Missing a person?") }}
+        <a class="ps-link"
+           href="{{ url_for('admin.dashboard', _anchor='users') }}">{{ _("Group accounts in Users") }}</a>
+      </p>
+    {% else %}
+      <a class="ps-button ps-primary"
+         href="{{ url_for('admin.dashboard', _anchor='users') }}">{{ ui.icon("user") }}{{ _("Manage users") }}</a>
     {% endif %}
-    <p class="{{ ui.muted }}">{{ _("To add a person, refresh server users and use Group selected accounts in Users. Choose active non-admin accounts on different platforms. Email matches alone don't qualify.") }}</p>
   </section>
-  {% if page.items %}
-    <h3 class="text-base font-semibold">{{ _("Configured syncs") }} · {{ page.total }}</h3>
-    {% for group in page.items %}
-      <a href="{{ url_for('playback_sync.detail', group_id=group.id) }}"
-         class="{{ ui.card }} block hover:border-rose-400">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="font-medium">
-            {% for uid in group.user_ids %}<p>{{ ui.account(accounts.get(uid)) }}</p>{% endfor %}
-          </div>
-          {{ ui.status(group) }}
-        </div>
-        <p class="{{ ui.muted }}">{{ _("Last successful sync") }} · {{ ui.timestamp(group.last_success) }}</p>
-      </a>
-    {% endfor %}
-    {% if page.pages > 1 %}
-      <nav class="flex flex-wrap gap-3" aria-label="{{ _('Sync groups') }}">
-        {% if page.has_prev %}<a class="{{ ui.secondary }}"
-   href="{{ url_for('playback_sync.index', page=page.prev_num) }}">{{ _("Previous") }}</a>{% endif %}
-        {% if page.has_next %}<a class="{{ ui.secondary }}"
-   href="{{ url_for('playback_sync.index', page=page.next_num) }}">{{ _("Next") }}</a>{% endif %}
-      </nav>
-    {% endif %}
-  {% endif %}
-  <details class="{{ ui.card }}">
-    <summary class="cursor-pointer font-semibold">{{ _("Optional webhook") }}</summary>
-    <p class="{{ ui.muted }}">{{ _("For faster checks after playback, set PLAYBACK_SYNC_WEBHOOK_KEY to a random secret of at least 32 characters. Send POST requests to /api/playback-sync/notify with the secret in the X-Wizarr-Playback-Key header over HTTPS. Use a trusted relay if custom headers are unavailable.") }}</p>
+  {% include "playback_sync/_groups.html" %}
+  <details class="ps-panel ps-disclosure">
+    <summary>{{ ui.icon("settings") }}{{ _("Optional webhook") }}{{ ui.icon("next") }}</summary>
+    <div class="ps-muted ps-stack">
+      <p>{{ _("Use a webhook to check for changes sooner after playback. Scheduled sync works without a webhook.") }}</p>
+      <p>{{ _("Set PLAYBACK_SYNC_WEBHOOK_KEY to a random secret of at least 32 characters. Use HTTPS and a trusted relay if your server cannot set custom headers.") }}</p>
+      <code>POST {{ url_for("playback_events.notify") }}
+        <br>
+      X-Wizarr-Playback-Key: {{ _("your secret") }}</code>
+    </div>
   </details>
 </section>

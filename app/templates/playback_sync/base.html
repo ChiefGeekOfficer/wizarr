@@ -1,16 +1,37 @@
 {% extends "base.html" %}
+{% import "playback_sync/_ui.html" as ui %}
 {% block title %}{{ _("Playback sync") }}{% endblock %}
 {% block main %}
-  <main class="mx-auto max-w-5xl space-y-5 p-4 text-sm text-gray-900 [overflow-wrap:anywhere] sm:p-8 dark:text-white">
-    <nav class="flex flex-wrap gap-4" aria-label="{{ _('Admin navigation') }}">
-      <a class="font-semibold text-rose-700 dark:text-rose-300"
-         href="{{ url_for('admin.dashboard', _anchor='users') }}">← {{ _("Users") }}</a>
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/playback-sync.css') }}">
+  <div class="playback ps-page">
+    <header class="ps-top">
+      <div class="ps-container">
+        <a class="ps-brand" href="{{ url_for('admin.dashboard') }}">
+          <img src="{{ url_for('static', filename='wizarr-logo.png') }}"
+               alt=""
+               width="32"
+               height="32">
+          <span>{{ server_name if server_name and server_name != "None" else "Wizarr" }}</span>
+        </a>
+        <nav aria-label="{{ _('Admin navigation') }}">
+          <a href="{{ url_for('admin.dashboard', _anchor='users') }}">{{ _("Users") }}</a>
+          <a href="{{ url_for('admin.dashboard', _anchor='settings') }}">{{ _("Settings") }}</a>
+          <a aria-current="page" href="{{ url_for('playback_sync.index') }}">{{ _("Playback sync") }}</a>
+        </nav>
+        <button type="button"
+                id="theme-toggle"
+                aria-label="{{ _('Toggle color theme') }}">{{ ui.icon("theme") }}</button>
+      </div>
+    </header>
+    <main class="ps-container">
       {% if request.endpoint != "playback_sync.index" %}
-        <a class="font-semibold text-rose-700 dark:text-rose-300"
-           href="{{ url_for('playback_sync.index') }}">{{ _("All playback syncs") }}</a>
+        <a class="ps-back"
+           href="{{ url_for('playback_sync.index') }}">{{ ui.icon("back") }}{{ _("All playback syncs") }}</a>
       {% endif %}
-    </nav>
-    {% if error %}<p role="alert" class="rounded-lg bg-rose-100 p-4 text-rose-900">{{ error }}</p>{% endif %}
-    {% block content %}{% endblock %}
-  </main>
+      {% if error %}<p role="alert" class="ps-notice ps-red">{{ ui.icon("warning") }}{{ error }}</p>{% endif %}
+      {% if notice %}<p role="status" class="ps-notice ps-blue">{{ ui.icon("sync") }}{{ notice }}</p>{% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
 {% endblock %}

@@ -220,8 +220,8 @@ def register_scheduled_jobs(app, target_scheduler, now: datetime | None = None):
         func=process_pending,
         args=[app],
         trigger="interval",
-        seconds=15,
-        next_run_time=now + timedelta(seconds=25),
+        seconds=5,
+        next_run_time=now + timedelta(seconds=3),
         **JOB_OPTIONS,
     )
 
