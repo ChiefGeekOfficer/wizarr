@@ -56,7 +56,14 @@
                        {% if chosen_server_id == s.id %}checked{% endif %}
                        @change="target = {{ s.id }}; $el.form.querySelector('#invite-form-errors').replaceChildren()">
                 {{ ui.logo(s.server_type) }}
-                <span>{{ s.name }}<small>{{ _(pending[s.id][1]) if s.id in pending else s.server_type|capitalize }}</small></span>
+                <span>
+                  {{ s.name or s.server_type|capitalize }}
+                  {% if s.id in pending %}
+                    <small>{{ _(pending[s.id][1]) }}</small>
+                  {% elif s.name and s.server_type|lower not in s.name|lower %}
+                    <small>{{ s.server_type|capitalize }}</small>
+                  {% endif %}
+                </span>
               </label>
             {% endfor %}
           </div>

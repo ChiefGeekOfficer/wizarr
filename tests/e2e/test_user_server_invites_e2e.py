@@ -328,3 +328,20 @@ def test_library_search_keeps_hidden_choices_and_destination_drafts(existing_use
     expect(dialog.locator("#link")).to_be_visible()
     assert len(Invitation.query.one().libraries) == 8
     capture(page, "invitation-ready.png")
+
+
+def test_destination_avoids_repeating_platform_name(existing_user):
+    page, user_id, _, emby_id, *_ = existing_user
+    jellyfin = MediaServer.query.filter_by(name="Family Jellyfin").one()
+    jellyfin.name = "Jellyfin"
+    db.session.get(MediaServer, emby_id).name = "Home Cinema"
+    db.session.commit()
+    page.set_viewport_size({"width": 390, "height": 844})
+    open_source_invite(page, user_id)
+    choose_server(page, jellyfin.id)
+    label = page.locator(f'label[for="srv{jellyfin.id}"]')
+    expect(label).to_have_text("Jellyfin")
+    expect(label.locator("img")).to_have_js_property("complete", True)
+    assert label.locator("img").evaluate("img => img.naturalWidth > 0")
+    expect(page.locator(f'label[for="srv{emby_id}"] small')).to_have_text("Emby")
+    capture(page, "jellyfin-destination.png")
