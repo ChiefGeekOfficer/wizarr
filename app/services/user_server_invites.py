@@ -9,6 +9,7 @@ from app.models import (
     EmbyConnectOnboarding,
     Invitation,
     InvitationSourceAction,
+    Library,
     MediaServer,
 )
 
@@ -52,6 +53,35 @@ def history(user):
         .order_by(Invitation.created.desc())
         .all()
     )
+
+
+def destination_options(user, servers):
+    """Snapshot enabled libraries and identify outstanding invites before editing."""
+    libraries = {server.id: [] for server in servers}
+    for library in (
+        Library.query.filter(
+            Library.enabled.is_(True), Library.server_id.in_(libraries)
+        )
+        .order_by(Library.name)
+        .all()
+    ):
+        libraries[library.server_id].append(library)
+    pending = {}
+    for invite in history(user):
+        for server in invite.servers:
+            if server.id not in libraries or server.id in pending:
+                continue
+            state = status(invite)
+            if state in ("Pending", "Setup in progress"):
+                pending[server.id] = (invite, state)
+    blocked = [
+        server.id
+        for server in servers
+        if server.server_type in {"plex", "emby", "jellyfin"}
+        and not libraries[server.id]
+        and server.id not in pending
+    ]
+    return libraries, pending, blocked
 
 
 def prepare(user, target_id):

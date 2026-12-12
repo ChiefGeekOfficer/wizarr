@@ -257,6 +257,12 @@ def invite():
                     source_user, int(chosen_ids[0])
                 )
                 reused_pending = invite is not None
+                if "view_invitation" in request.form and (
+                    invite is None or request.form["view_invitation"] != str(invite.id)
+                ):
+                    raise ValueError(
+                        "This invitation changed or expired. Reopen the dialog to review the destination."
+                    )
                 if invite is None:
                     # Never accept source-server, disabled, or fabricated library IDs.
                     libraries = request.form.getlist("libraries")
@@ -360,6 +366,7 @@ def invite():
             reused_state=user_server_invites.status(invite) if reused_pending else None,
             created_invite=invite,
             email_notice=email_notice,
+            mail_ready=mail_config.get("enabled") == "true",
             email_state=invitation_email.delivery_state(invite),
             email_details=invitation_email.delivery_details(invite),
             email_token=invitation_email.token("email", invite.id),
@@ -376,12 +383,32 @@ def invite():
     from app.models import WizardBundle
 
     bundles = WizardBundle.query.order_by(WizardBundle.name).all()
+    options = {}
+    if source_user:
+        libraries, pending, blocked = user_server_invites.destination_options(
+            source_user, servers
+        )
+        if not chosen_ids:
+            target_server = next(
+                (s for s in servers if s.id not in blocked and s.id not in pending),
+                next((s for s in servers if s.id not in blocked), first_server),
+            )
+        try:
+            recipient = invitation_email.email_address(source_user.email or "")
+        except ValueError:
+            recipient = ""
+        options = {
+            "destination_libraries": libraries,
+            "pending": pending,
+            "blocked": blocked,
+            "recipient": recipient,
+            "mail_ready": invitation_email.settings().get("enabled") == "true",
+        }
     return render_template(
         "modals/invite.html",
         creation_token=creation_token,
         source_user=source_user,
-        source_invites=user_server_invites.history(source_user) if source_user else [],
-        source_invite_status=user_server_invites.status,
+        **options,
         server_type=server_type,
         allow_downloads=allow_downloads,
         allow_live_tv=allow_live_tv,
@@ -1148,6 +1175,9 @@ def invite_scan_libraries():
         return '<div class="text-red-500">Invalid server(s)</div>', 400
 
     server_libs: dict[int, list[Library]] = {}
+    single_destination = request.form.get("destination_picker") == "1"
+    if single_destination and len(servers) != 1:
+        abort(400)
 
     for server in servers:
         try:
@@ -1163,12 +1193,24 @@ def invite_scan_libraries():
         # Flush so the temporary changes are visible for listing
         db.session.flush()
         library_query = Library.query.filter_by(server_id=server.id)
-        if request.form.get("enabled_only") == "true":
+        if single_destination or request.form.get("enabled_only") == "true":
             library_query = library_query.filter_by(enabled=True)
         server_libs[server.id] = library_query.order_by(Library.name).all()
 
     db.session.commit()
 
+    if single_destination:
+        server = servers[0]
+        return render_template(
+            "partials/destination_libraries.html",
+            s=server,
+            libs=server_libs[server.id],
+            selected=set(request.form.getlist("libraries"))
+            if request.form.get("library_picker_used")
+            else None,
+            refreshed=True,
+            scan_available=bool(raw),
+        )
     return render_template(
         "partials/server_library_picker.html", servers=servers, server_libs=server_libs
     )

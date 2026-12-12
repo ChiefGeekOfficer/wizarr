@@ -131,10 +131,10 @@ def test_existing_user_invite_email_and_duplicate_history(existing_user):
     capture(page, "existing-user-invite-desktop.png")
 
     choose_server(page, emby_id)
-    page.locator(f"#libBtn{emby_id}").click()
+    expect(page.locator(f"#srv{emby_id}")).to_be_checked()
     expect(page.locator(f'input[name="libraries"][value="{movie_id}"]')).to_be_visible()
     page.locator(f'input[name="libraries"][value="{tv_id}"]').uncheck()
-    page.locator("#emby_account_mode").scroll_into_view_if_needed()
+    page.get_by_label("Emby account mode").scroll_into_view_if_needed()
     capture(page, "existing-user-destination-permissions.png")
     page.locator("#recipient_email").fill("corrected@example.com")
     page.locator("#code").fill("ADDJANE26")
@@ -157,8 +157,9 @@ def test_existing_user_invite_email_and_duplicate_history(existing_user):
     # A fresh action/token must reuse the pending invitation, without another email.
     open_source_invite(page, user_id)
     choose_server(page, emby_id)
-    page.get_by_label("Email this invitation when created", exact=True).check()
-    page.get_by_role("button", name="Create Invitation", exact=True).click()
+    expect(page.locator("#recipient_email")).to_be_hidden()
+    capture(page, "pending.png")
+    page.get_by_role("button", name="View invitation", exact=True).click()
     expect(page.locator("#link")).to_have_value(
         "https://invite.example.com/wizarr/j/ADDJANE26"
     )
@@ -247,3 +248,83 @@ def test_switch_destination_after_validation_preserves_draft_and_permissions(
     assert invitation.private_note == "Keep this draft while changing the destination"
     assert_source_unchanged(user_id, plex_id)
     assert not FakeSMTP.messages
+
+
+@pytest.mark.parametrize("width", [320, 1024])
+def test_scan_and_refresh_destination_preserve_choices(
+    existing_user, monkeypatch, width
+):
+    page, user_id, _, emby_id, movie_id, tv_id = existing_user
+    page.set_viewport_size({"width": width, "height": 810})
+    Library.query.filter_by(server_id=emby_id).delete()
+    db.session.commit()
+    monkeypatch.setattr(
+        "app.blueprints.admin.routes.scan_libraries_for_server",
+        lambda _: ({"movies": "Movies", "tv": "Shows"}, True),
+    )
+    open_source_invite(page, user_id)
+    dialog = page.locator("#invite-dialog")
+    choose_server(page, emby_id)
+    submit = dialog.get_by_role("button", name="Create Invitation", exact=True)
+    expect(submit).to_be_disabled()
+    dialog.get_by_role("button", name="Scan libraries").click()
+    expect(submit).to_be_enabled()
+    shows = dialog.get_by_role("checkbox", name="Shows", exact=True)
+    movies = dialog.get_by_role("checkbox", name="Movies", exact=True)
+    shows.uncheck()
+    movies.uncheck()
+    expect(submit).to_be_disabled()
+    movies.check()
+    expect(submit).to_be_enabled()
+    dialog.locator("#private_note").fill("Keep my note")
+    before = dialog.locator(".si-picker:visible").element_handle()
+    dialog.get_by_role("button", name="Refresh", exact=True).click()
+    page.wait_for_function("element => !element.isConnected", arg=before)
+    expect(shows).not_to_be_checked()
+    expect(movies).to_be_checked()
+    expect(dialog.locator("#private_note")).to_have_value("Keep my note")
+    assert dialog.locator(".si-body").evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.locator("html").evaluate("el => el.classList.add('dark')")
+    dialog.locator(".si-body").evaluate("el => el.scrollTop = 0")
+    capture(page, f"server-invite-dark-{width}.png")
+    submit.click()
+    expect(dialog.locator("#link")).to_be_visible()
+    db.session.expire_all()
+    assert [lib.name for lib in Invitation.query.one().libraries] == ["Movies"]
+
+
+def test_library_search_keeps_hidden_choices_and_destination_drafts(existing_user):
+    page, user_id, _, emby_id, *_ = existing_user
+    for number in range(7):
+        db.session.add(
+            Library(
+                server_id=emby_id,
+                name=f"Library {number}",
+                external_id=str(number),
+                enabled=True,
+            )
+        )
+    db.session.commit()
+    open_source_invite(page, user_id)
+    dialog = page.locator("#invite-dialog")
+    dialog.get_by_label("Find a library").fill("Family Movies")
+    dialog.get_by_role("checkbox", name="Family Movies").uncheck()
+    expect(dialog.get_by_text("Family TV")).to_be_hidden()
+    jellyfin = MediaServer.query.filter_by(name="Family Jellyfin").one()
+    choose_server(page, jellyfin.id)
+    expect(dialog.get_by_label("Emby account mode")).to_be_hidden()
+    choose_server(page, emby_id)
+    dialog.get_by_label("Find a library").fill("")
+    expect(dialog.get_by_role("checkbox", name="Family Movies")).not_to_be_checked()
+    expect(dialog.get_by_role("checkbox", name="Family TV")).to_be_checked()
+    dialog.get_by_role("button", name="Clear all").click()
+    submit = dialog.get_by_role("button", name="Create Invitation")
+    expect(submit).to_be_disabled()
+    dialog.get_by_role("button", name="Select all").click()
+    expect(submit).to_be_enabled()
+    dialog.get_by_role("checkbox", name="Family Movies").uncheck()
+    dialog.get_by_label("Find a library").fill("Family TV")
+    submit.click()
+    expect(dialog.locator("#link")).to_be_visible()
+    assert len(Invitation.query.one().libraries) == 8
+    capture(page, "invitation-ready.png")

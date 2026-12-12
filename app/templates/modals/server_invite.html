@@ -1,0 +1,220 @@
+{% import "playback_sync/_ui.html" as ui %}
+{% macro toggle(id, name, label, checked=false) %}
+  <label class="si-switch">
+    <input id="{{ id }}"
+           name="{{ name }}"
+           type="checkbox"
+           value="true"
+           {% if checked %}checked{% endif %}>
+    <span>{{ label }}</span>
+  </label>
+{% endmacro %}
+{% if error_message %}
+  <div id="invite-form-errors" aria-live="polite">
+    <p role="alert">{{ error_message }}</p>
+  </div>
+{% else %}
+  {% set name = source_user.identity.nickname if source_user.identity and source_user.identity.nickname else source_user.username %}
+  <header class="si-header">
+    <div class="si-avatar" aria-hidden="true">{{ (name or '?')[:1]|upper }}</div>
+    <div>
+      <h1 id="invite-modal-title">{{ _("Invite to another server") }}</h1>
+      <p>{{ name }}{% if source_user.server %} · {{ source_user.server.name }}{% endif %}</p>
+    </div>
+    <button type="button"
+            aria-label="{{ _('Close modal') }}"
+            onclick="closeInviteModal()">×</button>
+  </header>
+  {% if not servers %}
+    <section class="si-empty">
+      <h2>{{ _("No other media servers are available for this user.") }}</h2>
+      <p>{{ _("Linked accounts already cover the configured servers. Review this person’s accounts in Manage or add another server in Settings.") }}</p>
+      <button type="button" onclick="closeInviteModal()">{{ _("Close") }}</button>
+    </section>
+  {% else %}
+    <form class="si-form"
+          data-source-user="{{ source_user.id }}"
+          hx-post="{{ url_for('admin.invite') }}"
+          hx-target="#inviteModalContent"
+          hx-swap="innerHTML"
+          hx-disabled-elt="find button[type='submit']"
+          hx-sync="this:drop"
+          x-data="{ target: {{ chosen_server_id }}, pending: {{ pending.keys()|list|tojson }}, blocked: {{ blocked|tojson }}, empty: [], get creating() { return !this.pending.includes(this.target) && !this.blocked.includes(this.target) } }">
+      <input type="hidden" name="source_user_id" value="{{ source_user.id }}">
+      <input type="hidden" name="creation_token" value="{{ creation_token }}">
+      <div class="si-body">
+        <div id="invite-form-errors" aria-live="polite"></div>
+        <fieldset class="si-targets">
+          <legend>{{ _("Destination") }}</legend>
+          <div id="server-grid">
+            {% for s in servers %}
+              <label for="srv{{ s.id }}">
+                <input type="radio"
+                       name="server_ids"
+                       id="srv{{ s.id }}"
+                       value="{{ s.id }}"
+                       {% if chosen_server_id == s.id %}checked{% endif %}
+                       @change="target = {{ s.id }}; $el.form.querySelector('#invite-form-errors').replaceChildren()">
+                {{ ui.logo(s.server_type) }}
+                <span>{{ s.name }}<small>{{ _(pending[s.id][1]) if s.id in pending else s.server_type|capitalize }}</small></span>
+              </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+        <div class="si-layout" :class="{ 'si-notice': !creating }">
+          <fieldset class="si-column" :hidden="!creating" :disabled="!creating">
+            <section>
+              <h2>{{ ui.icon("user") }} {{ _("Recipient") }}</h2>
+              <label for="recipient_email">{{ _("Recipient email") }}</label>
+              <input type="email"
+                     id="recipient_email"
+                     name="recipient_email"
+                     value="{{ recipient }}"
+                     maxlength="320"
+                     placeholder="{{ _('Optional for link sharing') }}">
+              <p>{{ _("Used for this invitation only. Existing accounts stay unchanged.") }}</p>
+              {% if mail_ready %}
+                {{ toggle("send_email", "send_email", _("Email this invitation when created")) }}
+              {% else %}
+                <p>{{ _("Copy the link after creation. To send by email, configure Settings → Invitation email.") }}</p>
+              {% endif %}
+            </section>
+            <section>
+              <h2>{{ ui.icon("link") }} {{ _("Single-use link") }}</h2>
+              <div class="si-fields">
+                <div>
+                  <label for="expires">{{ _("Link expires") }}</label>
+                  <select id="expires" name="expires">
+                    <option value="day">{{ _("1 day") }}</option>
+                    <option value="week">{{ _("1 week") }}</option>
+                    <option value="month">{{ _("1 month") }}</option>
+                    <option value="never">{{ _("Never") }}</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="code">{{ _("Invite code") }}</label>
+                  <input id="code"
+                         name="code"
+                         type="text"
+                         minlength="6"
+                         maxlength="10"
+                         autocapitalize="characters"
+                         autocomplete="off"
+                         placeholder="{{ _('Automatic') }}">
+                </div>
+              </div>
+              <label for="duration">{{ _("Account duration in days") }}</label>
+              <input id="duration"
+                     name="duration"
+                     type="number"
+                     inputmode="numeric"
+                     min="1"
+                     max="999"
+                     placeholder="{{ _('No expiry') }}">
+              {% if bundles %}
+                <label for="wizard_bundle_id">{{ _("Wizard bundle") }}</label>
+                <select name="wizard_bundle_id" id="wizard_bundle_id">
+                  <option value="">{{ _("Automatic") }}</option>
+                  {% for bundle in bundles %}<option value="{{ bundle.id }}">{{ bundle.name }}</option>{% endfor %}
+                </select>
+              {% endif %}
+            </section>
+            <section>
+              <h2>{{ ui.icon("settings") }} {{ _("Admin only") }}</h2>
+              <label for="recipient_name">{{ _("Recipient label") }}</label>
+              <input id="recipient_name"
+                     name="recipient_name"
+                     value="{{ name }}"
+                     maxlength="120">
+              <label for="private_note">{{ _("Private admin note") }}</label>
+              <textarea id="private_note" name="private_note" maxlength="2000" rows="2"></textarea>
+            </section>
+          </fieldset>
+          {% for s in servers %}
+            <fieldset class="si-column"
+                      :hidden="target !== {{ s.id }}"
+                      :disabled="target !== {{ s.id }}"
+                      {% if s.id != chosen_server_id %}hidden disabled{% endif %}>
+              {% if s.id in pending %}
+                {% set invite, state = pending[s.id] %}
+                <input type="hidden" name="view_invitation" value="{{ invite.id }}">
+                <section>
+                  <h2>{{ ui.icon("clock") }} {{ _(state) }} · {{ s.name }}</h2>
+                  {% if invite.recipient_email %}<p>{{ invite.recipient_email }}</p>{% endif %}
+                  <p>{{ _("Open the original link without changing access or sending another email.") }}</p>
+                  {% if invite.libraries %}<p>{{ _("Libraries") }} · {{ invite.libraries|map(attribute='name')|join(', ') }}</p>{% endif %}
+                  {% if invite.expires %}<p>{{ _("Link expires") }} · {{ invite.expires|human_date }}</p>{% endif %}
+                </section>
+              {% else %}
+                {% set libs = destination_libraries[s.id] %}
+                {% if libs or s.server_type in ["plex","jellyfin","emby"] %}
+                  {% include "partials/destination_libraries.html" %}
+                {% endif %}
+                <section :hidden="!creating">
+                  <h2>{{ ui.icon("settings") }} {{ _("Permissions") }}</h2>
+                  {% include "partials/invite_permissions.html" %}
+                  {% if s.server_type not in ["plex", "emby", "jellyfin", "audiobookshelf", "komga"] %}<p>{{ _("This server uses its default permissions.") }}</p>{% endif %}
+                </section>
+                {% if s.server_type == "emby" or ldap_enabled %}
+                  <section :hidden="!creating"
+                           x-data="{ ldap: {{ 'true' if ldap_enabled else 'false' }} }">
+                    <h2>{{ ui.icon("user") }} {{ _("Sign-in") }}</h2>
+                    {% if ldap_enabled %}
+                      <label class="si-switch">
+                        <input type="checkbox"
+                               name="create_ldap_user"
+                               value="true"
+                               x-model="ldap"
+                               checked>
+                        <span>{{ _("Create LDAP User") }}</span>
+                      </label>
+                    {% endif %}
+                    {% if s.server_type == "emby" %}
+                      {% set mode_id = "emby_account_mode_" ~ s.id %}
+                      <label for="{{ mode_id }}">{{ _("Emby account mode") }}</label>
+                      <select id="{{ mode_id }}"
+                              name="emby_account_mode"
+                              :disabled="ldap"
+                              x-show="!ldap">
+                        {% for value, label in [('optional', _("Let the invitee choose")), ('local', _("Local only")), ('connect', _("Emby Connect"))] %}
+                          <option value="{{ value }}"
+                                  {% if config.EMBY_ACCOUNT_MODE_DEFAULT == value %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                      </select>
+                      {% if ldap_enabled %}
+                        <input type="hidden"
+                               name="emby_account_mode"
+                               value="local"
+                               :disabled="!ldap">
+                        <p x-show="ldap">{{ _("Local only. Turn off LDAP to offer Emby Connect.") }}</p>
+                      {% endif %}
+                      <label for="lan{{ s.id }}">{{ _("Emby LAN login visibility") }}</label>
+                      <select id="lan{{ s.id }}" name="emby_hide_from_lan">
+                        <option value="default">{{ _("Server default") }} · {{ _("Hidden") if s.emby_hide_users_from_lan else _("Visible") }}</option>
+                        <option value="hide">{{ _("Hidden on the LAN") }}</option>
+                        <option value="show">{{ _("Visible on the LAN") }}</option>
+                      </select>
+                      <p>{{ _("Controls whether this account appears on local login screens.") }}</p>
+                    {% endif %}
+                  </section>
+                {% endif %}
+              {% endif %}
+            </fieldset>
+          {% endfor %}
+        </div>
+      </div>
+      <footer>
+        <strong class="si-current">
+          {% for s in servers %}<span x-show="target === {{ s.id }}">{{ s.name }}</span>{% endfor %}
+        </strong>
+        <button type="button" onclick="closeInviteModal()">{{ _("Cancel") }}</button>
+        <button type="submit"
+                :disabled="blocked.includes(target) || empty.includes(target)">
+          <span x-show="!pending.includes(target)">{{ _("Create Invitation") }}</span>
+          <span x-show="pending.includes(target)" x-cloak>{{ _("View invitation") }}</span>
+          {{ ui.icon("arrow") }}
+        </button>
+      </footer>
+    </form>
+  {% endif %}
+{% endif %}

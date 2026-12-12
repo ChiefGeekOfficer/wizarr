@@ -133,27 +133,30 @@ use the same stopped-container appdata-backup procedure before updating.
 
 ## Invite an existing user to another media server
 
-In **Users**, choose **Invite to another server** on an individual user card or
-in **User Details**. The normal invitation dialog prefills the known email and
-nickname/username as the private recipient label. Correct either before creating;
-a user without an email can still receive a copied link. Email delivery is opt-in.
+In **Users**, choose **Invite to another server** on the user card or under
+**Manage → Overview**. Choose one destination. Servers already linked to this
+person are excluded. The recipient email and private label are prefilled when
+available. Changes here apply only to this invitation. Email delivery is opt-in.
+You can always copy the link.
 
-Select one destination server, its enabled libraries, access duration, expiry,
-and Emby account mode where applicable. Servers already represented by the
-user's known linked accounts are excluded. For Plex, Emby and Jellyfin, at least one enabled library is required. Leaving
-the picker untouched saves the currently enabled libraries on the invitation;
-later server-default changes do not expand that selection. Source library permissions, passwords,
-access tokens and account expiry are never copied. Existing source access remains
-unchanged. The recipient completes normal destination onboarding; an invitation
-email does not itself provision an account or link Emby Connect.
+Review the selected libraries and permissions. **Refresh** keeps your selections
+and leaves newly discovered libraries unchecked. If the destination has no
+enabled libraries, use **Scan libraries**. Plex, Emby and Jellyfin require at
+least one enabled library. The invitation saves the selection so later changes to
+server defaults cannot expand access.
+
+**Link expires** sets the redemption deadline. **Account duration in days**
+limits access after acceptance. Leave it blank for no account expiry.
+The recipient completes onboarding on the destination. Sending an invitation
+does not provision an account, link Emby Connect or change existing access.
 
 **User Details → Invitations to other servers** shows Pending, Accepted, Expired,
 or Setup in progress. This is administrative provenance, not proof that the
 person redeeming the link owns the original account. No new account-linking rule
 is introduced. Names/notes and source-account information stay admin-only.
 
-A second action for the same user and destination reuses an outstanding invitation
-and its original permissions/email; it does not send another message. Manage
+Choose **View invitation** on a pending destination to retrieve its original
+link without changing permissions or sending another message. Manage
 copying, deliberate resend or revocation from **Invitations**. After an ordinary
 invite is used or expires, another can be created if that destination is still
 eligible. An unfinished Emby Connect setup retains the original invitation even

@@ -13,7 +13,7 @@ from app.models import (
     MediaServer,
     User,
 )
-from tests.test_invitation_email import FakeSMTP, HX, field, mail_setup  # noqa: F401
+from tests.test_invitation_email import HX, FakeSMTP, field, mail_setup  # noqa: F401
 
 
 @pytest.fixture
@@ -558,3 +558,27 @@ def test_reused_action_returns_original_after_destination_account_is_linked(
     assert original.code in response.text
     assert Invitation.query.count() == 1 and User.query.count() == 2
     assert len(FakeSMTP.messages) == 1
+
+
+def test_view_expired_invitation_does_not_issue_a_replacement(
+    admin_client, source_user, mail_setup, session
+):
+    assert (
+        submit(admin_client, draft(admin_client, source_user, mail_setup)).status_code
+        == 200
+    )
+    original = Invitation.query.one()
+    page = admin_client.get(f"/invite?source_user_id={source_user.id}", headers=HX)
+    data = {
+        "source_user_id": str(source_user.id),
+        "server_ids": str(mail_setup.id),
+        "creation_token": field(page.text, "creation_token"),
+        "view_invitation": field(page.text, "view_invitation"),
+    }
+    original.expires = datetime.now(UTC) - timedelta(seconds=15)
+    session.commit()
+    response = submit(admin_client, data)
+    assert response.status_code == 400
+    assert "changed or expired" in response.text
+    assert Invitation.query.count() == 1
+    assert not FakeSMTP.messages

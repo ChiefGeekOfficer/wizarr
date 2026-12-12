@@ -1,0 +1,56 @@
+{% import "playback_sync/_ui.html" as ui %}
+{% set restricted = s.server_type in ["plex","jellyfin","emby"] %}
+<section class="si-picker"
+         x-data="{ search: '', count: 0, updateCount() {
+           this.count = this.$el.closest('.si-picker').querySelectorAll('input[name=libraries]:checked').length;
+           this.empty = this.empty.filter(id => id !== {{ s.id }});
+           if (!this.count && {{ 'true' if libs else 'false' }}) this.empty.push({{ s.id }});
+         } }"
+         x-init="updateCount(); {% if refreshed %}blocked = blocked.filter(id => id !== {{ s.id }}); {% if restricted and not libs %}blocked.push({{ s.id }}){% endif %}{% endif %}">
+  <h2>
+    {{ ui.icon("film") }} {{ _("Libraries") }}
+    {% if libs %}<small aria-live="polite"><span x-text="count">{{ libs|length }}</span> / {{ libs|length }}</small>{% endif %}
+    <button type="button"
+            hx-post="{{ url_for('admin.invite_scan_libraries') }}"
+            hx-params="server_ids,libraries,library_picker_used,destination_picker"
+            hx-vals='{"server_ids":"{{ s.id }}","destination_picker":"1"}'
+            hx-target="closest .si-picker"
+            hx-swap="outerHTML"
+            hx-sync="closest form:drop"
+            hx-disabled-elt="this"
+            hx-on::after-request="if (event.detail.failed) this.closest('section').querySelector('[data-scan-error]').hidden = false">
+      {{ _("Refresh") if libs else _("Scan libraries") }}
+    </button>
+  </h2>
+  <p data-scan-error role="alert" hidden>{{ _("Could not refresh libraries. Try again.") }}</p>
+  {% if refreshed and not scan_available %}<p role="status">{{ _("No libraries returned. Check the server connection and saved library settings.") }}</p>{% endif %}
+  {% if libs %}
+    <input type="hidden" name="library_picker_used" value="1">
+    {% if libs|length > 6 %}
+      <div class="si-bulk">
+        <button type="button"
+                @click="$el.closest('section').querySelectorAll('input[type=checkbox]').forEach(box => box.checked = true); updateCount()">{{ _("Select all") }}</button>
+        <button type="button"
+                @click="$el.closest('section').querySelectorAll('input[type=checkbox]').forEach(box => box.checked = false); updateCount()">{{ _("Clear all") }}</button>
+      </div>
+      <input type="search"
+             x-model="search"
+             placeholder="{{ _('Find a library') }}"
+             aria-label="{{ _('Find a library') }}">
+    {% endif %}
+    <div class="si-libraries" @change="updateCount()">
+      {% for library in libs %}
+        <label x-show="$el.textContent.toLowerCase().includes(search.toLowerCase())">
+          <input type="checkbox"
+                 name="libraries"
+                 value="{{ library.id }}"
+                 {% if selected is not defined or selected is none or library.id|string in selected %}checked{% endif %}>
+          {{ library.name }}
+        </label>
+      {% endfor %}
+    </div>
+    <p x-show="!count" x-cloak role="alert">{{ _("Select at least one library.") }}</p>
+  {% elif restricted %}
+    <p>{{ _("No enabled libraries. Scan this server or enable libraries in Settings before creating an invitation.") }}</p>
+  {% endif %}
+</section>

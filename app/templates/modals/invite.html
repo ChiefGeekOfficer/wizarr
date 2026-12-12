@@ -1,15 +1,21 @@
+{% set invite_template = "modals/server_invite.html" if source_user and not link else "modals/invite_content.html" %}
 {% if request.headers.get("HX-Target") == "inviteModalContent" %}
-  {% include "modals/invite_content.html" %}
+  {% include invite_template %}
 {% else %}
   {# A modal <dialog> shows in the top layer, above the mobile header and bottom
      navigation. Small screens get a bottom sheet, larger screens a centered card. #}
+  {% if source_user %}
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/server-invite.css') }}">
+  {% endif %}
   <dialog id="invite-dialog"
+          {% if source_user %}data-server-invite{% endif %}
           aria-labelledby="invite-modal-title"
           oncancel="event.preventDefault(); closeInviteModal();"
           class="mx-0 mt-auto mb-0 max-h-[92dvh] w-full max-w-full overflow-hidden rounded-t-2xl bg-white p-0 text-left text-gray-900 shadow-xl transition-[translate,opacity] duration-200 ease-out open:flex open:flex-col starting:open:translate-y-8 starting:open:opacity-0 motion-reduce:transition-none backdrop:bg-gray-500/75 backdrop:backdrop-blur-sm sm:m-auto sm:max-h-[85dvh] sm:max-w-lg sm:rounded-xl dark:bg-gray-800 dark:text-white">
     <div id="inviteModalContent"
          hx-on::before-swap="if (event.detail.xhr.status === 400) { event.detail.shouldSwap = true; event.detail.isError = false; }"
-         class="flex min-h-0 flex-1 flex-col">{% include "modals/invite_content.html" %}</div>
+         class="flex min-h-0 flex-1 flex-col">{% include invite_template %}</div>
   </dialog>
   <script>
       document.getElementById('invite-dialog')?.showModal();
@@ -32,13 +38,6 @@
       }
 
       function handleServerToggle(checkbox, serverId) {
-          if (document.querySelector('input[name="source_user_id"]')) {
-              document.querySelectorAll('#server-grid input[name="server_ids"]').forEach(target => {
-                  target.closest('#server-grid > div').querySelectorAll('input:not([name="server_ids"]), select').forEach(input => {
-                      input.disabled = !target.checked;
-                  });
-              });
-          }
           // When a server is unchecked, clear its library dropdown to prevent duplicate submissions
           if (!checkbox.checked) {
               const dropdown = document.getElementById(`libMenu${serverId}`);
@@ -72,13 +71,6 @@
               libraryCheckboxes.forEach(libCheckbox => {
                   libCheckbox.disabled = !checkbox.checked;
               });
-              // A user-origin invitation has exactly one target. Only that
-              // target's account mode and policies may reach the server.
-              if (document.querySelector('input[name="source_user_id"]')) {
-                  checkbox.closest('#server-grid > div').querySelectorAll('input:not([name="server_ids"]), select').forEach(input => {
-                      input.disabled = !checkbox.checked;
-                  });
-              }
               // Plex restrictions of a server that is not selected must not apply
               document.querySelectorAll(`#plexRestrictions${serverId} input`).forEach(input => {
                   input.disabled = !checkbox.checked;

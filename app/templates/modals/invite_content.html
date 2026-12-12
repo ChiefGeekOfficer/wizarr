@@ -22,7 +22,7 @@
   <h1 id="invite-modal-title"
       class="text-lg font-semibold text-gray-900 sm:text-xl dark:text-white">
     {% if not link %}
-      {{ _("Invite to another server") if source_user else _("Create Invitation") }}
+      {{ _("Create Invitation") }}
     {% else %}
       {{ _("Existing invitation") if reused_pending else _("Invitation Created") }}
     {% endif %}
@@ -55,12 +55,6 @@
                role="alert">{{ error_message }}</div>
         {% endif %}
       </div>
-      {% if source_user %}
-        <input type="hidden" name="source_user_id" value="{{ source_user.id }}">
-        <p class="text-sm text-gray-600 dark:text-gray-300">{{ _("Invite") }} <strong>{{ source_user.username }}</strong> {{ _("to one other media server. Review their email and choose the destination permissions. Their existing access stays unchanged.") }}</p>
-        {% include "partials/user_server_invites.html" %}
-        {% if not servers %}<p role="status">{{ _("No other media servers are available for this user.") }}</p>{% endif %}
-      {% endif %}
       <input type="hidden" name="creation_token" value="{{ creation_token }}">
       <fieldset class="space-y-3">
         <legend class="{{ label_class }}">{{ _("Recipient (optional)") }}</legend>
@@ -69,7 +63,7 @@
           <input id="recipient_name"
                  name="recipient_name"
                  maxlength="120"
-                 value="{{ request.form.get('recipient_name', (source_user.identity.nickname if source_user.identity and source_user.identity.nickname else source_user.username) if source_user else '') }}"
+                 value="{{ request.form.get('recipient_name', '') }}"
                  class="{{ field_class }}"
                  placeholder="{{ _('Aunt Jane') }}">
         </div>
@@ -79,7 +73,7 @@
                  name="recipient_email"
                  type="email"
                  maxlength="320"
-                 value="{{ request.form.get('recipient_email', (source_user.email or '') if source_user else '') }}"
+                 value="{{ request.form.get('recipient_email', '') }}"
                  class="{{ field_class }}">
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _("For a single-use invitation. Prefills account email; the invitee can correct it and separately confirm their Emby Connect email.") }}</p>
         </div>
@@ -144,7 +138,7 @@
         <div id="server-grid" class="space-y-3">
           {% for s in servers %}
             <div class="relative rounded-lg border border-gray-200 bg-white transition-colors has-[>input:checked]:border-primary has-[>input:focus-visible]:ring-2 has-[>input:focus-visible]:ring-primary dark:border-gray-700 dark:bg-gray-800">
-              <input type="{{ 'radio' if source_user else 'checkbox' }}"
+              <input type="checkbox"
                      class="sr-only peer"
                      id="srv{{ s.id }}"
                      name="server_ids"
@@ -169,42 +163,7 @@
               <!-- Media-specific options & library picker -->
               <div class="hidden px-3 pb-3 peer-checked:block sm:px-4 sm:pb-4">
                 <div class="space-y-3 border-t border-gray-200 pt-3 dark:border-gray-700">
-                  {% if s.server_type == "plex" %}
-                    {{ toggle("plex_home_" ~ s.id, "plex_home", _("Invite to Plex Home")) }}
-                    {{ toggle("allow_downloads_" ~ s.id, "allow_downloads", _("Allow Downloads"), s.allow_downloads) }}
-                    {{ toggle("allow_live_tv_" ~ s.id, "allow_live_tv", _("Allow Live TV Access"), s.allow_live_tv) }}
-                    {{ toggle("allow_mobile_uploads_" ~ s.id, "allow_mobile_uploads", _("Allow Mobile Uploads"), s.allow_mobile_uploads) }}
-                    {% include "partials/plex_restrictions_fields.html" %}
-                  {% elif s.server_type == "jellyfin" %}
-                    {{ toggle("allow_downloads_" ~ s.id, "allow_downloads", _("Allow Downloads"), s.allow_downloads) }}
-                    {{ toggle("allow_live_tv_" ~ s.id, "allow_live_tv", _("Allow Live TV Access"), s.allow_live_tv) }}
-                    <!-- Max Active Sessions - ID is server-specific to prevent duplicate DOM IDs,
-                         but name is shared since max_active_sessions is an invitation-level setting.
-                         When multiple Jellyfin servers are selected, the first value is used. -->
-                    <div>
-                      <label for="max_active_sessions_{{ s.id }}" class="{{ label_class }}">
-                        {{ _("Max Active Sessions") }}
-                        <span class="text-gray-500 ml-1">({{ _("simultaneous devices") }})</span>
-                      </label>
-                      <input id="max_active_sessions_{{ s.id }}"
-                             name="max_active_sessions"
-                             type="number"
-                             inputmode="numeric"
-                             min="0"
-                             max="100"
-                             placeholder="0 = unlimited"
-                             class="{{ field_class }}">
-                      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                        {{ _("Number of devices that can stream simultaneously. Set to 0 for unlimited.") }}
-                      </p>
-                    </div>
-                  {% elif s.server_type == "emby" %}
-                    {{ toggle("allow_downloads_" ~ s.id, "allow_downloads", _("Allow Downloads"), s.allow_downloads) }}
-                    {{ toggle("allow_live_tv_" ~ s.id, "allow_live_tv", _("Allow Live TV Access"), s.allow_live_tv) }}
-                    {{ toggle("allow_mobile_uploads_" ~ s.id, "allow_mobile_uploads", _("Allow Mobile Uploads"), s.allow_mobile_uploads) }}
-                  {% elif s.server_type in ["audiobookshelf", "komga"] %}
-                    {{ toggle("allow_downloads_" ~ s.id, "allow_downloads", _("Allow Downloads"), s.allow_downloads) }}
-                  {% endif %}
+                  {% include "partials/invite_permissions.html" %}
                   <!-- Library dropdown-search -->
                   <div>
                     <button id="libBtn{{ s.id }}"
@@ -213,7 +172,7 @@
                             aria-controls="libMenu{{ s.id }}"
                             aria-expanded="false"
                             hx-post="/invite/scan-libraries"
-                            hx-vals='{"server_ids":"{{ s.id }}", "enabled_only":"{{ "true" if source_user else "false" }}"}'
+                            hx-vals='{"server_ids":"{{ s.id }}", "enabled_only":"false"}'
                             hx-target="#libMenu{{ s.id }} .dropdown-content"
                             hx-swap="innerHTML"
                             hx-trigger="click[!isLibraryDropdownLoaded('libMenu{{ s.id }}')]"
@@ -292,7 +251,7 @@
           <!-- Invite Settings Section -->
           <div class="space-y-4">
             <h2 class="text-base font-semibold text-gray-800 dark:text-gray-200">{{ _("Invite Settings") }}</h2>
-            {% if not source_user %}{{ toggle("unlimited", "unlimited", _("Unlimited Usages")) }}{% endif %}
+            {{ toggle("unlimited", "unlimited", _("Unlimited Usages")) }}
             <!-- Duration (in days) -->
             <div>
               <label for="duration" class="{{ label_class }}">
@@ -328,9 +287,7 @@
       <button onclick="closeInviteModal()"
               type="button"
               class="{{ secondary_button_class }}">{{ _("Cancel") }}</button>
-      <button type="submit"
-              {% if source_user and not servers %}disabled{% endif %}
-              class="{{ primary_button_class }}">{{ _("Create Invitation") }}</button>
+      <button type="submit" class="{{ primary_button_class }}">{{ _("Create Invitation") }}</button>
     </div>
   </form>
 {% else %}
@@ -346,10 +303,22 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
           </svg>
         </div>
-        <h3 class="text-lg font-semibold text-gray-900 dark:text-white">{{ _("Existing invitation") if reused_pending else _("Successfully generated an Invitation!") }}</h3>
+        <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+          {% if source_user %}
+            {{ source_user.username }} → {{ created_invite.servers|map(attribute='name')|join(', ') }}
+          {% else %}
+            {{ _("Successfully generated an Invitation!") }}
+          {% endif %}
+        </h3>
       </div>
       <div>
-        {% if reused_pending %}<p role="status" class="mb-3 text-sm text-amber-800 dark:text-amber-200">{{ _("This action already has an invitation. Reusing its original link and permissions; no additional email was sent. Manage delivery or revoke it from Invitations.") }} {{ _("Status") }}: {{ _(reused_state) }}</p>{% endif %}
+        {% if reused_pending %}<p role="status" class="mb-3 text-sm text-amber-800 dark:text-amber-200">{{ _(reused_state) }} · {{ _("Original link and permissions kept. No additional email was sent.") }}</p>{% endif %}
+        {% if source_user %}
+          <div class="si-receipt">
+            <p>{{ _("Link expires") }} · {{ created_invite.expires|human_date if created_invite.expires else _("Never") }}</p>
+            {% if created_invite.libraries %}<p>{{ _("Libraries") }} · {{ created_invite.libraries|map(attribute='name')|join(', ') }}</p>{% endif %}
+          </div>
+        {% endif %}
         <label for="link" class="{{ label_class }}">{{ _("Invitation Link") }}</label>
         <div class="flex gap-2">
           <input readonly
@@ -368,7 +337,9 @@
            class="mt-2 text-sm text-green-600 dark:text-green-500"
            hidden>{{ _("Link has been copied to clipboard!") }}</p>
       </div>
-      {% if created_invite and created_invite.recipient_email %}
+      {% if source_user and not mail_ready and not email_notice and email_state == "not_sent" %}
+        <p class="text-sm text-gray-600 dark:text-gray-300">{{ _("Copy and share this link with the recipient. Email delivery is off.") }}</p>
+      {% elif created_invite and created_invite.recipient_email %}
         {% with delivery_context="modal" %}
           {% include "partials/invitation_delivery.html" %}
         {% endwith %}

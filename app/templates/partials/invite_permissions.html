@@ -1,0 +1,36 @@
+{% if s.server_type == "plex" %}
+  {{ toggle("plex_home_" ~ s.id, "plex_home", _("Invite to Plex Home")) }}
+  {{ toggle("allow_downloads_" ~ s.id, "allow_downloads", _("Allow Downloads"), s.allow_downloads) }}
+  {{ toggle("allow_live_tv_" ~ s.id, "allow_live_tv", _("Allow Live TV Access"), s.allow_live_tv) }}
+  {{ toggle("allow_mobile_uploads_" ~ s.id, "allow_mobile_uploads", _("Allow Mobile Uploads"), s.allow_mobile_uploads) }}
+  {% include "partials/plex_restrictions_fields.html" %}
+{% elif s.server_type == "jellyfin" %}
+  {{ toggle("allow_downloads_" ~ s.id, "allow_downloads", _("Allow Downloads"), s.allow_downloads) }}
+  {{ toggle("allow_live_tv_" ~ s.id, "allow_live_tv", _("Allow Live TV Access"), s.allow_live_tv) }}
+  <!-- Max Active Sessions - ID is server-specific to prevent duplicate DOM IDs,
+       but name is shared since max_active_sessions is an invitation-level setting.
+       When multiple Jellyfin servers are selected, the first value is used. -->
+  <div>
+    <label for="max_active_sessions_{{ s.id }}" class="{{ label_class }}">
+      {{ _("Max Active Sessions") }}
+      <span class="text-gray-500 ml-1">({{ _("simultaneous devices") }})</span>
+    </label>
+    <input id="max_active_sessions_{{ s.id }}"
+           name="max_active_sessions"
+           type="number"
+           inputmode="numeric"
+           min="0"
+           max="100"
+           placeholder="0 = unlimited"
+           class="{{ field_class }}">
+    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+      {{ _("Number of devices that can stream simultaneously. Set to 0 for unlimited.") }}
+    </p>
+  </div>
+{% elif s.server_type == "emby" %}
+  {{ toggle("allow_downloads_" ~ s.id, "allow_downloads", _("Allow Downloads"), s.allow_downloads) }}
+  {{ toggle("allow_live_tv_" ~ s.id, "allow_live_tv", _("Allow Live TV Access"), s.allow_live_tv) }}
+  {{ toggle("allow_mobile_uploads_" ~ s.id, "allow_mobile_uploads", _("Allow Mobile Uploads"), s.allow_mobile_uploads) }}
+{% elif s.server_type in ["audiobookshelf", "komga"] %}
+  {{ toggle("allow_downloads_" ~ s.id, "allow_downloads", _("Allow Downloads"), s.allow_downloads) }}
+{% endif %}
