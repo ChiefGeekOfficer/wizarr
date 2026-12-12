@@ -4,7 +4,7 @@
 {% endblock title %}
 {% block main %}
   <section class="bg-gray-50 dark:bg-gray-900">
-    <div class="flex flex-col items-center justify-center px-6 py-8 mx-auto h-screen lg:py-0">
+    <div class="flex flex-col items-center justify-center px-6 py-8 mx-auto min-h-screen">
       <a href="#"
          class="flex items-center mb-6 text-2xl font-semibold text-gray-900 dark:text-white">{{ _(server_name) }}</a>
       <div class="w-full bg-white rounded-lg shadow-sm dark:border md:mt-0 sm:max-w-md xl:p-0 dark:bg-gray-800 dark:border-gray-700">
@@ -168,6 +168,12 @@
           {% endif %}
         </div>
       </div>
+      {% if portal_available and not show_2fa %}
+        <a href="{{ url_for('portal.index') }}"
+           class="mt-4 inline-flex min-h-11 items-center text-sm font-medium text-rose-700 dark:text-rose-300 hover:underline">
+          {{ _("Manage my media account") }}
+        </a>
+      {% endif %}
     </div>
   </section>
   <script>
@@ -183,7 +189,7 @@
                 });
             }
 
-            passkeyLoginBtn.addEventListener('click', async function() {
+            passkeyLoginBtn?.addEventListener('click', async function() {
                 try {
                     passkeyLoginBtn.disabled = true;
                     passkeyLoginBtn.innerHTML = `

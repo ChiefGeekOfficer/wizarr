@@ -1,0 +1,25 @@
+<div class="flex flex-wrap items-center justify-between gap-2 border-t py-3 dark:border-gray-600">
+  <div class="min-w-0 break-words">
+    <strong>{{ account.server.name }} · {{ account.username }}</strong>
+    <p>{{ account.email or _("No email") }}</p>
+    <p class="text-xs">{{ account.server.server_type|capitalize }} · {{ _("Server ID") }} {{ account.server_id }}</p>
+    {% if not ready %}<p>{{ _("Configure invitation email with an HTTPS public URL to allow sign-in.") }}</p>{% endif %}
+  </div>
+  {% if eligible or enabled %}
+    <form hx-post="{{ url_for('admin.portal_grant', user_id=account.id) }}"
+          hx-target="closest div"
+          hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="binding" value="{{ binding }}">
+      <input type="hidden"
+             name="action"
+             value="{{ 'revoke' if enabled else 'enable' }}">
+      <button type="submit"
+              class="rounded-lg border px-3 py-2 font-medium dark:border-gray-500">
+        {{ _("Revoke portal access") if enabled else _("Enable portal access") }}
+      </button>
+    </form>
+  {% else %}
+    <p>{{ _("Requires an active local non-admin account with a valid email.") }}</p>
+  {% endif %}
+</div>

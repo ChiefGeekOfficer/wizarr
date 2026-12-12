@@ -1,0 +1,12 @@
+{% extends "portal/base.html" %}
+{% block sign_in %}
+  <h1 class="text-2xl font-bold tracking-tight">{{ _("Confirm sign-in") }}</h1>
+  <p class="portal-muted">{{ _("Only continue if you requested this link. You’ll be signed in on this device for 30 minutes.") }}</p>
+  <form action="{{ url_for('portal.confirm') }}" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" class="portal-button w-full">{{ _("Sign in to my account") }}</button>
+  </form>
+  <a class="portal-link inline-flex min-h-11 items-center"
+     href="{{ url_for('portal.index') }}">{{ _("Cancel") }}</a>
+{% endblock sign_in %}

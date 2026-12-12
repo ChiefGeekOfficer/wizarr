@@ -1,0 +1,54 @@
+{% extends "playback_sync/base.html" %}
+{% import "playback_sync/_ui.html" as ui %}
+{% block content %}
+  <h1 class="text-2xl font-bold">{{ _("Set up playback sync") }}</h1>
+  <p class="{{ ui.muted }}">{{ _("Start with a read-only preview. Review it before applying any changes or enabling automatic sync.") }}</p>
+  {% if accounts|length < 2 %}
+    <p class="{{ ui.card }}">{{ _("Refresh server users and group at least two active non-admin accounts with verified server IDs under this person.") }}</p>
+  {% else %}
+    <form method="post" class="space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="identity_id" value="{{ person.id }}">
+      <fieldset class="{{ ui.card }}">
+        <legend class="float-left w-full text-lg font-semibold">{{ person.nickname or person.primary_username or _("Linked accounts") }}</legend>
+        <p class="{{ ui.muted }}">{{ _("Choose two or three accounts belonging to this person, one per platform.") }}</p>
+        {% for account in accounts %}
+          <label class="flex min-h-11 items-center gap-3 rounded-lg border p-3 dark:border-gray-600">
+            <input type="checkbox"
+                   name="user_ids"
+                   value="{{ account.id }}"
+                   class="rounded">
+            {{ ui.account(account) }}
+          </label>
+        {% endfor %}
+      </fieldset>
+      <section class="{{ ui.card }}">
+        <h2 class="text-lg font-semibold">{{ _("What to sync") }}</h2>
+        <p class="{{ ui.muted }}">{{ _("Sync watched movies and episodes in every direction. Leave both options off to add watched marks only.") }}</p>
+        <label class="flex items-start gap-3">
+          <input type="checkbox"
+                 name="sync_unwatched"
+                 value="yes"
+                 class="mt-1 rounded">
+          {{ _("Sync unwatched resets. Clearing a watched mark after the initial merge can clear it on the other servers.") }}
+        </label>
+        <label class="flex items-start gap-3">
+          <input type="checkbox" name="sync_resume" value="yes" class="mt-1 rounded">
+          {{ _("Sync resume positions where supported. Later changes can replace an existing position on other servers.") }}
+        </label>
+        <label class="block">
+          {{ _("Interval in minutes if automatic sync is enabled later") }}
+          <input type="number"
+                 name="minutes"
+                 step="1"
+                 value="5"
+                 min="5"
+                 max="1440"
+                 required
+                 class="{{ ui.field }} mt-1 block max-w-40">
+        </label>
+      </section>
+      <button class="{{ ui.primary }}" type="submit">{{ _("Prepare preview") }}</button>
+    </form>
+  {% endif %}
+{% endblock %}

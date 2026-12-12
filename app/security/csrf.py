@@ -8,7 +8,7 @@ browser sends the token in one of two ways:
   htmx request and to each same-origin ``fetch()`` call. It reads the token
   from the ``csrf-token`` meta tag in ``base.html``.
 
-Only one type of request does not need a token, see :func:`is_exempt`.
+For machine requests that do not need a token, see :func:`is_exempt`.
 """
 
 import hashlib
@@ -34,9 +34,13 @@ def is_exempt() -> bool:
     requests. An API call from a browser that has an admin session needs a
     token, with or without a key header.
 
-    No other route needs an exemption: Wizarr receives no webhooks or POST
-    callbacks from other services, and /health is a GET.
+    A playback wake-up has its own scoped secret and accepts no logged-in
+    session. It cannot select an account, a title or a playback state.
     """
+    if request.endpoint == "playback_events.notify":
+        from app.blueprints.playback_events import authenticated_notification
+
+        return authenticated_notification()
     if request.blueprint != "api":
         return False
     presented = request.headers.get("X-API-Key")

@@ -1,0 +1,40 @@
+<section class="portal-card space-y-3">
+  <h2 class="portal-heading">{{ _("Watch history sync") }}</h2>
+  <p class="portal-muted">
+    {% if not playback.enabled %}
+      {{ _("Automatic syncing is off. Contact your administrator to enable it.") }}
+    {% elif playback.user_paused %}
+      {{ _("You paused automatic updates across your linked media accounts.") }}
+    {% elif playback.status in ("queued", "running") %}
+      {{ _("A watch history check is pending or in progress.") }}
+    {% elif playback.status != "idle" %}
+      {{ _("Your administrator may need to review this sync.") }}
+    {% else %}
+      {{ _("Wizarr checks your linked accounts for changes to watched movies and episodes every %(minutes)s minutes.", minutes=playback.interval_minutes) }}
+      {% if playback.sync_resume %}{{ _("This includes playback positions.") }}{% endif %}
+      {% if playback.sync_unwatched %}{{ _("Marking an item unwatched can reset it on your other servers.") }}{% endif %}
+    {% endif %}
+  </p>
+  {% if playback.last_success %}
+    <p class="text-sm">{{ _("Last successful check") }} · {{ playback.last_success.strftime("%Y-%m-%d %H:%M UTC") }}</p>
+  {% endif %}
+  {% if (playback.enabled or playback.user_paused) and playback.status not in ("queued", "running") %}
+    <form action="{{ url_for('portal.playback_control') }}"
+          method="post"
+          class="flex flex-wrap gap-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="group_id" value="{{ playback.id }}">
+      <input type="hidden" name="revision" value="{{ playback.revision }}">
+      {% if playback.user_paused %}
+        <button class="portal-button-secondary" name="action" value="resume">{{ _("Allow automatic sync") }}</button>
+      {% else %}
+        {% if playback.status == "idle" %}
+          <button class="portal-button-secondary"
+                  name="action"
+                  value="check">{{ _("Check watch history now") }}</button>
+        {% endif %}
+        <button class="portal-button-secondary" name="action" value="pause">{{ _("Pause automatic sync") }}</button>
+      {% endif %}
+    </form>
+  {% endif %}
+</section>

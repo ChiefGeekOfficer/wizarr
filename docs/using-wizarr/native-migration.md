@@ -2,6 +2,8 @@
 
 Wizarr can keep one local person associated with their Plex, Emby and Jellyfin accounts, even when usernames and email addresses differ. Each media account retains its own server identity, permissions and credentials. The local person ID is management metadata: **Wizarr is not an authentication proxy or a login dependency**. Stopping Wizarr pauses migration jobs; it does not prevent people signing into or using their media servers.
 
+For recurring synchronization in either direction, see [Native playback sync](playback-sync.md).
+
 ## Associate existing accounts
 
 Refresh server users first, especially Plex users imported before this update. In Users, select the accounts belonging to one person and use **Group selected accounts**. Explicit associations survive email changes. A person can have one account per configured server, with additional accounts on other servers. Conflicting groups are rejected rather than silently split.

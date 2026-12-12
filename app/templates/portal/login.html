@@ -1,0 +1,42 @@
+{% extends "portal/base.html" %}
+{% block sign_in %}
+  {% if sent %}
+    <h1 class="text-2xl font-bold tracking-tight">{{ _("Check your inbox") }}</h1>
+    <p class="portal-muted" role="status">
+      {{ _("If this address matches an eligible media account, you’ll receive a sign-in link. Use it once within 15 minutes.") }}
+    </p>
+    <p class="portal-muted">{{ _("Check your spam folder or ask your server administrator which email address is on file.") }}</p>
+    <a class="portal-link inline-flex min-h-11 items-center"
+       href="{{ url_for('portal.index') }}">{{ _("Try another email address") }}</a>
+  {% else %}
+    <h1 class="text-2xl font-bold tracking-tight">{{ _("My media account") }}</h1>
+    {% if available %}
+      {% if invalid %}
+        <p class="font-medium text-rose-700 dark:text-rose-300" role="alert">
+          {{ _("This sign-in link is invalid or has expired. Request a new link below.") }}
+        </p>
+      {% endif %}
+      <p class="portal-muted">{{ _("Enter the email address on your media account. We’ll send a link so you can check your access or reset a local password.") }}</p>
+      <form action="{{ url_for('portal.index') }}"
+            method="post"
+            class="space-y-5">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div>
+          <label for="email" class="mb-2 block font-medium">{{ _("Email address") }}</label>
+          <input id="email"
+                 class="portal-field"
+                 name="email"
+                 type="email"
+                 autocomplete="email"
+                 autocapitalize="none"
+                 maxlength="254"
+                 required>
+        </div>
+        <button type="submit" class="portal-button w-full">{{ _("Send sign-in link") }}</button>
+      </form>
+    {% else %}
+      <p class="portal-muted"
+         role="status">{{ _("Email sign-in is unavailable. Contact your server administrator for help with your account.") }}</p>
+    {% endif %}
+  {% endif %}
+{% endblock sign_in %}

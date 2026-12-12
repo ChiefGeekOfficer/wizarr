@@ -166,6 +166,19 @@ def register_scheduled_jobs(app, target_scheduler, now: datetime | None = None):
         **JOB_OPTIONS,
     )
 
+    if app.config.get("PORTAL_EXPIRY_REMINDERS"):
+        from app.tasks.portal_reminders import send_expiry_reminders
+
+        target_scheduler.add_job(
+            id="portal_expiry_reminders",
+            func=send_expiry_reminders,
+            args=[app],
+            trigger="interval",
+            hours=1,
+            next_run_time=now + timedelta(minutes=3),
+            **JOB_OPTIONS,
+        )
+
     # Fetch the manifest soon after startup (in the background), then daily.
     target_scheduler.add_job(
         id="fetch_manifest",
@@ -200,13 +213,11 @@ def register_scheduled_jobs(app, target_scheduler, now: datetime | None = None):
         **JOB_OPTIONS,
     )
 
-    from app.services.native_migration import (
-        process_pending as process_native_migrations,
-    )
+    from app.tasks.playback_sync import process_pending
 
     target_scheduler.add_job(
         id="native_migration_pending",
-        func=process_native_migrations,
+        func=process_pending,
         args=[app],
         trigger="interval",
         seconds=15,

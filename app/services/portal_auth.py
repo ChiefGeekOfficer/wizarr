@@ -1,0 +1,271 @@
+"""Short-lived access to explicitly approved media accounts, separate from admins."""
+
+import hashlib
+import json
+import logging
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
+from email.utils import formataddr
+from threading import BoundedSemaphore
+from urllib.parse import urlsplit
+
+from cryptography.fernet import InvalidToken
+from flask import current_app
+
+from app.extensions import db
+from app.models import User
+from app.services import invitation_email
+from app.services.identity_linking import EXPLICIT_LINK_SOURCES
+
+logger = logging.getLogger(__name__)
+_TOKEN_TTL = timedelta(minutes=15)
+# Bound queued secrets and message bodies even during an SMTP outage.
+_mail_slots = BoundedSemaphore(24)
+_mailer = ThreadPoolExecutor(max_workers=2, thread_name_prefix="portal-mail")
+
+
+class PortalToken(db.Model):
+    __tablename__ = "portal_token"
+
+    digest = db.Column(db.String(64), primary_key=True)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    payload = db.Column(db.Text, nullable=False)
+
+
+class PortalReminder(db.Model):
+    __tablename__ = "portal_reminder"
+
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
+    )
+    expires_at = db.Column(db.DateTime, primary_key=True)
+    state = db.Column(db.String(12), nullable=False)
+
+
+class PortalGrant(db.Model):
+    __tablename__ = "portal_grant"
+
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
+    )
+    binding = db.Column(db.String(64), nullable=False)
+    nonce = db.Column(db.String(32), nullable=False)
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def issue_token(payload: dict) -> str:
+    """Commit an opaque, purpose-specific token. Only its digest goes to disk."""
+    if not payload.get("purpose"):
+        raise ValueError("Token purpose required")
+    now = datetime.now(UTC)
+    token = secrets.token_urlsafe(32)
+    PortalToken.query.filter(PortalToken.expires_at <= now).delete(
+        synchronize_session=False
+    )
+    db.session.add(
+        PortalToken(
+            digest=_digest(token),
+            expires_at=now + _TOKEN_TTL,
+            payload=json.dumps(payload),
+        )
+    )
+    db.session.commit()
+    return token
+
+
+def consume_token(token: str, purpose: str) -> dict | None:
+    """Only the request winning the conditional delete may use this link."""
+    if not token or len(token) != 43:
+        return None
+    digest = _digest(token)
+    row = db.session.get(PortalToken, digest)
+    if row is None:
+        return None
+    payload = json.loads(row.payload)
+    if payload.get("purpose") != purpose:
+        return None
+    won = PortalToken.query.filter(
+        PortalToken.digest == digest, PortalToken.expires_at > datetime.now(UTC)
+    ).delete(synchronize_session=False)
+    db.session.commit()
+    return payload if won else None
+
+
+def portal_eligible(user: User) -> bool:
+    if (
+        not user.server
+        or user.server.server_type not in {"emby", "jellyfin"}
+        or user.is_ldap_user is not False
+        or user.is_admin is not False
+        or user.is_disabled
+        or (user.expires and invitation_email._aware(user.expires) <= datetime.now(UTC))
+    ):
+        return False
+    try:
+        return (
+            invitation_email.email_address(user.email or "").lower()
+            == user.email.strip().lower()
+        )
+    except ValueError:
+        return False
+
+
+def user_binding(user: User) -> str:
+    """An edited email, reassignment or server change requires new approval."""
+    return _digest(
+        json.dumps(
+            [
+                user.id,
+                user.email,
+                user.username,
+                user.server_id,
+                user.identity_id,
+                user.remote_server_id,
+                user.remote_user_id,
+                user.token,
+                user.server.server_type,
+                user.server.url,
+            ]
+        )
+    )
+
+
+def portal_granted(user: User) -> bool:
+    grant = db.session.get(PortalGrant, user.id)
+    return bool(grant and user.server and grant.binding == user_binding(user))
+
+
+def grant_portal(accounts: list[User], enabled: bool) -> None:
+    """Caller commits. Rotating the nonce invalidates old sessions and links."""
+    if enabled and not all(portal_eligible(user) for user in accounts):
+        raise ValueError(
+            "Only active non-admin accounts with an email can be approved."
+        )
+    for user in accounts:
+        grant = db.session.get(PortalGrant, user.id)
+        if enabled:
+            grant = grant or PortalGrant(user_id=user.id)
+            grant.binding = user_binding(user)
+            grant.nonce = secrets.token_hex(16)
+            db.session.add(grant)
+        elif grant:
+            db.session.delete(grant)
+
+
+def approved_accounts(email: str) -> list[User]:
+    """Email alone and identity auto-matching never grant additional access."""
+    try:
+        address = invitation_email.email_address(email)
+    except ValueError:
+        return []
+    users = (
+        User.query.join(PortalGrant, User.id == PortalGrant.user_id)
+        .filter(db.func.lower(db.func.trim(User.email)) == address.lower())
+        .order_by(User.id)
+        .all()
+    )
+    users = [user for user in users if portal_eligible(user) and portal_granted(user)]
+    if len(users) > 1 and (
+        not users[0].identity_id
+        or any(user.identity_link_source not in EXPLICIT_LINK_SOURCES for user in users)
+        or len({user.identity_id for user in users}) != 1
+        or len({user.email.strip() for user in users}) != 1
+        or len({user.server_id for user in users}) != len(users)
+    ):
+        return []
+    return users
+
+
+def account_binding(accounts: list[User]) -> str:
+    return _digest(
+        json.dumps(
+            sorted(
+                (user_binding(user), db.session.get(PortalGrant, user.id).nonce)
+                for user in accounts
+            )
+        )
+    )
+
+
+def _public_url(config: dict) -> str | None:
+    if (
+        config.get("enabled") != "true"
+        or not config.get("host")
+        or not config.get("from_email")
+    ):
+        return None
+    try:
+        base = invitation_email.public_base_url(config.get("public_url", ""))
+    except ValueError:
+        return None
+    return base if urlsplit(base).scheme == "https" else None
+
+
+def portal_available() -> bool:
+    return bool(_public_url(invitation_email.settings()))
+
+
+def _deliver(message, recipient, config, password):
+    result = invitation_email._deliver(message, recipient, config, password)
+    if result.state != "sent":
+        logger.warning("Portal email could not be confirmed at %s", result.stage)
+
+
+def prepare_mail(
+    email: str, path: str, subject: str, introduction: str, footer: str = ""
+):
+    """Use only the configured HTTPS origin, never the incoming Host header."""
+    config = invitation_email.settings()
+    base = _public_url(config)
+    if not base:
+        return None
+    try:
+        recipient = invitation_email.email_address(email)
+        password = (
+            invitation_email._cipher().decrypt(config["password"].encode()).decode()
+            if config.get("password")
+            else ""
+        )
+        message = EmailMessage()
+        message["To"] = recipient
+        message["From"] = formataddr(
+            (config.get("from_name") or "Wizarr", config["from_email"])
+        )
+        message["Subject"] = subject
+        message.set_content(f"{introduction}\n\n{base}{path}\n\n{footer}")
+        return message, recipient, config, password
+    except (InvalidToken, ValueError, KeyError):
+        logger.warning("Check portal mail configuration")
+        return None
+
+
+def send_link(email: str, path: str, subject: str, introduction: str) -> None:
+    mail = prepare_mail(
+        email,
+        path,
+        subject,
+        introduction,
+        "This private link expires in 15 minutes and can be used once. "
+        "If you didn't request it, ignore this email.",
+    )
+    if not mail:
+        return
+    message, recipient, config, password = mail
+    # Keep SMTP latency out of the public response to avoid revealing membership.
+    if current_app.testing:
+        _deliver(message, recipient, config, password)
+    elif _mail_slots.acquire(blocking=False):
+        try:
+            task = _mailer.submit(_deliver, message, recipient, config, password)
+        except RuntimeError:
+            _mail_slots.release()
+            logger.warning("Portal mailer is shutting down")
+        else:
+            task.add_done_callback(lambda _: _mail_slots.release())
+    else:
+        logger.warning("Portal mail queue is full")

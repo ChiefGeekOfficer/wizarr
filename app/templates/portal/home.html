@@ -1,0 +1,170 @@
+{% extends "portal/base.html" %}
+{% from "_partials/password_toggle.html" import password_toggle %}
+{% block content %}
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="min-w-0">
+      <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">{{ _("My account") }}</h1>
+      <p class="portal-muted mt-1" dir="auto">{{ email }}</p>
+    </div>
+    <a href="#help" class="portal-link inline-flex min-h-11 items-center">{{ _("Setup and help") }}</a>
+  </div>
+  {% if password_results %}
+    <section class="portal-card space-y-2" role="status">
+      <h2 class="portal-heading">{{ _("Password update results") }}</h2>
+      {% for result in password_results %}
+        <div class="flex flex-wrap justify-between gap-2">
+          <span>{{ result.user.server.name }} · {{ result.user.username }}</span>
+          {% if result.success %}
+            <strong class="text-emerald-800 dark:text-emerald-300">{{ _("Updated") }}</strong>
+          {% else %}
+            <strong class="text-rose-700 dark:text-rose-300">{{ _("Update failed") }}</strong>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </section>
+  {% endif %}
+  {% if plan %}
+    <section class="portal-card space-y-4">
+      <h2 class="portal-heading">{{ _("Review sync") }}</h2>
+      <p>{{ plan.source.server.name }} ({{ plan.source.username }}) → {{ plan.target.server.name }} ({{ plan.target.username }})</p>
+      {% if plan.changes %}
+        <ul class="list-disc space-y-1 pl-5">
+          {% for change in plan.changes %}<li>{{ change }}</li>{% endfor %}
+        </ul>
+        <form action="{{ url_for('portal.apply') }}"
+              method="post"
+              class="flex flex-wrap items-center gap-4">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="token" value="{{ plan.token }}">
+          <button type="submit" class="portal-button">{{ _("Apply changes to Jellyfin") }}</button>
+          <a class="portal-link" href="{{ url_for('portal.index') }}">{{ _("Cancel") }}</a>
+        </form>
+      {% else %}
+        <p role="status" class="portal-muted">{{ _("There’s no additional access to sync.") }}</p>
+      {% endif %}
+    </section>
+  {% endif %}
+  <section aria-label="{{ _('Media accounts') }}"
+           class="grid gap-5
+                  {% if accounts|length > 1 %}md:grid-cols-2{% endif %}">
+    {% for account in accounts %}
+      <article class="portal-card space-y-4">
+        <div class="flex flex-wrap items-center gap-3">
+          {% set service = account.server.server_type %}
+          {% if service in ["emby", "jellyfin"] %}
+            <img src="{{ url_for('static', filename='img/svg-logos/' ~ service ~ '.svg') }}"
+                 alt=""
+                 width="40"
+                 height="40">
+          {% endif %}
+          <div class="min-w-0 flex-1">
+            <h2 class="portal-heading">{{ account.server.name }}</h2>
+            <p class="portal-muted">{{ service|capitalize }} · <bdi>{{ account.username }}</bdi></p>
+          </div>
+          <span class="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-200">{{ _("Active") }}</span>
+        </div>
+        <dl class="space-y-3 border-t pt-4 dark:border-gray-700">
+          <div class="flex flex-wrap justify-between gap-2">
+            <dt class="portal-muted">{{ _("Expires") }}</dt>
+            <dd class="font-medium">
+              {{ account.expires|human_date if account.expires else _("Never") }}
+            </dd>
+          </div>
+          <div class="flex flex-wrap justify-between gap-2">
+            <dt class="portal-muted">{{ _("Last known libraries") }}</dt>
+            <dd class="flex flex-wrap gap-1.5">
+              {% for library in account.get_accessible_libraries() or [] %}
+                <span class="rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium dark:bg-gray-700">{{ library }}</span>
+              {% else %}
+                <span class="portal-muted">{{ _("Check in the media app") }}</span>
+              {% endfor %}
+            </dd>
+          </div>
+        </dl>
+      </article>
+    {% endfor %}
+  </section>
+  {% if password_accounts or sync_available %}
+    <div class="grid items-start gap-5
+                {% if password_accounts and sync_available %}md:grid-cols-2{% endif %}">
+      {% if password_accounts %}
+        <section class="portal-card space-y-3">
+          <h2 class="portal-heading">{{ _("Media password") }}</h2>
+          <p class="portal-muted">{{ _("Set a new local password for one or more servers. Your Emby Connect password stays the same.") }}</p>
+          <details class="group">
+            <summary class="portal-button list-none cursor-pointer">
+              <span class="group-open:hidden">{{ _("Change password") }}</span>
+              <span class="hidden group-open:inline">{{ _("Hide password form") }}</span>
+            </summary>
+            <form class="mt-4 space-y-4"
+                  action="{{ url_for('portal.password') }}"
+                  method="post">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <fieldset>
+                <legend class="font-medium">{{ _("Choose accounts to update") }}</legend>
+                {% for account in password_accounts %}
+                  <label class="flex min-h-11 cursor-pointer items-center gap-3">
+                    <input type="checkbox"
+                           name="account_ids"
+                           value="{{ account.id }}"
+                           class="size-5 shrink-0 rounded border-gray-400 text-rose-700"
+                           {% if password_accounts|length == 1 %}checked required{% endif %}>
+                    <span>{{ account.server.name }} · <bdi>{{ account.username }}</bdi></span>
+                  </label>
+                {% endfor %}
+              </fieldset>
+              {% for field, label in [('password', _('New password')), ('confirm_password', _('Confirm new password'))] %}
+                <div>
+                  <label for="{{ field }}" class="mb-1 block font-medium">{{ label }}</label>
+                  <div class="relative">
+                    <input class="portal-field"
+                           id="{{ field }}"
+                           type="password"
+                           name="{{ field }}"
+                           autocomplete="new-password"
+                           aria-describedby="password-hint"
+                           minlength="12"
+                           maxlength="128"
+                           required>
+                    {{ password_toggle(field) }}
+                  </div>
+                </div>
+              {% endfor %}
+              <p class="portal-muted"
+                 id="password-hint">{{ _("Use 12 to 128 characters. Sign in again on your devices after changing your password.") }}</p>
+              <button class="portal-button" type="submit">{{ _("Save password") }}</button>
+            </form>
+          </details>
+        </section>
+      {% endif %}
+      {% if sync_available %}
+        <section class="portal-card space-y-3">
+          <h2 class="portal-heading">{{ _("Sync access") }}</h2>
+          <p class="portal-muted">{{ _("Copy eligible libraries and permissions from Emby to Jellyfin. Your current access stays in place.") }}</p>
+          <form action="{{ url_for('portal.preview') }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="portal-button-secondary">{{ _("Preview changes") }}</button>
+          </form>
+        </section>
+      {% endif %}
+    </div>
+  {% endif %}
+  {% if playback %}
+    {% include "portal/_playback.html" %}
+  {% endif %}
+  {% include "portal/_extras.html" %}
+  <section id="help" class="portal-card scroll-mt-4">
+    <h2 class="portal-heading mb-2">{{ _("Setup and help") }}</h2>
+    <details>
+      <summary class="min-h-11 cursor-pointer py-3 font-medium">{{ _("How do I sign in on a new device?") }}</summary>
+      <p class="portal-muted pb-3">{{ _("Install the app for your media server. If prompted for a server address, use the one your administrator shared. Sign in with the username above and your media password. The email sign-in link only opens this account page.") }}</p>
+    </details>
+    <details class="border-t dark:border-gray-700">
+      <summary class="min-h-11 cursor-pointer py-3 font-medium">{{ _("What if I can’t see a server or library?") }}</summary>
+      <p class="portal-muted pb-3">
+        {{ _("Check that you used the email address on your invitation. Your administrator can help you add another server or library.") }}
+        <a class="portal-link" href="#access-request">{{ _("Request access") }}</a>
+      </p>
+    </details>
+  </section>
+{% endblock content %}

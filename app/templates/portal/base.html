@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}
+  {{ _("My account") }}
+{% endblock title %}
+{% block main %}
+  <div class="portal">
+    <header class="border-b bg-white dark:border-gray-700 dark:bg-gray-900">
+      <div class="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-8">
+        <a href="{{ url_for('portal.index') }}"
+           class="mr-auto flex min-w-0 items-center gap-3 text-lg font-semibold">
+          <img src="{{ url_for('static', filename='wizarr-logo.png') }}"
+               alt=""
+               width="32"
+               height="32">
+          <span class="truncate">{{ server_name }}</span>
+        </a>
+        <button type="button"
+                id="theme-toggle"
+                aria-label="{{ _('Toggle color theme') }}"
+                class="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800">
+          <svg aria-hidden="true"
+               class="size-5"
+               viewBox="0 0 24 24"
+               fill="none"
+               stroke="currentColor"
+               stroke-width="2">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path fill="currentColor" d="M12 3a9 9 0 0 1 0 18Z"></path>
+          </svg>
+        </button>
+        {% if accounts %}
+          <form action="{{ url_for('portal.logout') }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="portal-button-secondary" type="submit">{{ _("Sign out") }}</button>
+          </form>
+        {% endif %}
+      </div>
+    </header>
+    <main class="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-8 sm:py-10">
+      {% for category, message in get_flashed_messages(with_categories=true, category_filter=['portal-success', 'portal-error']) %}
+        {% if category == "portal-error" %}
+          <p role="alert"
+             class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-900 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-100">{{ message }}</p>
+        {% else %}
+          <p role="status"
+             class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">{{ message }}</p>
+        {% endif %}
+      {% endfor %}
+      {% block content %}
+        <section class="portal-card mx-auto mt-6 max-w-md space-y-5 sm:mt-16 sm:p-8">
+          <div class="grid size-12 place-items-center rounded-xl bg-rose-50 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300">
+            <svg aria-hidden="true"
+                 class="size-6"
+                 fill="none"
+                 stroke="currentColor"
+                 viewBox="0 0 24 24"
+                 stroke-width="1.75">
+              <rect x="2" y="5" width="20" height="14" rx="3"></rect>
+              <path d="m3 7 9 6 9-6"></path>
+            </svg>
+          </div>
+          {% block sign_in %}
+          {% endblock sign_in %}
+        </section>
+      {% endblock content %}
+    </main>
+  </div>
+{% endblock main %}

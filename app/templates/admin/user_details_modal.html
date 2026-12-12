@@ -17,6 +17,20 @@
   </header>
   <div class="min-h-0 overflow-y-auto overscroll-contain px-5 py-4 text-sm text-gray-600 dark:text-gray-300">
     <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">{{ _("Joined") }}: {{ join_date|human_date if join_date else _("Unknown") }}</p>
+    {% set linked = user.identity.accounts if user.identity else [user] %}
+    {% set native = linked|selectattr("server")|selectattr("server.server_type", "in", ["jellyfin", "emby"])|list %}
+    {% if native %}
+      <details id="portal-grants"
+               class="mb-4 rounded-xl border border-gray-200 p-3 dark:border-gray-600">
+        <summary class="cursor-pointer font-semibold">{{ _("Self-service portal") }}</summary>
+        <p class="my-2">{{ _("Verify the address before enabling access. Anyone with this mailbox can change the local password for the enabled account.") }}</p>
+        {% for account in native %}
+          <div hx-get="{{ url_for('admin.portal_grant', user_id=account.id) }}"
+               hx-trigger="toggle once from:#portal-grants"
+               hx-swap="outerHTML">{{ account.server.name }}</div>
+        {% endfor %}
+      </details>
+    {% endif %}
     <div class="grid gap-3 md:grid-cols-2" data-account-cards>
       {% for info in accounts_info %}
         <section class="min-w-0 rounded-xl border border-gray-200 p-4 dark:border-gray-600"
@@ -59,6 +73,12 @@
         {% endwith %}
       </section>
     {% endfor %}
+    {% if user.identity_id and linked|length >= 2 %}
+      <a href="{{ url_for('playback_sync.setup', identity_id=user.identity_id) }}"
+         class="mt-3 inline-flex min-h-11 items-center font-semibold text-rose-700 underline underline-offset-4 dark:text-rose-300">
+        {{ _("Manage playback sync") }}
+      </a>
+    {% endif %}
     {% include "partials/user_server_invites.html" %}
   </div>
   <footer class="flex shrink-0 flex-wrap gap-2 border-t border-gray-200 px-5 py-3 dark:border-gray-700">

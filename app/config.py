@@ -131,6 +131,9 @@ def get_or_create_secret(key, generator_func):
 
 
 class BaseConfig:
+    PLAYBACK_SYNC_WEBHOOK_KEY = os.getenv("PLAYBACK_SYNC_WEBHOOK_KEY", "")
+    PORTAL_EXPIRY_REMINDERS = env_bool("PORTAL_EXPIRY_REMINDERS")
+    PORTAL_SYNC_PAIRS = os.getenv("PORTAL_SYNC_PAIRS", "")
     # Only new invitations take this default. Old/NULL invitations stay local.
     EMBY_ACCOUNT_MODE_DEFAULT = os.getenv("EMBY_ACCOUNT_MODE_DEFAULT", "optional")
     # Flask

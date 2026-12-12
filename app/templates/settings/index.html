@@ -144,6 +144,22 @@
               {{ _("Wizard") }}
             </button>
           </li>
+          <li class="min-w-0">
+            <button class="tab-btn settings-tab"
+                    aria-pressed="false"
+                    hx-get="{{ url_for('playback_sync.index') }}"
+                    hx-target="#tab-body"
+                    hx-swap="innerHTML">
+              <svg class="w-4 h-4"
+                   fill="none"
+                   stroke="currentColor"
+                   viewBox="0 0 24 24"
+                   aria-hidden="true">
+                <path d="M3 10a9 9 0 0 1 15-5l3 3m0-5v5h-5M21 14a9 9 0 0 1-15 5l-3-3m0 5v-5h5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              {{ _("Playback sync") }}
+            </button>
+          </li>
           {% if is_plus_enabled %}
             <li class="min-w-0">
               <button class="tab-btn settings-tab"

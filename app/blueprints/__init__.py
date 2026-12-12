@@ -1,5 +1,6 @@
 from app.activity.api.blueprint import activity_bp
 
+from . import portal_actions  # noqa: F401
 from .admin.routes import admin_bp
 from .admin_accounts.routes import admin_accounts_bp
 from .api.api_routes import api_bp
@@ -15,7 +16,10 @@ from .komga.routes import komga_bp
 from .media_servers.routes import media_servers_bp
 from .native_migration.routes import native_migration_bp
 from .notifications.routes import notify_bp
+from .playback_events import playback_events_bp
+from .playback_sync import playback_sync_bp
 from .plex.routes import plex_bp
+from .portal import portal_bp
 from .public.routes import public_bp
 from .settings.routes import settings_bp
 from .setup.routes import setup_bp
@@ -29,6 +33,7 @@ from .wizard_admin.routes import wizard_admin_bp
 
 all_blueprints = (
     public_bp,
+    portal_bp,
     wizard_bp,
     admin_bp,
     activity_bp,
@@ -36,6 +41,8 @@ all_blueprints = (
     settings_bp,
     connections_bp,
     setup_bp,
+    playback_events_bp,
+    playback_sync_bp,
     plex_bp,
     notify_bp,
     jellyfin_bp,

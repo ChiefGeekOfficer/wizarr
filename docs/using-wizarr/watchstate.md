@@ -2,7 +2,7 @@
 
 WatchState is no longer an active integration in this Wizarr fork. Settings, user actions, invitation options, HTTP routes and the background worker have been removed. New invitations cannot start WatchState matching or synchronization, even if an older installation saved an enabled integration or automatic invitation default.
 
-Use [native watch-history migration](native-migration.md) to preview and copy watched states from Plex to Emby or Jellyfin. Native migration does not need a WatchState API key or identity.
+Use [native playback sync](playback-sync.md) for recurring changes across Plex, Emby and Jellyfin. Use [native watch-history migration](native-migration.md) to preview and copy watched states from Plex to Emby or Jellyfin. Native migration does not need a WatchState API key or identity.
 
 ## Your existing WatchState installation
 

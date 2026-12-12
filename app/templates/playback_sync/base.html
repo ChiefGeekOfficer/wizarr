@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Playback sync") }}{% endblock %}
+{% block main %}
+  <main class="mx-auto max-w-5xl space-y-5 p-4 text-sm text-gray-900 [overflow-wrap:anywhere] sm:p-8 dark:text-white">
+    <nav class="flex flex-wrap gap-4" aria-label="{{ _('Admin navigation') }}">
+      <a class="font-semibold text-rose-700 dark:text-rose-300"
+         href="{{ url_for('admin.dashboard', _anchor='users') }}">← {{ _("Users") }}</a>
+      {% if request.endpoint != "playback_sync.index" %}
+        <a class="font-semibold text-rose-700 dark:text-rose-300"
+           href="{{ url_for('playback_sync.index') }}">{{ _("All playback syncs") }}</a>
+      {% endif %}
+    </nav>
+    {% if error %}<p role="alert" class="rounded-lg bg-rose-100 p-4 text-rose-900">{{ error }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+{% endblock %}

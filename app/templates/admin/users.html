@@ -4,6 +4,7 @@
       <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ _("Users") }}</h1>
       <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">{{ _("Manage access and invitations. Open user details to copy watch history.") }}</p>
     </div>
+    {% include "portal/_requests.html" %}
     <!-- Expiring This Week Section -->
     {# Expired-user history is available below the active list. #}
     {% if expiring_users and expiring_users|length > 0 %}

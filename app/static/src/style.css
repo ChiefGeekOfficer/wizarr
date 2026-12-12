@@ -750,3 +750,56 @@ Make sure disabled buttons don't get the pointer cursor.
 .admin-shell #content:has(#modal:not(.hidden)) {
   z-index: 60;
 }
+
+/* Member portal */
+.portal {
+  @apply text-sm leading-relaxed text-gray-900 dark:text-gray-100;
+  overflow-wrap: anywhere;
+}
+
+.portal :is(button, a, summary, input, select, textarea):focus-visible {
+  @apply outline-2 outline-offset-2 outline-rose-600 dark:outline-rose-300;
+}
+
+.portal-card {
+  @apply min-w-0 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6 dark:border-gray-700 dark:bg-gray-800;
+}
+
+.portal-heading {
+  @apply text-lg font-semibold leading-snug tracking-tight;
+}
+
+.portal-muted {
+  @apply text-gray-600 dark:text-gray-300;
+}
+
+.portal-button,
+.portal-button-secondary {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-4 py-2 text-center font-medium transition-colors disabled:opacity-60;
+}
+
+.portal-button {
+  @apply border-transparent bg-rose-700 text-white hover:bg-rose-800 dark:bg-rose-300 dark:text-gray-950 dark:hover:bg-rose-200;
+}
+
+.portal-button-secondary {
+  @apply border-gray-300 bg-white text-gray-800 hover:bg-gray-100 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 dark:hover:bg-gray-700;
+}
+
+.portal-field {
+  @apply block min-h-11 w-full min-w-0 rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-base text-gray-900 focus:border-rose-600 focus:ring-0 dark:border-gray-600 dark:bg-gray-900 dark:text-white;
+}
+
+.portal-field[type="password"],
+.portal-field[autocomplete="new-password"] {
+  @apply pr-12;
+}
+
+select.portal-field {
+  padding-inline-end: 2.25rem;
+  text-overflow: ellipsis;
+}
+
+.portal-link {
+  @apply font-medium text-rose-700 underline underline-offset-4 hover:no-underline dark:text-rose-300;
+}

@@ -1,0 +1,154 @@
+{% import "playback_sync/_ui.html" as ui %}
+{% set busy = group.status in ("queued", "running") %}
+<div id="playback-status"
+     class="space-y-4"
+     {% if busy or due %}hx-get="{{ url_for('playback_sync.detail', group_id=group.id, page=history.page) }}" hx-trigger="every 4s" hx-swap="outerHTML"{% endif %}>
+  <section class="{{ ui.card }}">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-lg font-semibold">{{ _("Linked accounts") }}</h2>
+      {{ ui.status(group) }}
+    </div>
+    <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {% for uid in group.user_ids %}
+        <p class="rounded-lg bg-gray-100 p-3 font-medium dark:bg-gray-700">{{ ui.account(accounts.get(uid)) }}</p>
+      {% endfor %}
+    </div>
+    <p class="{{ ui.muted }}">
+      {{ _("Watched movies and episodes") }}
+      {% if group.sync_resume %}· {{ _("Resume positions") }}{% endif %}
+      {% if group.sync_unwatched %}· {{ _("Unwatched resets") }}{% endif %}
+    </p>
+    <p role="status" class="font-semibold">{{ group.message }}</p>
+    {% if disabled %}
+      <p class="rounded-lg bg-amber-100 p-3 text-amber-900">{{ _("The scheduler is disabled. Start a background worker to process queued jobs.") }}</p>
+    {% endif %}
+    {% if group.user_paused %}
+      <p>{{ _("This person has paused playback sync in their account portal. They must resume before any changes can be applied.") }}</p>
+    {% endif %}
+    <dl class="flex flex-wrap gap-x-8 gap-y-2">
+      <div>
+        <dt class="{{ ui.muted }}">{{ _("Last successful sync") }}</dt>
+        <dd>
+          {{ ui.timestamp(group.last_success) }}
+        </dd>
+      </div>
+      <div>
+        <dt class="{{ ui.muted }}">{{ _("Automatic checks") }}</dt>
+        <dd>
+          {{ _("Every %(minutes)s minutes", minutes=group.interval_minutes) if group.enabled else _("Off") }}
+        </dd>
+      </div>
+      {% if group.enabled and group.next_run and not group.user_paused %}
+        <div>
+          <dt class="{{ ui.muted }}">{{ _("Next check") }}</dt>
+          <dd>
+            {{ _("Waiting for worker") if due else ui.timestamp(group.next_run) }}
+          </dd>
+        </div>
+      {% endif %}
+    </dl>
+    {% if group.enabled %}
+      <div class="flex flex-wrap gap-2">
+        {% if group.status == "idle" and not group.user_paused and not due %}
+          {{ ui.action(group, "sync", _("Sync now"), style=ui.primary) }}
+        {% endif %}
+        {{ ui.action(group, "pause", _("Stop automatic sync")) }}
+      </div>
+    {% elif group.approved and not busy and not group.user_paused %}
+      {{ ui.action(group, "enable", _("Enable automatic sync"), _("Allow changes on these servers every %(minutes)s minutes. Keep other sync tools paused.", minutes=group.interval_minutes), style=ui.primary) }}
+    {% endif %}
+  </section>
+  {% if group.counts or group.status == "preview" %}
+    <section class="{{ ui.card }}">
+      <h2 class="text-lg font-semibold">{{ _("Proposed changes") if group.status == "preview" else _("Last results") }}</h2>
+      <dl class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        {% for key, label in [("matched", _("Matched")), ("pending", _("Proposed")), ("verified", _("Verified")), ("conflict", _("Conflicts")), ("deferred", _("Deferred")), ("skipped", _("Skipped"))] %}
+          <div class="rounded-lg bg-gray-50 p-3 dark:bg-gray-700">
+            <dt class="{{ ui.muted }}">{{ label }}</dt>
+            <dd class="text-xl font-semibold">
+              {{ group.counts.get(key, 0) }}
+            </dd>
+          </div>
+        {% endfor %}
+      </dl>
+      {% if group.counts.get("conflict") %}
+        <p class="rounded-lg bg-amber-100 p-3 text-amber-900">{{ _("Conflicting items are skipped. Match their playback state manually on each server, then prepare another preview.") }}</p>
+      {% endif %}
+      {% if preview %}
+        <p class="{{ ui.muted }}">{{ _("This list includes a sample of items left unchanged. Items in use can sync after playback stops.") }}</p>
+        <ul id="results"
+            class="max-h-96 divide-y overflow-y-auto dark:divide-gray-600">
+          {% for item in preview %}
+            <li class="space-y-1 py-3">
+              <div class="flex flex-wrap justify-between gap-1">
+                <strong>{{ item.title }}</strong>
+                <span class="{{ ui.muted }}">{{ item.state|capitalize }}</span>
+              </div>
+              {% if item.message %}<p>{{ item.message }}</p>{% endif %}
+              {% for change in item.changes %}<p class="{{ ui.muted }}">{{ change }}</p>{% endfor %}
+            </li>
+          {% endfor %}
+        </ul>
+        {% if review_pages > 1 %}
+          <nav class="flex flex-wrap items-center gap-3"
+               aria-label="{{ _('Preview pages') }}">
+            {% if review_page > 1 %}
+              <a href="{{ url_for('playback_sync.detail', group_id=group.id, review=review_page-1, _anchor='results') }}"
+                 class="{{ ui.secondary }}">{{ _("Previous") }}</a>
+            {% endif %}
+            <span>{{ _("Page %(number)s of %(total)s", number=review_page, total=review_pages) }}</span>
+            {% if review_page < review_pages %}
+              <a href="{{ url_for('playback_sync.detail', group_id=group.id, review=review_page+1, _anchor='results') }}"
+                 class="{{ ui.secondary }}">{{ _("Next") }}</a>
+            {% endif %}
+          </nav>
+        {% endif %}
+      {% endif %}
+      {% if group.status == "preview" and group.signature and not group.user_paused %}
+        {{ ui.action(group, "approve", _("Apply reviewed sync"), _("I reviewed the changes and paused other playback sync tools. Apply all eligible changes across every page."), style=ui.primary) }}
+      {% endif %}
+    </section>
+  {% endif %}
+  {% if not busy and not group.user_paused %}
+    <section class="{{ ui.card }}">
+      <h2 class="text-lg font-semibold">{{ _("Manual preview") }}</h2>
+      <p class="{{ ui.muted }}">{{ _("Read all linked libraries again. A new preview turns off automatic sync until you review, apply and enable it again.") }}</p>
+      {{ ui.action(group, "preview", _("Refresh preview")) }}
+    </section>
+  {% endif %}
+  <section class="{{ ui.card }}">
+    <h2 class="text-lg font-semibold">{{ _("Change history") }}</h2>
+    {% if history.items %}
+      <ol class="divide-y dark:divide-gray-600">
+        {% for item in history.items %}
+          <li class="space-y-1 py-3">
+            <div class="flex flex-wrap justify-between gap-1">
+              <strong>{{ item.title }}</strong>
+              <span>{{ item.status|capitalize }}</span>
+            </div>
+            <p class="{{ ui.muted }}">{{ ui.timestamp(item.created_at) }} · {{ ui.account(accounts.get(item.user_id)) }}</p>
+            <p>{{ ui.state(item.before) }} → {{ ui.state(item.after) }}</p>
+            {% if item.reversible and item.status == "verified" and group.status in ("idle", "error") and not group.user_paused %}
+              <details>
+                <summary class="{{ ui.link }} cursor-pointer">{{ _("Undo change") }}</summary>
+                {{ ui.action(group, "rollback", _("Queue undo"), _("Stop automatic sync and restore the previous state only if the item still matches this change."), item.id) }}
+              </details>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ol>
+      {% if history.has_prev %}<a class="{{ ui.secondary }}"
+   href="{{ url_for('playback_sync.detail', group_id=group.id, page=history.prev_num) }}">{{ _("Newer") }}</a>{% endif %}
+      {% if history.has_next %}<a class="{{ ui.secondary }}"
+   href="{{ url_for('playback_sync.detail', group_id=group.id, page=history.next_num) }}">{{ _("Older") }}</a>{% endif %}
+    {% else %}
+      <p class="{{ ui.muted }}">{{ _("No playback changes recorded yet.") }}</p>
+    {% endif %}
+  </section>
+  {% if not busy %}
+    <details class="{{ ui.card }}">
+      <summary class="cursor-pointer font-semibold">{{ _("Remove sync group") }}</summary>
+      {{ ui.action(group, "remove", _("Remove group"), _("Delete this sync configuration, baseline and change history. Keep linked accounts and their playback state on the servers.")) }}
+    </details>
+  {% endif %}
+</div>
