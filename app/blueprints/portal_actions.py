@@ -43,7 +43,7 @@ def portal_grant(user_id):
         "portal/_grant.html",
         account=user,
         binding=auth.user_binding(user),
-        enabled=auth.portal_granted(user),
+        portal_auth=auth,
         eligible=auth.portal_eligible(user),
         ready=auth.portal_available(),
     )

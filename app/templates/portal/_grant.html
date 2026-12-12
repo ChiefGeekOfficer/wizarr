@@ -1,7 +1,12 @@
+{% set grant_state = portal_auth.portal_grant_state(account) %}
+{% set enabled = grant_state == "approved" %}
 <div class="ud-grant" aria-live="polite">
   <div class="ud-person">
     <strong>{{ account.server.name or account.server.server_type|capitalize }} · {{ account.username }}</strong>
     <p>{{ account.email or _("No email") }}</p>
+    {% if grant_state == "stale" %}
+      <p class="ud-warning">{{ _("Account or server details changed. Verify the account and email before turning access back on.") }}</p>
+    {% endif %}
     {% if not ready %}<p class="ud-warning">{{ _("Configure invitation email with an HTTPS public URL to allow sign-in.") }}</p>{% endif %}
     {% if not eligible %}<p class="ud-warning">{{ _("Requires an active local non-admin account with a valid email.") }}</p>{% endif %}
   </div>

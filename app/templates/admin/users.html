@@ -286,7 +286,40 @@
         }
     }
 
+    function finishUserEdit(form, detail) {
+        const output = form.querySelector('output');
+        const error = form.querySelector('#user-email-error');
+        const xhr = detail.xhr;
+        if (xhr?.getResponseHeader('HX-Retarget') === '#user-email-error') return;
+        if (error) error.textContent = '';
+        const saved = detail.successful && xhr?.getResponseHeader('HX-Trigger') === 'refreshUserTable';
+        output.classList.toggle('ud-warning', !saved);
+        if (!saved) {
+            output.textContent = xhr?.getResponseHeader('Content-Type')?.startsWith('text/plain') && xhr.responseText || form.dataset.failed;
+            return;
+        }
+        form.removeAttribute('data-unsaved');
+        const contact = form.closest('.user-details-dialog').querySelector('[data-contact=editable]');
+        if (contact && form.elements.email) {
+            contact.textContent = form.elements.email.value.trim() || contact.dataset.empty;
+        }
+        const toggle = form.querySelector('[role=switch]');
+        if (toggle) {
+            toggle.setAttribute('aria-checked', form.elements.enabled.value);
+            form.elements.enabled.value = form.elements.enabled.value === 'true' ? 'false' : 'true';
+        }
+        output.textContent = form.dataset.saved;
+    }
+
+    function canLeaveUserDialog() {
+        const dialog = document.querySelector('#modal-user .user-details-dialog');
+        if (!dialog) return true;
+        if (dialog.querySelector('form.ud-edit-form.htmx-request')) return false;
+        return !dialog.querySelector('[data-unsaved]') || confirm(dialog.dataset.discard);
+    }
+
     function closeModal() {
+        if (!canLeaveUserDialog()) return;
         const modalElement = document.getElementById('modal');
         const modalUserElement = document.getElementById('modal-user');
 
@@ -298,7 +331,11 @@
             // Clear all content and event listeners
             modalUserElement.innerHTML = '';
         }
-        window.userDetailsTrigger?.focus({preventScroll: true});
+        const trigger = window.userDetailsTrigger;
+        if (trigger?.isConnected) trigger.focus({preventScroll: true});
+        else if (window.userDetailsId) document.querySelector(`.user-card[data-user-id="${window.userDetailsId}"] [hx-target="#modal-user"][hx-get$="/details"]`)?.focus({preventScroll: true});
+        window.userDetailsTrigger = null;
+        window.userDetailsId = null;
     }
 
     // Show the selection style on the selected user cards
@@ -364,8 +401,11 @@
                 if (modalElement) modalElement.classList.remove('hidden');
                 const details = event.detail.target.querySelector('.user-details-dialog');
                 if (details) {
-                    window.userDetailsTrigger = event.detail.requestConfig?.elt;
-                    details.querySelector('button')?.focus({preventScroll: true});
+                    const trigger = event.detail.requestConfig?.elt;
+                    const switching = trigger?.closest('.ud-nav');
+                    if (!switching) window.userDetailsTrigger = trigger;
+                    window.userDetailsId = details.dataset.userId;
+                    details.querySelector(switching ? '.ud-nav [aria-pressed=true]' : 'button')?.focus({preventScroll: true});
                 }
             }
             // A new table has no selected cards, so update the action bar

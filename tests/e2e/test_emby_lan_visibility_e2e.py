@@ -192,7 +192,10 @@ def fake_emby(monkeypatch):
 def open_existing_user(page, user_id):
     page.get_by_role("button", name="Users", exact=True).click()
     page.locator(f'.user-card[data-user-id="{user_id}"]').get_by_title(
-        "Edit user", exact=True
+        "View details", exact=True
+    ).click()
+    page.get_by_role("dialog").get_by_role(
+        "button", name="Edit user", exact=True
     ).click()
     panel = page.locator(f"#emby-lan-visibility-{user_id}")
     expect(

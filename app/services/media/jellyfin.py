@@ -541,7 +541,11 @@ class JellyfinClient(RestApiMixin):
                     server_id=self.server_id,
                 )
                 db.session.add(user)
-            user.token = profile["Id"]
+                user.token = profile["Id"]
+            elif user.token != profile["Id"]:
+                from app.services.portal_auth import refresh_media_uuid
+
+                refresh_media_uuid(user, profile["Id"])
             bind_remote_id(user, key, platform, check_duplicates=False)
             self._sync_user_permissions(user, profile, library_names_by_id)
 

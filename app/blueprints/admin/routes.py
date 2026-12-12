@@ -878,11 +878,7 @@ def users_table():
 @admin_bp.route("/user/<int:db_id>", methods=["GET", "POST"])
 @login_required
 def user_detail(db_id: int):
-    """
-    • GET  → return the enhanced per-server expiry edit modal
-    • POST → update per-server expiry then return the entire card grid
-    """
-
+    """Edit a person in the shared account dialog or save a single field."""
     user = db.get_or_404(User, db_id)
 
     if request.method == "POST":
@@ -924,20 +920,15 @@ def user_detail(db_id: int):
 
         db.session.commit()
 
-        # Close the modal and refresh the user table to preserve filters/sorting
         response = Response("")
-        response.headers["HX-Trigger"] = "closeModal, refreshUserTable"
+        response.headers["HX-Trigger"] = (
+            "refreshUserTable"
+            if request.form.get("inline") == "1"
+            else "closeModal, refreshUserTable"
+        )
         return response
 
-    # ── GET → serve the enhanced modal with server information ────────
-    # Get related accounts if this user is linked via Identity (multi-server setup)
-    related_users = []
-    if user.identity_id:
-        # Get all users that share the same identity (same person across servers)
-        related_users = User.query.filter_by(identity_id=user.identity_id).all()
-    else:
-        # Single user, no identity linking
-        related_users = [user]
+    related_users = list(user.identity.accounts) if user.identity else [user]
 
     # Pre-load libraries for each user to avoid client-side fetching
     user_libraries_map = {}
@@ -960,7 +951,9 @@ def user_detail(db_id: int):
             }
 
     return render_template(
-        "admin/user_modal.html",
+        "admin/user_details_modal.html",
+        editing=True,
+        join_date=user.identity.created_at if user.identity else None,
         user=user,
         related_users=related_users,
         user_libraries_map=user_libraries_map,
@@ -1023,138 +1016,116 @@ def user_libraries(db_id: int):
 @admin_bp.route("/user/<int:db_id>/permissions", methods=["POST"])
 @login_required
 def update_user_permissions(db_id: int):
-    """Update user permissions (downloads, live_tv, camera_upload)."""
-    from app.services.media.service import get_client_for_media_server
-
+    """Save only permissions supported by this server's adapter."""
     user = db.get_or_404(User, db_id)
-
-    if not user.server:
-        return Response("User has no associated server", status=400)
-
-    # Get permission type and value from form
-    permission_type = request.form.get("permission_type")
-    enabled = request.form.get("enabled") == "true"
-
-    if permission_type not in (
-        "allow_downloads",
-        "allow_live_tv",
-        "allow_camera_upload",
+    permission = request.form.get("permission_type")
+    value = request.form.get("enabled")
+    supported = {
+        "allow_downloads": {"plex", "emby", "jellyfin", "audiobookshelf"},
+        "allow_live_tv": {"plex", "emby", "jellyfin"},
+        "allow_camera_upload": {"plex"},
+    }
+    if (
+        not user.server
+        or user.server.server_type not in supported.get(permission, ())
+        or value not in ("true", "false")
     ):
-        return Response("Invalid permission type", status=400)
+        return Response(_("Invalid permission or value."), 400, mimetype="text/plain")
 
-    try:
-        # Update database
-        setattr(user, permission_type, enabled)
-        db.session.commit()
-
-        # Update media server via API (with graceful error handling)
-        try:
-            client = get_client_for_media_server(user.server)  # type: ignore
-
-            # Use the generic interface - all clients support this now
-            user_identifier = (
-                user.email if user.server.server_type == "plex" else user.token
-            )
-            permissions = {
-                "allow_downloads": user.allow_downloads or False,
-                "allow_live_tv": user.allow_live_tv or False,
-                "allow_camera_upload": user.allow_camera_upload or False,
-            }
-
-            success = client.update_user_permissions(user_identifier, permissions)
-            if not success:
-                logging.warning(
-                    f"Media server {user.server.server_type} does not support permission updates or update failed"
-                )
-        except Exception as api_exc:
-            # Log but don't fail - database update is more important
-            logging.warning(
-                f"Could not update permissions on media server for user {user.username}: {api_exc}"
-            )
-
-        logging.info(
-            f"Updated {permission_type} to {enabled} for user {user.username} (ID: {db_id})"
-        )
-
-        response = Response("", status=200)
-        response.headers["HX-Trigger"] = "refreshUserTable"
-        return response
-
-    except Exception as exc:
-        logging.error(f"Failed to update user permissions: {exc}")
-        db.session.rollback()
-        return Response(f"Failed to update permissions: {exc!s}", status=500)
+    permissions = {key: bool(getattr(user, key)) for key in supported}
+    permissions[permission] = value == "true"
+    return _save_server_access(
+        user,
+        lambda client, identifier: client.update_user_permissions(
+            identifier, permissions
+        ),
+        lambda: setattr(user, permission, permissions[permission]),
+    )
 
 
 @admin_bp.route("/user/<int:db_id>/libraries", methods=["POST"])
 @login_required
 def update_user_libraries(db_id: int):
-    """Update user's accessible libraries."""
+    """Only an explicit 'all' may expand access to every library."""
+    user = db.get_or_404(User, db_id)
+    if not user.server:
+        return Response(_("No server linked."), 400, mimetype="text/plain")
+
+    mode = request.form.get("access_mode", "selected")
+    names = None
+    if mode == "selected":
+        try:
+            ids = {int(value) for value in request.form.getlist("library_ids[]")}
+        except ValueError:
+            ids = set()
+        if not ids or any(not 0 < value < 2**63 for value in ids):
+            return Response(
+                _("Choose at least one library."), 400, mimetype="text/plain"
+            )
+
+        # Adapters look up libraries by name. Reject duplicate names, including
+        # disabled matches, because a single checkbox would grant both.
+        libraries = Library.query.filter_by(server_id=user.server_id).all()
+        names = sorted(lib.name for lib in libraries if lib.id in ids and lib.enabled)
+        if len(names) != len(ids) or any(
+            lib.name in names and lib.id not in ids for lib in libraries
+        ):
+            return Response(
+                _(
+                    "Library selection is invalid or ambiguous. Refresh libraries and try again."
+                ),
+                400,
+                mimetype="text/plain",
+            )
+    elif mode != "all":
+        return Response(_("Invalid library access mode."), 400, mimetype="text/plain")
+
+    return _save_server_access(
+        user,
+        lambda client, identifier: client.update_user_libraries(identifier, names),
+        lambda: user.set_accessible_libraries(names),
+    )
+
+
+def _save_server_access(user, update_remote, update_local):
+    """Publish to the server first so a rejected change never enters the cache."""
     from app.services.media.service import get_client_for_media_server
 
-    user = db.get_or_404(User, db_id)
-
-    if not user.server:
-        return Response("User has no associated server", status=400)
-
+    identifier = user.email if user.server.server_type == "plex" else user.token
+    if not identifier:
+        return Response(
+            _("Refresh the server account before editing access."),
+            400,
+            mimetype="text/plain",
+        )
     try:
-        # Get selected library IDs from form
-        library_ids = request.form.getlist("library_ids[]")
-        logging.info(f"Received library_ids from form: {library_ids}")
-
-        # Convert string IDs to integers
-        try:
-            library_ids = [int(lid) for lid in library_ids if lid]
-        except (ValueError, TypeError):
-            library_ids = []
-
-        logging.info(f"Converted to integers: {library_ids}")
-
-        # If no libraries selected, it means "all libraries" (None)
-        if not library_ids:
-            user.set_accessible_libraries(None)
-            library_names = None
-        else:
-            # Convert IDs to library names
-            libraries = Library.query.filter(Library.id.in_(library_ids)).all()
-            library_names = [lib.name for lib in libraries]
-            logging.info(f"Converted to library names: {library_names}")
-            user.set_accessible_libraries(library_names)
-
-        db.session.commit()
-
-        # Update media server via API (with graceful error handling)
-        try:
-            client = get_client_for_media_server(user.server)  # type: ignore
-
-            # Use the generic interface - all clients support this now
-            user_identifier = (
-                user.email if user.server.server_type == "plex" else user.token
-            )
-
-            success = client.update_user_libraries(user_identifier, library_names)
-            if not success:
-                logging.warning(
-                    f"Media server {user.server.server_type} does not support library updates or update failed"
-                )
-        except Exception as api_exc:
-            # Log but don't fail - database update is more important
-            logging.warning(
-                f"Could not update library access on media server for user {user.username}: {api_exc}"
-            )
-
-        logging.info(
-            f"Updated library access for user {user.username} (ID: {db_id}): {library_names or 'all libraries'}"
+        saved = update_remote(get_client_for_media_server(user.server), identifier)
+    except Exception:
+        logging.warning("Could not confirm server access update for user %s", user.id)
+        saved = False
+    if not saved:
+        db.session.rollback()
+        return Response(
+            _(
+                "The media server did not confirm this change. Check the server and try again."
+            ),
+            502,
+            mimetype="text/plain",
         )
 
-        response = Response("", status=200)
-        response.headers["HX-Trigger"] = "refreshUserTable"
-        return response
-
-    except Exception as exc:
-        logging.error(f"Failed to update library access: {exc}")
+    try:
+        update_local()
+        db.session.commit()
+    except Exception:
         db.session.rollback()
-        return Response(f"Failed to update library access: {exc!s}", status=500)
+        return Response(
+            _(
+                "The server updated access, but Wizarr could not save it. Refresh server users."
+            ),
+            500,
+            mimetype="text/plain",
+        )
+    return Response("", headers={"HX-Trigger": "refreshUserTable"})
 
 
 @admin_bp.post("/invite/scan-libraries")
@@ -1507,6 +1478,7 @@ def user_details_modal(db_id: int):
         "admin/user_details_modal.html",
         user=details.user,
         join_date=details.join_date,
+        editing=False,
         accounts_info=details.accounts_info,
         portal_auth=portal_auth,
         source_invites=user_server_invites.history(details.user),

@@ -90,6 +90,7 @@
   @media (max-width: 640px) {
     header, .ud-body, footer { padding: 12px; gap: 8px; }
     .ud-joined { display: none; }
+    .ud-joined + button { margin-left: auto; }
     section { padding: 12px; }
     dl > div { grid-template-columns: 1fr; }
     .ud-expiry { margin-left: 0; }
@@ -111,3 +112,56 @@
   --ud-ok-bg: #104439;
   --ud-warn: #ffc387;
 }
+
+.user-details-dialog {
+  &:has(.ud-editor) { max-width: 680px; }
+  .ud-nav, .ud-accounts, .ud-fields, .ud-permission, .ud-libraries label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ud-nav { flex: none; padding: 0 20px; border-bottom: 1px solid var(--ud-line); }
+  .ud-nav button, .ud-accounts button {
+    display: flex; align-items: center; gap: 8px;
+    color: var(--ud-muted); font-weight: 600; padding: 8px 12px;
+  }
+  .ud-nav button { border-bottom: 3px solid transparent; border-radius: 0; }
+  .ud-nav [aria-pressed=true] { color: var(--ud-accent); border-color: currentColor; }
+  .ud-nav button:hover, .ud-accounts button:hover { background: var(--ud-bg); }
+  .ud-accounts { flex-wrap: wrap; align-items: stretch; }
+  .ud-accounts button { flex: 1 1 140px; text-align: start; background: var(--ud-card); border: 1px solid var(--ud-line); }
+  .ud-accounts small { display: block; font-weight: 400; }
+  .ud-accounts [aria-pressed=true] { border-color: var(--ud-accent); background: var(--ud-soft); color: var(--ud-accent); }
+  .ud-editor, .ud-account-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .ud-editor [id^=emby-lan-visibility][hx-get] { padding: 14px; color: var(--ud-muted); }
+  .ud-editor [id^=emby-lan-visibility] { background: var(--ud-card); border-radius: 14px; margin: 0; }
+  .ud-editor .ud-subhead, .ud-expiry-form { border-top: 1px solid var(--ud-line); margin-top: 12px; padding-top: 12px; }
+  .ud-edit-form:not(.ud-permission) { display: grid; gap: 8px; margin-top: 10px; }
+  .ud-edit-form :is(input[type=email],input[type=datetime-local],textarea) {
+    font-size: 14px; min-width: 0; width: 100%; background: var(--ud-bg); color: var(--ud-ink);
+    border: 1px solid var(--ud-line); border-radius: 9px; padding: 10px;
+  }
+  .ud-edit-form textarea { resize: vertical; }
+  .ud-fields { flex-wrap: wrap; }
+  .ud-fields input { flex: 1 1 180px; }
+  .ud-edit-form button:not([role=switch]) {
+    padding: 8px 14px; background: #c4103c; color: white; font-weight: 600; justify-self: start;
+  }
+  .ud-edit-form button:not([role=switch]):hover { background: #a10b31; }
+  .ud-edit-form.htmx-request { opacity: .7; pointer-events: none; }
+  .ud-edit-form output { font-size: 13px; color: var(--ud-ok); }
+  .ud-edit-form .ud-warning { color: var(--ud-warn); }
+  .ud-edit-form :is(output,p):empty { display: none; }
+  .ud-permission { position: relative; flex-wrap: wrap; gap: 0; }
+  .ud-permission button { width: 100%; display: flex; align-items: center; justify-content: space-between; }
+  .ud-permission output:not(.ud-warning) { position: absolute; right: 52px; pointer-events: none; }
+  .ud-library-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); background: var(--ud-bg); border-radius: 10px; padding: 6px 12px; }
+  .ud-libraries label { min-height: 38px; cursor: pointer; }
+  .ud-libraries input { color: var(--ud-accent); }
+  @media (max-width: 480px) {
+    .ud-nav { padding: 0 8px; }
+    .ud-nav button { padding: 6px; font-size: 13px; }
+    .ud-fields button { width: 100%; }
+  }
+}
+.user-details-dialog .ud-account-editor[hidden] { display: none; }

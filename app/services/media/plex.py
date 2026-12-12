@@ -245,6 +245,24 @@ class PlexInvitationError(Exception):
         super().__init__(message)
 
 
+def _preserved_share_settings(share: dict) -> dict:
+    """Never send reset values for restrictions absent from a share response."""
+    settings = share.get("settings") or {}
+    preserved = {}
+    for key in (
+        "filterMovies",
+        "filterMusic",
+        "filterPhotos",
+        "filterTelevision",
+        "filterAll",
+        "allowSubtitleAdmin",
+        "allowTuners",
+    ):
+        if key in settings or key in share:
+            preserved[key] = settings.get(key, share.get(key))
+    return preserved
+
+
 @register_media_client("plex")
 class PlexClient(MediaClient):
     """Wrapper that connects to Plex using admin credentials."""
@@ -1082,13 +1100,7 @@ class PlexClient(MediaClient):
                 "allowSync": _permissions.get("allow_downloads", False),
                 "allowChannels": _permissions.get("allow_live_tv", False),
                 "allowCameraUpload": _permissions.get("allow_camera_upload", False),
-                "filterMovies": "",
-                "filterMusic": "",
-                "filterPhotos": None,
-                "filterTelevision": "",
-                "filterAll": None,
-                "allowSubtitleAdmin": False,
-                "allowTuners": 0,
+                **_preserved_share_settings(share),
             }
 
             # Call the custom API method
@@ -1182,13 +1194,7 @@ class PlexClient(MediaClient):
                 "allowSync": current_perms["allow_downloads"],
                 "allowChannels": current_perms["allow_live_tv"],
                 "allowCameraUpload": current_perms["allow_camera_upload"],
-                "filterMovies": "",
-                "filterMusic": "",
-                "filterPhotos": None,
-                "filterTelevision": "",
-                "filterAll": None,
-                "allowSubtitleAdmin": False,
-                "allowTuners": 0,
+                **_preserved_share_settings(share),
             }
 
             # Call the custom API method

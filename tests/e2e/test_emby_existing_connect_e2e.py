@@ -415,9 +415,8 @@ def test_existing_account_signup_return_links_once_and_keeps_account(existing_se
     assert_account_preserved(setup, remote, original)
 
 
-@pytest.mark.parametrize("entry", ["Edit user", "View details"])
 def test_existing_user_dialog_hands_control_to_setup_dialog(
-    existing_setup, monkeypatch, entry
+    existing_setup, monkeypatch
 ):
     page, _url, _setup, remote, original = existing_setup
     monkeypatch.setattr(
@@ -432,7 +431,7 @@ def test_existing_user_dialog_hands_control_to_setup_dialog(
     )
     page.get_by_role("button", name="Users", exact=True).click()
     card = page.locator(f'.user-card[data-user-id="{original["id"]}"]')
-    card.get_by_title(entry, exact=True).click()
+    card.get_by_title("View details", exact=True).click()
     editor = page.locator("#modal")
     expect(editor).to_be_visible()
     editor.get_by_role("button", name="Set up Emby Connect", exact=True).click()

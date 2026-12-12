@@ -34,7 +34,7 @@ is saved. Accounts created directly in Emby also keep Emby's own defaults.
 
 ## Existing and manually created users
 
-For an existing user, open **Users → Edit user**, select the Emby account's tab,
+For an existing user, open **Users → Manage → Edit user**, select the Emby account,
 and use **LAN login-screen visibility → Save LAN visibility**. For an account
 created directly in Emby, sync Users first so Wizarr knows its exact server/user
 ID. Only the selected Emby account is changed, including on linked-account cards.

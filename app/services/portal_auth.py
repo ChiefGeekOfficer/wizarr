@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import re
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -135,9 +136,44 @@ def user_binding(user: User) -> str:
     )
 
 
-def portal_granted(user: User) -> bool:
+def refresh_media_uuid(user: User, token: str) -> None:
+    """Keep a matching approval when the same media UUID changes spelling.
+
+    Emby Connect requires the current server spelling. Compare the previous
+    binding before any other edits and never create or restore a revoked row.
+    """
+
+    def compact(value: str) -> str:
+        return value.lower().replace("-", "")
+
+    current = user.remote_user_id
+    if (
+        current
+        and re.fullmatch(r"[0-9a-f]{32}", current)
+        and compact(user.token) == current == compact(token)
+        and user.server.server_type in {"emby", "jellyfin"}
+    ):
+        previous = user_binding(user)
+        user.token = token
+        PortalGrant.query.filter_by(user_id=user.id, binding=previous).update(
+            {"binding": user_binding(user)}, synchronize_session="evaluate"
+        )
+    else:
+        user.token = token
+
+
+def portal_grant_state(user: User) -> str:
+    """Distinguish a changed account from one the administrator turned off."""
     grant = db.session.get(PortalGrant, user.id)
-    return bool(grant and user.server and grant.binding == user_binding(user))
+    if not grant:
+        return "off"
+    if not user.server or grant.binding != user_binding(user):
+        return "stale"
+    return "approved"
+
+
+def portal_granted(user: User) -> bool:
+    return portal_grant_state(user) == "approved"
 
 
 def grant_portal(accounts: list[User], enabled: bool) -> None:

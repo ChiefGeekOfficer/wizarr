@@ -214,7 +214,7 @@ def test_editor_only_offers_visibility_for_emby(admin_client, existing_emby, ses
     user, _state, fake, _factory = existing_emby
     response = admin_client.get(f"/user/{user.id}")
     assert endpoint(user) in response.text
-    assert 'hx-trigger="revealed"' in response.text
+    assert 'hx-trigger="intersect once"' in response.text
     fake.get.assert_not_called()  # Lazy current state lookup is separate.
     user.server.server_type = "plex"
     session.commit()
