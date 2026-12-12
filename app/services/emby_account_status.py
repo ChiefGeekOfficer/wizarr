@@ -11,7 +11,11 @@ from urllib.parse import quote
 
 from app.extensions import db
 from app.models import EmbyConnectOnboarding, EmbyConnectSetup, MediaServer, User
-from app.services.emby_connect import ConnectAPIError, connect_request
+from app.services.emby_connect import (
+    ConnectAPIError,
+    connect_request,
+    remote_link_state,
+)
 from app.services.media.emby import EmbyClient
 
 
@@ -83,22 +87,9 @@ def check_user(user):
             return _unavailable("account_changed")
         if not isinstance(raw, dict) or raw.get("Id") != remote_id:
             return _unavailable()
-        name, kind, connect_id = (
-            raw.get("ConnectUserName"),
-            raw.get("ConnectLinkType"),
-            raw.get("ConnectUserId"),
-        )
-        if any(
-            value is not None and not isinstance(value, str)
-            for value in (name, kind, connect_id)
-        ):
-            return _unavailable()
-        if name and (
-            not name.strip() or len(name) > 255 or any(ord(c) < 32 for c in name)
-        ):
-            return _unavailable()
-        policy = raw.get("Policy")
-        if isinstance(policy, dict) and policy.get("IsDisabled") is True:
+        state = remote_link_state(raw)
+        name = raw.get("ConnectUserName")
+        if state == "disabled":
             return _result(
                 "review",
                 "Emby account disabled",
@@ -133,20 +124,20 @@ def check_user(user):
                 "Original invitation still in progress",
                 "Finish the original invitation or review its unfinished setup before creating another link. Separate setup paths must not compete for this account.",
             )
-        if not (name or kind or connect_id):
+        if state == "unlinked":
             return _result(
                 "unlinked",
                 "Connect not linked",
                 "Emby reports no Connect link for this account. You can send its owner a setup link.",
             )
-        if not name or kind != "LinkedUser":
+        if state == "review":
             return _result(
                 "review",
                 "Connect link needs review",
                 "Emby reports existing Connect information that cannot be verified here. Review it in Emby; a new setup link will not be issued.",
             )
         matching = [row for row in journals if row.connect_name == name]
-        proven = [
+        proven = {
             row
             for row in matching
             if row.state == "complete"
@@ -157,8 +148,12 @@ def check_user(user):
                     and row.link_is_new_user_invitation is False
                 )
             )
+        }
+        # The original response stays pending in the journal after PIN proof.
+        # Only unresolved attempts can supersede a completed verification.
+        pending = [
+            row for row in matching if row.link_is_pending is True and row not in proven
         ]
-        pending = [row for row in matching if row.link_is_pending is True]
 
         def evidence_time(row):
             return max(

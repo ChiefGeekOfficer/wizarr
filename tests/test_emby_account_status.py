@@ -106,6 +106,23 @@ def test_verified_requires_same_live_link_and_saved_proof(account, session, mode
     assert status.check_user(user)["state"] == "verified"
 
 
+@pytest.mark.parametrize("model", [EmbyConnectSetup, EmbyConnectOnboarding])
+def test_completed_pin_proof_resolves_its_own_pending_response(account, session, model):
+    user, raw, _ = account
+    raw.update(ConnectUserName="family-connect", ConnectLinkType="LinkedUser")
+    evidence(
+        session,
+        user,
+        model,
+        link_is_pending=True,
+        connect_verified_at=datetime.now(UTC),
+    )
+    result = status.check_user(user)
+    assert result["state"] == "verified"
+    assert result["verified_at"] is not None
+    assert not result["can_verify"]
+
+
 def test_pending_is_saved_evidence_not_guessed_from_link_metadata(account, session):
     user, raw, _ = account
     raw.update(ConnectUserName="family-connect", ConnectLinkType="LinkedUser")

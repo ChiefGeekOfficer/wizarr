@@ -180,8 +180,38 @@ def _raw_user(client, attempt):
     return data
 
 
+def remote_link_state(raw):
+    """Classify the same live Emby fields at issuance and at recipient setup."""
+    name = raw.get("ConnectUserName")
+    kind = raw.get("ConnectLinkType")
+    connect_id = raw.get("ConnectUserId")
+    policy = raw.get("Policy", {})
+    if (
+        not isinstance(policy, dict)
+        or type(policy.get("IsDisabled", False)) is not bool
+        or any(
+            value is not None and not isinstance(value, str)
+            for value in (name, kind, connect_id)
+        )
+        or (
+            name
+            and (not name.strip() or len(name) > 255 or any(ord(c) < 32 for c in name))
+        )
+    ):
+        raise ConnectAPIError(code="invalid_response")
+    if policy.get("IsDisabled"):
+        return "disabled"
+    if not (name or kind or connect_id):
+        return "unlinked"
+    if not name or kind != "LinkedUser":
+        return "review"
+    return "linked"
+
+
 def _has_link(user):
-    return bool(user.get("ConnectUserName") or user.get("ConnectLinkType"))
+    return any(
+        user.get(key) for key in ("ConnectUserName", "ConnectLinkType", "ConnectUserId")
+    )
 
 
 def _finish(invitation, attempt, *, state="complete"):
@@ -226,7 +256,11 @@ def _link(client, invitation, attempt):
     if attempt.connect_pin_secret:
         return _check_pin_proof(client, invitation, attempt)
     user = _raw_user(client, attempt)
-    if _has_link(user):
+    state = remote_link_state(user)
+    if state in ("disabled", "review"):
+        _save(attempt, "support")
+        return None
+    if state == "linked":
         # Never POST over any established link, even if its name looks familiar.
         # A lost response needs explicit PIN proof of this exact account.
         if attempt.connect_name:
@@ -518,7 +552,7 @@ def advance(invitation, attempt, *, password="", action="", connect_email=""):
                 and action in ("finish", "resume")
                 and attempt.state in ("pending", "unverified")
                 and not attempt.connect_pin_secret
-                and _has_link(_raw_user(client, attempt))
+                and remote_link_state(_raw_user(client, attempt)) == "linked"
             ):
                 from app.services.emby_connect_pin import create_pin
 

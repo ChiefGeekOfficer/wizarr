@@ -47,6 +47,15 @@ def pair(source, target):
         raise ValueError("Choose a Plex source and an Emby or Jellyfin target.")
     if source.is_disabled or target.is_disabled:
         raise ValueError("Enable both server accounts before preparing a migration.")
+    # For both destinations the token column is the local server's user ID.
+    # A stale binding must never direct writes to a different account.
+    platform = target.server.server_type
+    if target.remote_user_id and canonical_remote_id(
+        target.token, platform
+    ) != canonical_remote_id(target.remote_user_id, platform):
+        raise ValueError(
+            "The destination account ID changed. Refresh and review its binding."
+        )
     if (
         not source.identity_id
         or source.identity_id != target.identity_id
@@ -275,7 +284,8 @@ def _own(job, token):
     db.session.expire_all()
     current = db.session.get(NativeMigrationJob, job.id)
     if (
-        current.lease != token
+        current is None
+        or current.lease != token
         or not current.lease_until
         or current.lease_until <= utcnow()
     ):
@@ -410,6 +420,8 @@ def process_job(job_id):
     if not changed:
         return
     job = db.session.get(NativeMigrationJob, job_id)
+    if job is None:
+        return  # Removing either account also removes this job.
     stage = "Checking saved account links"
     try:
         _own(job, token)
@@ -427,6 +439,8 @@ def process_job(job_id):
                     "A server or account ID changed. No further updates will be sent."
                 )
             if job.state == "preparing":
+                if src is None:
+                    raise ValueError("The preview requires a verified Plex account.")
                 stage = "Reading the Plex library"
                 source_items = src.snapshot()
                 stage = "Reading the destination library"
@@ -603,9 +617,15 @@ def process_pending(app):
             ids = [
                 row.id
                 for row in NativeMigrationJob.query.filter(
-                    NativeMigrationJob.state.in_((*ACTIVE, "rechecking"))
+                    NativeMigrationJob.state.in_((*ACTIVE, "rechecking")),
+                    or_(
+                        NativeMigrationJob.lease_until.is_(None),
+                        NativeMigrationJob.lease_until < utcnow(),
+                    ),
                 )
-                .order_by(NativeMigrationJob.id)
+                # Each completed batch advances updated_at. Give other targets
+                # a turn before processing another batch of a large library.
+                .order_by(NativeMigrationJob.updated_at, NativeMigrationJob.id)
                 .limit(2)
                 .all()
             ]

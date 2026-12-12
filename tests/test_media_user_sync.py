@@ -19,6 +19,7 @@ from app.models import ApiKey, Library, MediaServer, User
 from app.services.media import service
 from app.services.media.audiobookshelf import AudiobookshelfClient
 from app.services.media.drop import DropClient
+from app.services.media.emby import EmbyClient
 from app.services.media.jellyfin import JellyfinClient
 from app.services.media.kavita import KavitaClient
 from app.services.media.komga import KomgaClient
@@ -150,6 +151,42 @@ def test_jellyfin_sync_query_count_does_not_grow_with_users(session):
     assert {u.token for u in users} == {f"jf-{i}" for i in range(40)}
     for user in users:
         assert user.get_accessible_libraries() == ["Lib a", "Lib b"]
+
+
+@pytest.mark.parametrize("cls", [JellyfinClient, EmbyClient])
+def test_media_sync_preserves_account_when_uuid_format_changes(session, cls):
+    server = _server(session, cls._server_type)
+    token = "AA112233-4455-6677-8899-AABBCCDDEEFF"
+    _seed_users(session, server, [token])
+    original = User.query.one()
+    original.notes = "Retain local notes and invitation history"
+    session.commit()
+    client = _client(cls, server)
+    canonical = token.lower().replace("-", "")
+    client.get = lambda *_a, **_kw: _Resp([{"Id": canonical, "Name": "Renamed"}])
+    (user,) = client.list_users()
+    assert user is original
+    assert user.remote_user_id == canonical
+    assert user.username == "Renamed"
+    assert user.notes == "Retain local notes and invitation history"
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        [{"Id": ""}],
+        [{"Id": None}],
+        [{"Id": "one"}, {"Id": "one"}],
+        [{"Id": "a" * 32}, {"Id": "A" * 32}],
+    ],
+)
+def test_invalid_media_snapshot_cannot_prune_known_accounts(session, remote):
+    server = _server(session, "emby")
+    _seed_users(session, server, ["one", "two"])
+    client = _client(EmbyClient, server)
+    client.get = lambda *_a, **_kw: _Resp(remote)
+    assert {user.token for user in client.list_users()} == {"one", "two"}
+    assert {user.token for user in User.query.all()} == {"one", "two"}
 
 
 def test_audiobookshelf_sync_query_count_does_not_grow_with_users(session):

@@ -72,7 +72,9 @@ def _plex_remote(remote):
         patch.object(
             PlexClient, "server", new_callable=PropertyMock, return_value=fake_server
         ),
-        patch.object(PlexClient, "_filter_users_for_server", return_value=remote),
+        patch.object(
+            PlexClient, "_filter_users_for_server", return_value=list(remote.values())
+        ),
         patch.object(PlexClient, "_sync_user_permissions", return_value=None),
     ):
         admin.return_value.users.return_value = list(remote.values())

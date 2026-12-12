@@ -286,6 +286,22 @@ def test_signup_needed_does_not_start_pin_or_auto_relink(client, return_setup):
     assert len(fake.calls) == before
 
 
+@pytest.mark.parametrize(
+    "change", [{"ConnectUserId": "other"}, {"Policy": {"IsDisabled": True}}]
+)
+def test_signup_return_rechecks_link_and_account_before_post(
+    client, return_setup, change
+):
+    invitation, attempt, fake, create_pin = return_setup
+    prepare(client)
+    fake.user.update(change)
+    client.post(PATH + "/resume")
+    assert attempt.state == "support"
+    assert not invitation.used
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 0
+    create_pin.assert_not_called()
+
+
 def test_unverified_established_link_starts_pin_without_overwriting(
     client, return_setup
 ):

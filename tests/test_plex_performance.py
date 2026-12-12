@@ -390,9 +390,46 @@ def test_sync_does_not_query_the_database_per_remote_user(app, plex_row):
     finally:
         event.remove(db.engine, "before_cursor_execute", capture)
 
-    per_user_lookup = re.compile(r'"?user"?\.email = \?')
+    per_user_lookup = re.compile(r'"?user"?\.(?:email|remote_user_id) = \?')
     assert not [s for s in statements if per_user_lookup.search(s)]
     assert User.query.filter_by(server_id=plex_row.id).count() == 5
+
+
+@pytest.mark.parametrize(
+    "reported_email", [None, "other@example.com", "OTHER@example.com"]
+)
+def test_sync_keeps_bound_user_when_email_is_missing_or_shared(
+    plex_row, reported_email
+):
+    user = _add_user(plex_row, "original@example.com")
+    user.remote_user_id = "1"
+    user.notes = "Keep this local account"
+    db.session.commit()
+    original_id = user.id
+    profile = _plex_user(1, "original@example.com")
+    profile.email = reported_email
+    client, _ = _sync_client(
+        plex_row,
+        [profile, _plex_user(2, "other@example.com")],
+        lambda *a, **k: _JsonResponse([]),
+    )
+    synced = {row.remote_user_id: row for row in client.list_users()}
+    # A duplicate address stops the sync because management still uses email.
+    assert set(synced) == ({"1"} if reported_email else {"1", "2"})
+    assert synced["1"].id == original_id
+    assert synced["1"].notes == "Keep this local account"
+    assert synced["1"].email == "original@example.com"
+
+
+def test_only_email_less_home_profiles_cannot_prune_bound_shares(plex_row):
+    user = _add_user(plex_row, "shared@example.com")
+    user.remote_user_id = "1"
+    db.session.commit()
+    home = _plex_user(2, "home@example.com")
+    home.email = None
+    client, admin = _sync_client(plex_row, [home], lambda *a, **k: _JsonResponse([]))
+    assert client.list_users() == [user]
+    admin._session.get.assert_not_called()
 
 
 def test_list_users_does_not_keep_the_client_alive(plex_row):

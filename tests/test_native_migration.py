@@ -237,6 +237,35 @@ def test_interrupted_writing_checkpoint_never_resends_when_reclaimed(accounts):
     assert item(job).state == "uncertain" and store["writes"] == []
 
 
+def test_scheduler_skips_live_leases_and_rotates_long_copies(
+    app, accounts, monkeypatch
+):
+    source, target, _ = accounts
+    now = utcnow()
+    jobs = [
+        NativeMigrationJob(
+            source_user=source,
+            target_user=target,
+            identity_id=source.identity_id,
+            source_ref={},
+            target_ref={},
+            source_config="source",
+            target_config="target",
+            state="applying",
+            updated_at=now - timedelta(minutes=age),
+        )
+        for age in (4, 1, 3, 2)
+    ]
+    jobs[0].lease = "another-worker"
+    jobs[0].lease_until = now + timedelta(minutes=1)
+    db.session.add_all(jobs)
+    db.session.commit()
+    processed = []
+    monkeypatch.setattr(service, "process_job", processed.append)
+    service.process_pending(app)
+    assert processed == [jobs[2].id, jobs[3].id]
+
+
 def test_active_lease_prevents_second_worker(accounts):
     _, _, store = accounts
     job = preview(accounts)
@@ -290,7 +319,7 @@ def test_new_native_preview_cannot_bypass_unresolved_write_journal(accounts):
 
 
 @pytest.mark.parametrize(
-    "field", ["remote_user_id", "remote_server_id", "url", "person"]
+    "field", ["remote_user_id", "token", "remote_server_id", "url", "person"]
 )
 def test_scope_change_during_remote_read_stops_before_post(accounts, field):
     source, target, store = accounts

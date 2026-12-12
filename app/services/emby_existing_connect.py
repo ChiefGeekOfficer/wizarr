@@ -18,6 +18,7 @@ from app.services.emby_connect import (
     _record_failure,
     browser_owner,
     connect_request,
+    remote_link_state,
 )
 from app.services.emby_connect_pin import check_pin, clear_pin, create_pin
 from app.services.invitation_email import email_address
@@ -112,6 +113,10 @@ def _save(setup, state):
     db.session.commit()
 
 
+class _ReviewRequired(Exception):
+    """The live account is no longer eligible for self-service setup."""
+
+
 def _raw_user(client, setup):
     db.session.refresh(setup)
     if not available(setup) or not owned(setup):
@@ -122,11 +127,13 @@ def _raw_user(client, setup):
     )
     if not isinstance(value, dict) or value.get("Id") != setup.external_user_id:
         raise ConnectAPIError(code="invalid_response")
+    if remote_link_state(value) in ("disabled", "review") or (
+        setup.connect_name and value.get("ConnectUserName") != setup.connect_name
+    ):
+        clear_pin(setup)
+        _save(setup, "support")
+        raise _ReviewRequired
     return value
-
-
-def _has_link(user):
-    return bool(user.get("ConnectUserName") or user.get("ConnectLinkType"))
 
 
 def _complete(setup):
@@ -222,7 +229,7 @@ def _start_pin_for_link(setup, client, user=None):
     if not available(setup) or not owned(setup):
         return False
     user = user if user is not None else _raw_user(client, setup)
-    if not _has_link(user):
+    if not user.get("ConnectUserName"):
         return False
     # A read-back is a checkpoint, not proof of account ownership or confirmation.
     name = user.get("ConnectUserName")
@@ -232,8 +239,8 @@ def _start_pin_for_link(setup, client, user=None):
     if not setup.connect_name and isinstance(name, str) and name:
         setup.connect_name = name
         db.session.commit()
-    if not setup.connect_pin_secret:
-        create_pin(setup, client)
+    # create_pin reuses a valid challenge and replaces expired ciphertext.
+    create_pin(setup, client)
     return True
 
 
@@ -283,11 +290,8 @@ def process(setup, action, email=""):
                 return None
             if setup.connect_pin_secret:
                 return "Verification could not finish. Please try again."
-        if _has_link(raw):
+        if raw.get("ConnectUserName"):
             # Existing/out-of-band links are verification-only. Never overwrite.
-            if setup.connect_name and raw.get("ConnectUserName") != setup.connect_name:
-                _save(setup, "support")
-                return "The account link changed. Contact your administrator."
             if setup.connect_name and _verify_readback(client, setup):
                 return None
             _save(setup, "pending" if setup.link_is_pending is True else "unverified")
@@ -338,6 +342,8 @@ def process(setup, action, email=""):
         if not result["IsPending"] and _verify_readback(client, setup):
             return None
         _start_pin_for_link(setup, client, raw)
+    except _ReviewRequired:
+        return "The saved account link needs administrator review."
     except Exception as exc:
         _record_failure(setup, exc)
         return "Emby could not finish this step. Your progress is saved. Try again or contact your administrator."
@@ -393,7 +399,7 @@ def check_status(setup):
         raw = _raw_user(client, setup)
         if setup.connect_pin_secret:
             return snapshot(setup, _pin_check(setup, client))
-        if _has_link(raw):
+        if raw.get("ConnectUserName"):
             if setup.connect_name:
                 _verify_readback(client, setup)
             else:
@@ -401,6 +407,8 @@ def check_status(setup):
         elif setup.state in ("signup", "link_error", "unverified"):
             return snapshot(setup, "retry_required")
         return snapshot(setup)
+    except _ReviewRequired:
+        return snapshot(setup, "support")
     except Exception as exc:
         _record_failure(setup, exc)
         return snapshot(setup, "error", 30)
@@ -428,6 +436,8 @@ def start_pin(setup):
             if _start_pin_for_link(setup, EmbyClient(media_server=server))
             else "unavailable"
         )
+    except _ReviewRequired:
+        return "unavailable"
     except Exception as exc:
         _record_failure(setup, exc)
         return "unavailable"

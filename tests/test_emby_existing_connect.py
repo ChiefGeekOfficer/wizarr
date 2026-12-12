@@ -205,6 +205,30 @@ def test_pending_autostarts_pin_but_never_claims_confirmation(client, existing):
     assert fake.count(f"/Users/{UID}/Connect/Link") == 1
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"ConnectUserId": "already-linked"},
+        {"ConnectUserName": "partial"},
+        {"ConnectUserName": "guest", "ConnectLinkType": "Guest"},
+        {"Policy": {"IsDisabled": True}},
+    ],
+)
+def test_changed_account_requires_review_before_link_or_pin(
+    client, existing, monkeypatch, change
+):
+    setup, _user, _server, fake, create, _check = existing
+    prepare(client)
+    with monkeypatch.context() as patch:
+        for key, value in change.items():
+            patch.setitem(fake.user, key, value)
+        client.post(PATH + "/resume")
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 0
+    create.assert_not_called()
+    assert setup.state == "support"
+    assert setup.finished_at is None
+
+
 def test_already_linked_requires_pin_and_never_overwrites(client, existing):
     setup, _user, _server, fake, create, check = existing
     fake.user.update(
@@ -230,6 +254,32 @@ def test_already_linked_requires_pin_and_never_overwrites(client, existing):
     client.post(PATH + "/status")
     assert setup.state == "complete"
     assert fake.count(f"/Users/{UID}/Connect/Link") == 0
+
+
+def test_changed_link_stops_polling_and_clears_pin(client, existing):
+    setup, _user, _server, fake, _create, check = existing
+    fake.result["IsPending"] = True
+    finish(client)
+    setup.connect_pin_secret = "PIN-STUB"
+    db.session.commit()
+    fake.user["ConnectUserName"] = "replacement"
+    response = client.post(PATH + "/status")
+    assert response.json["outcome"] == "support"
+    assert setup.connect_pin_secret is None
+    check.assert_not_called()
+
+
+def test_expired_pin_can_be_replaced_without_status_poll(client, existing):
+    setup, _user, _server, fake, create, _check = existing
+    fake.result["IsPending"] = True
+    finish(client)
+    create.reset_mock()
+    setup.connect_pin_secret = "expired"
+    setup.connect_pin_created_at = datetime.now(UTC) - timedelta(hours=1)
+    db.session.commit()
+    assert client.post(PATH + "/pin").status_code == 302
+    create.assert_called_once()
+    assert fake.count(f"/Users/{UID}/Connect/Link") == 1
 
 
 def test_wrong_pin_account_keeps_link_and_setup_incomplete(client, existing):

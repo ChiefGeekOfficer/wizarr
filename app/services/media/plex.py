@@ -373,17 +373,16 @@ class PlexClient(MediaClient):
             "allow_camera_upload": getattr(plex_user, "allowCameraUpload", False),
         }
 
-    def _filter_users_for_server(self, admin_users, server_id: str) -> dict[str, Any]:
-        """Filter Plex users who have access to this specific server."""
-        users_by_email = {}
-        for plex_user in admin_users:
-            email = getattr(plex_user, "email", None)
-            servers = getattr(plex_user, "servers", []) or []
-
-            if email and any(s.machineIdentifier == server_id for s in servers):
-                users_by_email[email] = plex_user
-
-        return users_by_email
+    def _filter_users_for_server(self, admin_users, server_id: str) -> list[Any]:
+        """Keep every shared profile until we can match by Plex account ID."""
+        return [
+            user
+            for user in admin_users
+            if any(
+                server.machineIdentifier == server_id
+                for server in getattr(user, "servers", None) or []
+            )
+        ]
 
     def _sync_user_permissions(
         self,
@@ -1299,15 +1298,13 @@ class PlexClient(MediaClient):
         _store_plex_users(getattr(self, "token", None), admin_users)
 
         machine_id = self.server.machineIdentifier
-        plex_users_by_email = self._filter_users_for_server(admin_users, machine_id)
-        library_access = (
-            self._get_library_access_by_user(machine_id)
-            if plex_users_by_email
-            else None
-        )
-
+        profiles = self._filter_users_for_server(admin_users, machine_id)
         known_users = self._get_server_users()
-        if self._skip_prune_on_empty_remote(not plex_users_by_email, known_users):
+        # A response containing only email-less Home profiles used to count
+        # as empty. It cannot establish that all shared users were removed.
+        if self._skip_prune_on_empty_remote(
+            not any(getattr(p, "email", None) for p in profiles), known_users
+        ):
             return known_users
 
         from app.services.identity_linking import bind_remote_id, canonical_remote_id
@@ -1320,7 +1317,6 @@ class PlexClient(MediaClient):
 
         # Once learned, the platform ID is authoritative even if the email or
         # display name changes. Email only bootstraps old rows without an ID.
-        profiles = list(plex_users_by_email.values())
         remote_ids = [
             canonical_remote_id(getattr(p, "id", None), "plex") for p in profiles
         ]
@@ -1340,25 +1336,56 @@ class PlexClient(MediaClient):
         by_id = {
             value: p for value, p in zip(remote_ids, profiles, strict=True) if value
         }
+        by_email = {}
+        missing_email = False
+        for profile in profiles:
+            email = getattr(profile, "email", None)
+            if email:
+                # Other Plex management actions still look users up by email.
+                # Never publish an ambiguous address for two different accounts.
+                if email.casefold() in by_email:
+                    logging.warning("Plex user sync needs review: duplicate email")
+                    return known_users
+                by_email[email.casefold()] = profile
+            else:
+                missing_email = True
+        # A legacy row has no stable ID yet. Never guess which profile to
+        # attach or prune it on the strength of an incomplete email list.
         users_to_sync = []
         consumed = set()
+        removed = []
         for user in known_users:
+            email = (user.email or "").casefold()
             profile = (
                 by_id.get(user.remote_user_id)
                 if user.remote_user_id
-                else plex_users_by_email.get(user.email)
+                else by_email.get(email)
             )
             if profile is None:
-                db.session.delete(user)
+                if missing_email and not user.remote_user_id:
+                    logging.warning(
+                        "Plex user sync needs review: ambiguous legacy account"
+                    )
+                    return known_users
+                removed.append(user)
                 continue
+            if not getattr(profile, "email", None) and email in by_email:
+                logging.warning("Plex user sync needs review: reassigned email")
+                return known_users
             if id(profile) in consumed:
-                db.session.rollback()
                 logging.warning("Plex user sync needs review: duplicate local accounts")
-                return self._get_server_users()
+                return known_users
             consumed.add(id(profile))
             users_to_sync.append((user, profile))
+        library_access = (
+            self._get_library_access_by_user(machine_id)
+            if users_to_sync or by_email
+            else None
+        )
+        for user in removed:
+            db.session.delete(user)
         for profile in profiles:
-            if id(profile) in consumed:
+            if id(profile) in consumed or not getattr(profile, "email", None):
                 continue
             user = User(
                 email=profile.email,
@@ -1371,14 +1398,18 @@ class PlexClient(MediaClient):
             users_to_sync.append((user, profile))
         for user, profile in users_to_sync:
             bind_remote_id(
-                user, getattr(profile, "id", None), "plex", server_remote_id=machine_id
+                user,
+                getattr(profile, "id", None),
+                "plex",
+                server_remote_id=machine_id,
+                check_duplicates=False,  # Already checked the entire server above.
             )
-            user.email = profile.email
+            user.email = getattr(profile, "email", None) or user.email
             self._sync_user_permissions(user, profile, library_access)
 
         try:
             db.session.commit()
-            logging.info(f"Synced {len(plex_users_by_email)} Plex users to database")
+            logging.info("Synced %d Plex users to database", len(users_to_sync))
         except Exception as e:
             logging.error(f"Failed to sync Plex user metadata: {e}")
             db.session.rollback()

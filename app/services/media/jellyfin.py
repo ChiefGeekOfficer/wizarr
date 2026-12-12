@@ -486,60 +486,68 @@ class JellyfinClient(RestApiMixin):
             logging.warning("Jellyfin: failed to list users – %s", exc)
             return self._get_server_users()
 
-        jf_users_by_id = {u["Id"]: u for u in raw_users}
+        from app.services.identity_linking import bind_remote_id, canonical_remote_id
 
         known_users = self._get_server_users()
-        if self._skip_prune_on_empty_remote(not jf_users_by_id, known_users):
+        if not isinstance(raw_users, list):
+            logging.warning("Media user sync needs review: invalid account list")
+            return known_users
+        if self._skip_prune_on_empty_remote(not raw_users, known_users):
             return known_users
 
-        if len({u.token for u in known_users}) != len(known_users):
-            logging.warning(
-                "Media user sync needs review: duplicate local account identifiers"
-            )
-            return known_users
+        # Emby and Jellyfin may report the same UUID with different casing
+        # or separators. Validate both snapshots before staging any deletions.
+        platform = getattr(self, "_server_type", "jellyfin")
+        remote = {}
+        for profile in raw_users:
+            value = profile.get("Id") if isinstance(profile, dict) else None
+            key = canonical_remote_id(value, platform)
+            if not isinstance(value, str) or not key or key in remote:
+                logging.warning(
+                    "Media user sync needs review: invalid or duplicate remote ID"
+                )
+                return known_users
+            remote[key] = profile
+
+        local = {}
+        for user in known_users:
+            key = canonical_remote_id(user.token, platform)
+            if (
+                not key
+                or key in local
+                or (
+                    user.remote_user_id
+                    and canonical_remote_id(user.remote_user_id, platform) != key
+                )
+            ):
+                logging.warning(
+                    "Media user sync needs review: conflicting local account IDs"
+                )
+                return known_users
+            local[key] = user
 
         # Read the library rows one time for all users.
         library_names_by_id = self._library_names_by_external_id()
 
-        # Remove users no longer in Jellyfin, add new users. Use the rows that
-        # are already loaded, not one query for each remote user.
-        synced_users: list[User] = []
-        for db_user in known_users:
-            if db_user.token in jf_users_by_id:
-                synced_users.append(db_user)
-            else:
-                db.session.delete(db_user)
-
-        known_tokens = {user.token for user in synced_users}
-        for jf_id, jf_user in jf_users_by_id.items():
-            if jf_id not in known_tokens:
-                new_user = User(
-                    token=jf_id,
-                    username=jf_user.get("Name", "jf-user"),
+        for key in local.keys() - remote.keys():
+            db.session.delete(local[key])
+        for key, profile in remote.items():
+            user = local.get(key)
+            if user is None:
+                user = User(
+                    username=profile.get("Name", "jf-user"),
                     email="empty",
                     code="empty",
                     server_id=self.server_id,
                 )
-                db.session.add(new_user)
-                synced_users.append(new_user)
-
-        from app.services.identity_linking import bind_remote_id
-
-        # Sync all permissions and library access
-        for user in synced_users:
-            bind_remote_id(
-                user,
-                jf_users_by_id[user.token]["Id"],
-                "jellyfin",
-                check_duplicates=False,
-            )
-            self._sync_user_permissions(
-                user, jf_users_by_id[user.token], library_names_by_id
-            )
+                db.session.add(user)
+            user.token = profile["Id"]
+            bind_remote_id(user, key, platform, check_duplicates=False)
+            self._sync_user_permissions(user, profile, library_names_by_id)
 
         try:
             db.session.commit()
-            logging.info(f"Synced {len(jf_users_by_id)} Jellyfin users to database")
+            logging.info("Synced %d %s users to database", len(remote), platform)
         except Exception as e:
             logging.error(f"Failed to sync Jellyfin user metadata: {e}")
             db.session.rollback()
@@ -713,7 +721,8 @@ class JellyfinClient(RestApiMixin):
 
             from app.services.ombi_client import schedule_media_user_on_connections
 
-            schedule_media_user_on_connections(user_id, server_id)
+            if server_id is not None:
+                schedule_media_user_on_connections(user_id, server_id)
             return True, ""
 
         except Exception:
