@@ -28,7 +28,44 @@
         {% if accounts %}<a class="ps-link"
    href="{{ url_for('admin.merge_accounts') }}">{{ _("Suggested merges") }}</a>{% endif %}
       </nav>
-      {% if suggestions is defined %}
+      {% if conflicts is defined %}
+        <div>
+          <h1 class="ps-title">{{ _("Portal conflicts") }}</h1>
+          <p class="ps-muted">{{ _("Sign-in is blocked for the addresses below. Merge accounts only if they belong to one person. Otherwise turn off the extra approvals and give each person a separate email.") }}</p>
+        </div>
+        {% for revision,batch in conflicts.items() %}
+          <section class="ps-panel ps-stack">
+            <h2>{{ batch[0].email }}</h2>
+            {% for u in batch %}
+              <div class="ps-action">
+                {{ account(u) }}
+                <form method="post"
+                      action="{{ url_for('admin.portal_grant',user_id=u.id) }}"
+                      onsubmit="return confirm(this.dataset.confirm)"
+                      data-confirm="{{ _('Turn off portal access for %(user)s on %(server)s? This also clears their access request. Their media account stays active.',user=u.username,server=u.server.name) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden"
+                         name="binding"
+                         value="{{ portal_auth.user_binding(u) }}">
+                  <input type="hidden" name="revision" value="{{ revision }}">
+                  <input type="hidden" name="action" value="revoke">
+                  <input type="hidden" name="resolve" value="1">
+                  <button class="ps-button ps-danger" type="submit">{{ _("Turn off portal access") }}</button>
+                </form>
+              </div>
+            {% endfor %}
+            {% if batch|map(attribute="server_id")|unique|list|length==batch|length %}
+              <a class="ps-button ps-primary"
+                 href="{{ url_for('admin.merge_accounts',uids=batch|map(attribute='id')|list) }}">{{ _("Review merge") }} {{ ui.icon("next") }}</a>
+            {% else %}
+              <p class="ps-notice ps-amber">{{ _("Two accounts use the same server. Turn off the extra approval before merging.") }}</p>
+            {% endif %}
+          </section>
+        {% else %}
+          <p role="status"
+             class="ps-notice ps-green">{{ _("No portal conflicts. Members with approved accounts can request a new sign-in email.") }}</p>
+        {% endfor %}
+      {% elif suggestions is defined %}
         <div>
           <h1 class="ps-title">{{ _("Suggested merges") }}</h1>
           <p class="ps-muted">{{ _("These accounts share an email address. Review them together only if they belong to one person.") }}</p>

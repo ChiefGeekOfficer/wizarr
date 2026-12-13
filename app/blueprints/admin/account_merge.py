@@ -153,6 +153,13 @@ def manage_accounts():
     if not ids:
         if request.method == "POST":
             abort(400)
+        if request.args.get("conflicts") == "1":
+            conflicts = auth.portal_conflicts()
+            return render_template(
+                "admin/account_merge.html",
+                conflicts=conflicts,
+                portal_auth=auth,
+            )
         suggestions = _suggestions()
         page = max(1, request.args.get("page", 1, type=int))
         batches = suggestions[(page - 1) * 20 : page * 20]
@@ -259,7 +266,7 @@ def manage_accounts():
                             auth.grant_portal([u], False)
                     db.session.flush()
                     if any(
-                        u not in auth.approved_accounts(u.email)
+                        auth.approval_blockers(u)
                         for u in accounts
                         if u.id in grants
                         or (u.id in eligible and states[u.id] == "approved")

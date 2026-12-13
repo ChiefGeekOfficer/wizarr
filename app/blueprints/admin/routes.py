@@ -36,7 +36,7 @@ from app.models import (
     invitation_servers,
     invitation_users,
 )
-from app.services import invitation_email, user_server_invites
+from app.services import invitation_email, portal_auth, user_server_invites
 from app.services.emby_admin_status import invitation_status
 from app.services.expiry import get_expiring_this_week_users
 from app.services.identity_linking import primary_account
@@ -883,6 +883,7 @@ def users_table():
         "tables/user_card.html",
         users=grouped,
         suggestion_count=suggestion_count(),
+        conflict_count=len(portal_auth.portal_conflicts()),
         page=page,
         total=total,
         total_pages=total_pages,
@@ -906,7 +907,14 @@ def user_detail(db_id: int):
         # not send it to the media server.
         if "email" in request.form:
             try:
+                editable = editable_email_accounts(user)
+                previous = {u.id: u.email for u in editable}
                 set_user_email(user, request.form["email"])
+                # Changing back to a previously approved email must not revive
+                # a stale grant and block the mailbox's current owner.
+                for u in editable:
+                    if previous[u.id] != u.email and portal_auth.portal_granted(u):
+                        portal_auth.grant_portal([u], False)
             except InvalidEmailError:
                 return _invalid_email_response()
 
@@ -1451,7 +1459,6 @@ def _group_users_for_display(user_list):
 @login_required
 def user_details_modal(db_id: int):
     """Show the linked accounts and their individual portal controls."""
-    from app.services import portal_auth
     from app.services.user_details import UserDetailsService
 
     service = UserDetailsService()

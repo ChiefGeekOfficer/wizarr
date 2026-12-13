@@ -28,6 +28,17 @@ Matching email addresses suggest a link. They do not automatically combine users
 
 To undo a link, open **Manage → Merge or separate accounts**, select **Separate** next to the account, and confirm. This turns off portal access for the separated account and keeps the media account intact. Remove it from playback sync first if necessary. Accounts with matching emails can still appear as suggestions, but refreshing the server list will not merge them again.
 
+## Resolve portal conflicts
+
+One email address can sign in to one person’s approved accounts. If another person already has approval, Wizarr blocks a new approval and leaves the existing sign-in unchanged. A temporarily disabled or expired account with a current approval still reserves its address.
+
+For conflicts created before this check was added, open **Users → Review portal conflicts**. Sign-in stays blocked for those addresses until you confirm who should have access.
+
+- For one person on different servers, choose **Review merge**, verify every account, then confirm the merge.
+- For different people or two accounts on the same server, use **Turn off portal access** for the extra account. This also clears that account’s access request. Assign a different verified email before enabling it again.
+
+Once the conflict is resolved, request a new sign-in email. The public page does not reveal which addresses are registered or blocked.
+
 ## Sign in and recover a password
 
 Enter your email and choose **Send sign-in code**. If you read your email on your phone and want to sign in on your computer, type the six digits into the original browser on your computer. Alternatively, open the link and confirm on the device you want to use. Opening the link alone does not sign you in.

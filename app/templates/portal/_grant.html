@@ -1,16 +1,35 @@
 {% set grant_state = portal_auth.portal_grant_state(account) %}
 {% set enabled = grant_state == "approved" %}
+{% set blockers = portal_auth.approval_blockers(account,active_only=enabled) if eligible else [] %}
 <div class="ud-grant" aria-live="polite">
   <div class="ud-person">
     <strong>{{ account.server.name or account.server.server_type|capitalize }} · {{ account.username }}</strong>
     <p>{{ account.email or _("No email") }}</p>
+    {% if blockers %}
+      <div class="ud-warning mt-2" role="alert">
+        {% if enabled %}
+          <p>{{ _("This email has conflicting portal approvals. Review them before signing in.") }}</p>
+          <a class="font-semibold underline"
+             href="{{ url_for('admin.merge_accounts',conflicts=1) }}">{{ _("Review portal conflicts") }}</a>
+        {% else %}
+          <p>{{ _("Portal access is off. This email is already approved for %(user)s on %(server)s. Existing access hasn’t changed.",user=blockers[0].username,server=blockers[0].server.name) }}</p>
+          <p>{{ _("If these accounts belong to different people, use a different email.") }}</p>
+          {% if account.server_id not in blockers|map(attribute="server_id")|list %}
+            <a class="font-semibold underline"
+               href="{{ url_for('admin.merge_accounts',uids=[account.id]+(blockers|map(attribute='id')|list)) }}">{{ _("Review merge") }}</a>
+          {% else %}
+            <p>{{ _("Accounts on the same server need separate portal emails.") }}</p>
+          {% endif %}
+        {% endif %}
+      </div>
+    {% endif %}
     {% if grant_state == "stale" %}
       <p class="ud-warning">{{ _("Account or server details changed. Verify the account and email before turning access back on.") }}</p>
     {% endif %}
     {% if not ready %}<p class="ud-warning">{{ _("Configure invitation email with an HTTPS public URL to allow sign-in.") }}</p>{% endif %}
     {% if not eligible %}<p class="ud-warning">{{ _("Requires an active local non-admin account with a valid email.") }}</p>{% endif %}
   </div>
-  {% if eligible or enabled %}
+  {% if (eligible and not blockers) or enabled %}
     <form hx-post="{{ url_for('admin.portal_grant', user_id=account.id) }}"
           hx-sync="this:drop"
           hx-on::after-request="if (event.detail.failed) this.querySelector('[role=alert]').hidden = false"

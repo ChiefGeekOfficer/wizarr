@@ -60,3 +60,32 @@ def test_select_two_cards(invite_admin, session):  # noqa: F811
     expect(page.get_by_role("heading", name="Review merge")).to_be_visible()
     page.get_by_role("link", name="Keep separate").click()
     expect(page.locator(".user-card")).to_have_count(2)
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_resolve_portal_conflict(invite_admin, session, width):  # noqa: F811
+    page = invite_admin
+    first, second = _user("emby"), _user()
+    first.server.name = "Emby"
+    second.server.name = "Jellyfin"
+    first.username = "Alex"
+    second.username = "Alex J"
+    session.add_all([first, second])
+    session.flush()
+    auth.grant_portal([first, second], True)
+    session.commit()
+    page.set_viewport_size({"width": width, "height": 870})
+    page.get_by_role("button", name="Users", exact=True).click()
+    page.get_by_role("link", name="Review portal conflicts").click()
+    expect(page.get_by_role("heading", name="Portal conflicts")).to_be_visible()
+    capture(page, f"conflicts-{width}.png")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="Turn off portal access").last.click()
+    expect(page.get_by_text("No portal conflicts.", exact=False)).to_be_visible()
+    page.get_by_role("link", name="Users", exact=True).click()
+    card = page.locator(f'.user-card[data-user-id="{second.id}"]')
+    card.get_by_role("button", name="Manage", exact=True).click()
+    dialog = page.get_by_role("dialog", name="User Details")
+    expect(dialog.get_by_text("already approved", exact=False)).to_be_visible()
+    dialog.get_by_role("link", name="Review merge").click()
+    expect(page.get_by_text("Portal stays on")).to_be_visible()

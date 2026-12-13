@@ -193,28 +193,84 @@ def grant_portal(accounts: list[User], enabled: bool) -> None:
             db.session.delete(grant)
 
 
+def _one_person(users: list[User]) -> bool:
+    """An email can authorize multiple accounts only after explicit linking."""
+    return len(users) <= 1 or (
+        users[0].identity_id is not None
+        and all(
+            user.identity_id == users[0].identity_id
+            and user.identity_link_source in EXPLICIT_LINK_SOURCES
+            for user in users
+        )
+        and len({user.server_id for user in users}) == len(users)
+    )
+
+
+def _grant_rows():
+    return (
+        db.session.query(User, PortalGrant)
+        .join(PortalGrant, User.id == PortalGrant.user_id)
+        .options(db.joinedload(User.server))
+        .order_by(User.id)
+    )
+
+
+def _mailbox_accounts(address: str, *, active_only=True) -> list[User]:
+    rows = _grant_rows().filter(
+        db.func.lower(db.func.trim(User.email)) == address.lower()
+    )
+    return [
+        user
+        for user, grant in rows
+        if user.server
+        and grant.binding == user_binding(user)
+        and (not active_only or portal_eligible(user))
+    ]
+
+
+def approval_blockers(user: User, *, active_only=False) -> list[User]:
+    """Reserve current approvals even during a temporary disable or expiry."""
+    if not portal_eligible(user):
+        return []
+    others = [
+        u
+        for u in _mailbox_accounts(user.email.strip(), active_only=active_only)
+        if u.id != user.id
+    ]
+    return [] if _one_person([user, *others]) else others
+
+
+def portal_conflicts() -> dict[str, list[User]]:
+    """Find blocked mailboxes in one query, independently of Users pagination."""
+    mailbox = db.func.lower(db.func.trim(User.email))
+    duplicates = (
+        db.select(mailbox)
+        .join(PortalGrant, User.id == PortalGrant.user_id)
+        .group_by(mailbox)
+        .having(db.func.count() > 1)
+    )
+    groups = {}
+    for user, grant in _grant_rows().filter(mailbox.in_(duplicates)):
+        if portal_eligible(user) and grant.binding == user_binding(user):
+            groups.setdefault(user.email.strip().lower(), []).append((user, grant))
+    # A resolution is valid only for the exact set of approvals reviewed.
+    conflicts = {}
+    for rows in groups.values():
+        users = [u for u, _ in rows]
+        if not _one_person(users):
+            revision = _digest(json.dumps([(g.binding, g.nonce) for _, g in rows]))
+            conflicts[revision] = users
+    return conflicts
+
+
 def approved_accounts(email: str) -> list[User]:
-    """Email alone and identity auto-matching never grant additional access."""
+    """Never guess which person owns an ambiguous legacy approval."""
     try:
         address = invitation_email.email_address(email)
     except ValueError:
         return []
-    users = (
-        User.query.join(PortalGrant, User.id == PortalGrant.user_id)
-        .filter(db.func.lower(db.func.trim(User.email)) == address.lower())
-        .order_by(User.id)
-        .all()
-    )
-    users = [user for user in users if portal_eligible(user) and portal_granted(user)]
-    if len(users) > 1 and (
-        not users[0].identity_id
-        or any(user.identity_link_source not in EXPLICIT_LINK_SOURCES for user in users)
-        or len({user.identity_id for user in users}) != 1
-        or len({user.email.strip() for user in users}) != 1
-        or len({user.server_id for user in users}) != len(users)
-    ):
-        return []
-    return users
+    users = _mailbox_accounts(address)
+    return users if _one_person(users) else []
 
 
 def account_binding(accounts: list[User]) -> str:
