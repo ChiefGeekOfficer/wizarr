@@ -9,7 +9,7 @@
       <span class="ps-muted">{{ u.email or _("No email") }}</span>
       {% if portal_auth is defined and u.server and u.server.server_type == "plex" and portal_auth.portal_email(u) != (u.email or "") %}
         <span class="ps-muted">{{ _("Portal sign-in") }} · {{ portal_auth.portal_email(u) }}</span>
-    {% endif %}
+      {% endif %}
     </div>
   </div>
 {% endmacro %}

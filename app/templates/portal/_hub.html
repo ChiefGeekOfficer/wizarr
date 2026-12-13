@@ -1,18 +1,42 @@
 {% macro external() -%}
-  <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M14 4h6v6M20 4L10 14M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5"/>
+  <svg width="16"
+       height="16"
+       fill="none"
+       stroke="currentColor"
+       stroke-width="1.8"
+       stroke-linecap="round"
+       stroke-linejoin="round"
+       viewBox="0 0 24 24"
+       aria-hidden="true">
+    <path d="M14 4h6v6M20 4L10 14M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5" />
   </svg>
 {%- endmacro %}
 {% macro logo(platform) -%}
-  <img class="hub-logo {{ platform }}" src="{{ url_for('static', filename='img/svg-logos/' ~ platform ~ '.svg') }}" alt="" width="44" height="44">
+  <img class="hub-logo {{ platform }}"
+       src="{{ url_for('static', filename='img/svg-logos/' ~ platform ~ '.svg') }}"
+       alt=""
+       width="44"
+       height="44">
 {%- endmacro %}
 {% macro address(url) -%}
   <div class="hub-address">
     <bdi dir="ltr">{{ url }}</bdi>
-    <button type="button" hidden aria-label="{{ _('Copy address') }}" title="{{ _('Copy address') }}" data-copy-address data-success="{{ _('Copied') }}" data-fallback="{{ _('Select the address and copy it manually.') }}">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <rect x="8" y="8" width="12" height="13" rx="2"/>
-        <path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"/>
+    <button type="button"
+            hidden
+            aria-label="{{ _('Copy address') }}"
+            title="{{ _('Copy address') }}"
+            data-copy-address
+            data-success="{{ _('Copied') }}"
+            data-fallback="{{ _('Select the address and copy it manually.') }}">
+      <svg width="16"
+           height="16"
+           viewBox="0 0 24 24"
+           fill="none"
+           stroke="currentColor"
+           stroke-width="2"
+           aria-hidden="true">
+        <rect x="8" y="8" width="12" height="13" rx="2" />
+        <path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1" />
       </svg>
       <span>{{ _("Copy") }}</span>
     </button>
@@ -20,5 +44,8 @@
   </div>
 {%- endmacro %}
 {% macro plex_account() -%}
-  <a class="portal-link" href="https://app.plex.tv/desktop/#!/settings/account" rel="noopener noreferrer" target="_blank">{{ _("Manage Plex account") }} {{ external() }}</a>
+  <a class="portal-link"
+     href="https://app.plex.tv/desktop/#!/settings/account"
+     rel="noopener noreferrer"
+     target="_blank">{{ _("Manage Plex account") }} {{ external() }}</a>
 {%- endmacro %}

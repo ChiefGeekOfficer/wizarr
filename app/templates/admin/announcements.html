@@ -4,7 +4,7 @@
 {% macro message(item) %}
   <div class="notice-paper">
     <p class="ps-muted">{{ _("From") }} · {{ item.sender }}</p>
-    <h2 dir="auto">{% if item.brand != 'Wizarr' %}{{ item.brand }} — {% endif %}{{ item.subject }}</h2>
+    <h2 dir="auto">{% if item.brand != "Wizarr" %}{{ item.brand }} — {% endif %}{{ item.subject }}</h2>
     <div dir="auto">{{ item.body }}</div>
   </div>
 {% endmacro %}
@@ -18,13 +18,17 @@
   {% endif %}
 {% endmacro %}
 {% block main %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/playback-sync.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/announcements.css') }}">
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/playback-sync.css') }}">
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/announcements.css') }}">
   <div class="playback ps-page">
     <main class="ps-container ps-stack notices">
       <nav class="ps-heading">
-        <a class="ps-back" href="{{ url_for('admin.member_announcements' if notice or proof else 'admin.dashboard') }}">{{ ui.icon('back') }} {{ _("Announcements") if notice or proof else _("Dashboard") }}</a>
-        <a href="{{ url_for('admin.activity_log',category='Announcements') }}" class="ps-link">{{ _("Activity log") }}</a>
+        <a class="ps-back"
+           href="{{ url_for('admin.member_announcements' if notice or proof else 'admin.dashboard') }}">{{ ui.icon("back") }} {{ _("Announcements") if notice or proof else _("Dashboard") }}</a>
+        <a href="{{ url_for('admin.activity_log',category='Announcements') }}"
+           class="ps-link">{{ _("Activity log") }}</a>
       </nav>
       {% if notice %}
         <header>
@@ -44,10 +48,11 @@
         <section class="ps-panel ps-stack">
           <div class="ps-heading">
             <h2>{{ _("Email delivery") }} · {{ rows.total }}</h2>
-            <a href="{{ url_for('admin.announcement_detail',notice_id=notice.id,page=rows.page) }}" class="ps-link">{{ _("Refresh") }}</a>
+            <a href="{{ url_for('admin.announcement_detail',notice_id=notice.id,page=rows.page) }}"
+               class="ps-link">{{ _("Refresh") }}</a>
           </div>
           {% set labels = {'queued': _('Queued'),'sending': _('Sending'),'sent': _('Accepted'),'failed': _('Failed'),'unknown': _('Unconfirmed'),'cancelled': _('Cancelled'),'skipped': _('Skipped'),'expired': _('Expired')} %}
-          {% set colors = {'sent':'ps-green','failed':'ps-red','unknown':'ps-amber','queued':'ps-blue','sending':'ps-blue'} %}
+          {% set colors = {"sent": "ps-green", "failed": "ps-red", "unknown": "ps-amber", "queued": "ps-blue", "sending": "ps-blue"} %}
           <div class="ps-actions">
             {% for state,count in counts.items() %}
               <span class="ps-pill {{ colors.get(state,'ps-neutral') }}">{{ labels[state] }} · {{ count }}</span>
@@ -59,7 +64,10 @@
           {% if counts.queued %}
             <form method="post">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button type="submit" class="ps-button ps-danger" name="action" value="cancel">{{ _("Cancel queued emails") }}</button>
+              <button type="submit"
+                      class="ps-button ps-danger"
+                      name="action"
+                      value="cancel">{{ _("Cancel queued emails") }}</button>
             </form>
           {% endif %}
           <p class="ps-muted">{{ _("Accepted means the mail server took the message. Unconfirmed messages may have arrived and will not be retried.") }}</p>
@@ -107,7 +115,10 @@
             <input type="hidden" name="subject" value="{{ draft.subject }}">
             <textarea hidden name="body">{{ draft.body }}</textarea>
             <input type="hidden" name="proof" value="{{ proof }}">
-            <button type="submit" class="ps-button ps-primary" name="action" value="send">{{ _("Send to %(count)s",count=addresses|length) }}</button>
+            <button type="submit"
+                    class="ps-button ps-primary"
+                    name="action"
+                    value="send">{{ _("Send to %(count)s",count=addresses|length) }}</button>
             <button type="submit" class="ps-button" name="action" value="edit">{{ _("Edit announcement") }}</button>
           </form>
         </section>
@@ -116,21 +127,26 @@
           <h1 class="ps-title">{{ _("Announcements") }}</h1>
           <p class="ps-muted">{{ _("Email members about maintenance, outages or changes to their service.") }}</p>
         </header>
-        {% if error or unavailable %}<p role="alert" class="ps-notice ps-amber">{{ error or unavailable }}</p>{% endif %}
+        {% if error or unavailable %}<p role="alert"
+   class="ps-notice ps-amber">{{ error or unavailable }}</p>{% endif %}
         <form method="post" class="ps-panel ps-stack">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <div class="ps-heading">
             <h2>{{ _("New announcement") }}</h2>
-            {% if not draft.subject and not draft.body %}<a class="ps-link" href="?template=maintenance">{{ _("Use maintenance template") }}</a>{% endif %}
+            {% if not draft.subject and not draft.body %}<a class="ps-link"
+   href="?template=maintenance">{{ _("Use maintenance template") }}</a>{% endif %}
           </div>
           <div class="notice-options">
-            <label>{{ _("Audience") }}
+            <label>
+              {{ _("Audience") }}
               <select name="server">
                 <option value="all">{{ _("All servers") }}</option>
-                {% for server in servers %}<option value="{{ server.id }}" {% if draft.server_id == server.id %}selected{% endif %}>{{ server.name }}</option>{% endfor %}
+                {% for server in servers %}<option value="{{ server.id }}"
+        {% if draft.server_id == server.id %}selected{% endif %}>{{ server.name }}</option>{% endfor %}
               </select>
             </label>
-            <label for="notice-days">{{ _("Account portal") }}
+            <label for="notice-days">
+              {{ _("Account portal") }}
               <select id="notice-days" name="days">
                 {% for n,label in [(0,_('Email only')),(1,_('Also show for 24 hours')),(3,_('Also show for 3 days')),(7,_('Also show for 7 days'))] %}
                   <option value="{{ n }}" {% if draft.days == n %}selected{% endif %}>{{ label }}</option>
@@ -139,21 +155,37 @@
             </label>
           </div>
           <p class="ps-muted">{{ _("Active accounts only, including those without portal access. Each valid email address gets one private copy.") }}</p>
-          <label>{{ _("Subject") }}
-            <input name="subject" maxlength="150" required value="{{ draft.subject }}" placeholder="{{ _('Scheduled maintenance') }}">
+          <label>
+            {{ _("Subject") }}
+            <input name="subject"
+                   maxlength="150"
+                   required
+                   value="{{ draft.subject }}"
+                   placeholder="{{ _('Scheduled maintenance') }}">
           </label>
-          <label for="notice-message">{{ _("Message") }}
-            <textarea id="notice-message" name="body" rows="8" required maxlength="10000" placeholder="{{ _('Include the time zone, expected downtime and affected services.') }}">{{ draft.body }}</textarea>
+          <label for="notice-message">
+            {{ _("Message") }}
+            <textarea id="notice-message"
+                      name="body"
+                      rows="8"
+                      required
+                      maxlength="10000"
+                      placeholder="{{ _('Include the time zone, expected downtime and affected services.') }}">{{ draft.body }}</textarea>
           </label>
           <div class="ps-heading">
             <span class="ps-muted">{{ _("Review recipients and the message before sending.") }}</span>
-            <button type="submit" name="action" value="review" class="ps-button ps-primary" {% if unavailable %}disabled{% endif %}>{{ _("Review announcement") }} {{ ui.icon("next") }}</button>
+            <button type="submit"
+                    name="action"
+                    value="review"
+                    class="ps-button ps-primary"
+                    {% if unavailable %}disabled{% endif %}>{{ _("Review announcement") }} {{ ui.icon("next") }}</button>
           </div>
         </form>
         <section class="ps-panel ps-stack">
           <h2>{{ _("Recent announcements") }}</h2>
           {% for item in history.items %}
-            <a class="ps-heading notice-line" href="{{ url_for('admin.announcement_detail',notice_id=item.id) }}">
+            <a class="ps-heading notice-line"
+               href="{{ url_for('admin.announcement_detail',notice_id=item.id) }}">
               <span class="ps-text"><strong>{{ item.subject }}</strong>
                 <span class="ps-muted">{{ item.audience }} · {{ item.created|local_date("%b %d, %Y %H:%M") }}</span>
               </span>

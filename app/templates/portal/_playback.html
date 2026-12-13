@@ -33,14 +33,21 @@
       <input type="hidden" name="group_id" value="{{ playback.id }}">
       <input type="hidden" name="revision" value="{{ playback.revision }}">
       {% if playback.user_paused %}
-        <button type="submit" class="portal-button-secondary" name="action" value="resume">{{ _("Allow automatic sync") }}</button>
+        <button type="submit"
+                class="portal-button-secondary"
+                name="action"
+                value="resume">{{ _("Allow automatic sync") }}</button>
       {% else %}
         {% if playback.status == "idle" %}
-          <button type="submit" class="portal-button-secondary"
+          <button type="submit"
+                  class="portal-button-secondary"
                   name="action"
                   value="check">{{ _("Check watch history now") }}</button>
         {% endif %}
-        <button type="submit" class="portal-button-secondary" name="action" value="pause">{{ _("Pause automatic sync") }}</button>
+        <button type="submit"
+                class="portal-button-secondary"
+                name="action"
+                value="pause">{{ _("Pause automatic sync") }}</button>
       {% endif %}
     </form>
   {% endif %}

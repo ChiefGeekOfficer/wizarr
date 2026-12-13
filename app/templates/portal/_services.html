@@ -15,11 +15,15 @@
         </div>
         <div class="hub-actions">
           {% if service.url %}
-            <a class="portal-button" href="{{ service.url }}" target="_blank" rel="noopener noreferrer">{{ _("Open %(platform)s",platform=platform|capitalize) }} {{ icons.external() }}</a>
+            <a class="portal-button"
+               href="{{ service.url }}"
+               target="_blank"
+               rel="noopener noreferrer">{{ _("Open %(platform)s",platform=platform|capitalize) }} {{ icons.external() }}</a>
           {% endif %}
-          <a class="portal-button-secondary" href="{{ url_for('portal.guide',account_id=account.id) }}">{{ _("Setup guide") }}</a>
+          <a class="portal-button-secondary"
+             href="{{ url_for('portal.guide',account_id=account.id) }}">{{ _("Setup guide") }}</a>
         </div>
-        {% if platform == 'plex' %}
+        {% if platform == "plex" %}
           <div class="hub-plex">{{ icons.plex_account() }}</div>
         {% elif service.url %}
           {{ icons.address(service.url) }}

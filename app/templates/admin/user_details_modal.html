@@ -105,7 +105,8 @@
       <section>
         <div class="ud-row justify-between">
           <h3>{{ ui.icon("history") }} {{ _("Recent activity") }}</h3>
-          <a class="text-primary hover:underline" href="{{ url_for('admin.activity_log', user=user.id) }}">{{ _("View full log") }}</a>
+          <a class="text-primary hover:underline"
+             href="{{ url_for('admin.activity_log', user=user.id) }}">{{ _("View full log") }}</a>
         </div>
         {% for event in recent_activity %}
           <div class="ud-row justify-between mt-2">
