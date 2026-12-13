@@ -7,7 +7,7 @@ from flask_babel import gettext as _
 
 from app.extensions import db
 from app.models import MediaServer, Settings
-from app.services import audit, hub
+from app.services import audit, hub, seerr
 from app.services.branding import member_name
 
 
@@ -19,6 +19,7 @@ def settings():
         .all()
     )
     stored = hub.config()
+    centralized = seerr.enabled()
     services = [
         (server, list(hub.destinations(server, overrides=stored.get("links", {}))))
         for server in servers
@@ -35,6 +36,11 @@ def settings():
         for _server, items in services:
             for item in items:
                 key = item["key"]
+                if centralized and item is not items[0]:
+                    previous = stored.get("links", {}).get(key)
+                    if previous:
+                        links[key] = previous
+                    continue
                 url = form.get("url_" + key, "").strip()
                 hidden = form.get("hide_" + key) == "yes"
                 item.update(url=url, hidden=hidden)
@@ -75,6 +81,7 @@ def settings():
         render_template(
             "admin/hub_settings.html",
             services=services,
+            centralized=centralized,
             resources=resources,
             name=name,
             default_name=f"{member_name()} Hub",
@@ -84,4 +91,5 @@ def settings():
         400 if error else 200,
     )
     response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Settings-Panel"] = "1"
     return response

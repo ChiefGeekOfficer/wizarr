@@ -7,6 +7,10 @@
     <div class="admin-container mx-auto px-4 lg:grid lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-x-6">
       <!-- Settings Header -->
       <div class="admin-page-header mb-6 lg:col-span-2">
+        {% if not request.headers.get("HX-Request") %}
+          <a class="text-sm font-medium hover:underline"
+             href="{{ url_for('admin.dashboard') }}">← {{ _("Dashboard") }}</a>
+        {% endif %}
         <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ _("Settings") }}</h1>
         <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">{{ _("Configure your servers, invitations, and connected services.") }}</p>
       </div>
@@ -14,16 +18,19 @@
       <div class="settings-navigation mb-5 lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100dvh-11rem)] lg:overflow-y-auto">
         {# Hover preloads share hx-sync and can cancel the selected tab request. #}
         <ul id="settings-tabs"
+            data-root="{{ url_for('settings.page') }}"
+            data-confirm="{{ _('Discard your unsaved settings?') }}"
             aria-label="{{ _('Settings sections') }}"
             class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-1 gap-1 text-sm font-medium"
             hx-sync="closest ul:replace">
           <li class="min-w-0">
             <button class="tab-btn settings-tab"
+                    data-section="general"
                     aria-pressed="true"
                     hx-get="{{ url_for('settings.general_settings') }}"
                     hx-target="#tab-body"
                     hx-swap="innerHTML"
-                    hx-trigger="load,click">
+                    hx-trigger="click">
               <svg class="w-4 h-4 text-white transition-colors"
                    fill="currentColor"
                    viewBox="0 0 24 24">
@@ -34,6 +41,7 @@
           </li>
           <li class="min-w-0">
             <button class="tab-btn settings-tab"
+                    data-section="notifications"
                     aria-pressed="false"
                     hx-get="{{ url_for('notify.list_agents') }}"
                     hx-target="#tab-body"
@@ -49,6 +57,7 @@
           </li>
           <li class="min-w-0">
             <button class="tab-btn settings-tab"
+                    data-section="servers"
                     aria-pressed="false"
                     hx-get="{{ url_for('media_servers.list_servers') }}"
                     hx-target="#tab-body"
@@ -64,6 +73,7 @@
           </li>
           <li class="min-w-0">
             <button class="tab-btn settings-tab"
+                    data-section="activity"
                     aria-pressed="false"
                     hx-get="{{ url_for('activity.activity_settings') }}"
                     hx-target="#tab-body"
@@ -80,6 +90,7 @@
           </li>
           <li class="min-w-0">
             <button class="tab-btn settings-tab"
+                    data-section="connections"
                     aria-pressed="false"
                     hx-get="{{ url_for('connections.list_connections') }}"
                     hx-target="#tab-body"
@@ -98,6 +109,7 @@
           </li>
           <li class="min-w-0">
             <button class="tab-btn settings-tab"
+                    data-section="admins"
                     aria-pressed="false"
                     hx-get="{{ url_for('admin_accounts.list_admins') }}"
                     hx-target="#tab-body"
@@ -113,6 +125,7 @@
           </li>
           <li class="min-w-0">
             <button class="tab-btn settings-tab"
+                    data-section="ldap"
                     aria-pressed="false"
                     hx-get="{{ url_for('settings.ldap_settings') }}"
                     hx-target="#tab-body"
@@ -130,6 +143,7 @@
           </li>
           <li class="min-w-0">
             <button class="tab-btn settings-tab"
+                    data-section="wizard"
                     aria-pressed="false"
                     hx-get="{{ url_for('wizard_admin.list_steps') }}"
                     hx-target="#tab-body"
@@ -146,6 +160,7 @@
           </li>
           <li class="min-w-0">
             <button class="tab-btn settings-tab"
+                    data-section="playback"
                     aria-pressed="false"
                     hx-get="{{ url_for('playback_sync.index') }}"
                     hx-target="#tab-body"
@@ -163,6 +178,7 @@
           {% if is_plus_enabled %}
             <li class="min-w-0">
               <button class="tab-btn settings-tab"
+                      data-section="audit"
                       aria-pressed="false"
                       hx-get="/plus/audit/"
                       hx-target="#tab-body"
@@ -181,6 +197,7 @@
           {% endif %}
           <li class="min-w-0">
             <button class="tab-btn settings-tab"
+                    data-section="email"
                     aria-pressed="false"
                     hx-get="{{ url_for('settings.invitation_email_settings') }}"
                     hx-target="#tab-body"
@@ -197,7 +214,11 @@
             </button>
           </li>
           <li class="min-w-0">
-            <a class="settings-tab" href="{{ url_for('admin.hub_settings') }}">
+            <a class="tab-btn settings-tab"
+               data-section="hub"
+               href="{{ url_for('admin.hub_settings') }}"
+               hx-get="{{ url_for('admin.hub_settings') }}"
+               hx-target="#tab-body">
               <svg class="w-4 h-4"
                    fill="none"
                    stroke="currentColor"
@@ -209,7 +230,11 @@
             </a>
           </li>
           <li class="min-w-0">
-            <a class="settings-tab" href="{{ url_for('admin.seerr_settings') }}">
+            <a class="tab-btn settings-tab"
+               data-section="seerr"
+               href="{{ url_for('admin.seerr_settings') }}"
+               hx-get="{{ url_for('admin.seerr_settings') }}"
+               hx-target="#tab-body">
               <svg class="w-4 h-4"
                    fill="none"
                    stroke="currentColor"
@@ -226,29 +251,9 @@
       <!-- Tab Content -->
       <div id="tab-body"
            hx-on::before-swap="if (event.detail.xhr.status === 400 &amp;&amp; event.detail.xhr.responseURL.includes('/settings/invitation-email')) { event.detail.shouldSwap = true; event.detail.isError = false; }"
-           class="animate__animated animate__fadeIn animated__fastest"></div>
+           class="min-w-0 animate__animated animate__fadeIn animated__fastest">
+        {% block settings_content %}{% endblock %}
+      </div>
     </div>
   </section>
-  {# ───────────────── Settings tab highlighting ───────────────── #}
-  <script>
-      function setActiveTab(btn) {
-          if (!btn || !btn.matches("#settings-tabs .tab-btn")) return;
-          document.querySelectorAll("#settings-tabs .tab-btn").forEach((item) => {
-              item.setAttribute("aria-pressed", item === btn ? "true" : "false");
-          });
-          const body = document.getElementById("tab-body");
-          const content = body?.closest("#content");
-          if (content && body.getBoundingClientRect().top < content.getBoundingClientRect().top) {
-              body.scrollIntoView({ block: "start" });
-          }
-      }
-
-      // Settings is inserted repeatedly by HTMX; keep one delegated listener.
-      if (!window.wizarrSettingsTabsBound) {
-          window.wizarrSettingsTabsBound = true;
-          document.body.addEventListener("htmx:afterRequest", (event) => {
-              if (event.detail.successful) setActiveTab(event.detail.elt);
-          });
-      }
-  </script>
 {% endblock main %}

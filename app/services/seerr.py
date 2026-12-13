@@ -19,9 +19,15 @@ from app.services import portal_auth as auth
 from app.services.identity_linking import EXPLICIT_LINK_SOURCES
 
 _KEY = "member_seerr_private"
-# Seerr 3.x Permission enum: ADMIN, MANAGE_SETTINGS, MANAGE_USERS,
-# MANAGE_REQUESTS, MANAGE_ISSUES, MANAGE_BLOCKLIST.
-_MANAGEMENT = 2 | 4 | 8 | 16 | 1048576 | 268435456
+# Seerr 3.x Permission flags. Use the same list for checks and admin feedback.
+_MANAGEMENT = {
+    2: "Admin",
+    4: "Manage Settings",
+    8: "Manage Users",
+    16: "Manage Requests",
+    1048576: "Manage Issues",
+    268435456: "Manage Blocklist",
+}
 
 
 class SeerrLink(db.Model):
@@ -114,8 +120,22 @@ def _call(cfg, path, *, uid=None, params=None, data=None, expect_empty=False):
     return result
 
 
+def management_permissions(value):
+    if type(value) is not int or value < 0:
+        return None
+    return [name for flag, name in _MANAGEMENT.items() if value & flag]
+
+
 def safe_permissions(value):
-    return type(value) is int and value >= 0 and not value & _MANAGEMENT
+    return management_permissions(value) == []
+
+
+class UnsafeDefaults(SeerrError):
+    def __init__(self, value):
+        super().__init__(
+            "New account creation is unavailable. Ask your administrator to review Seerr’s default permissions."
+        )
+        self.value = value
 
 
 def check(cfg):
@@ -123,9 +143,7 @@ def check(cfg):
         raise SeerrError("Use the main Seerr instance API key.")
     main = _call(cfg, "/settings/main")
     if cfg.get("auto") and not safe_permissions(main.get("defaultPermissions")):
-        raise SeerrError(
-            "Remove management permissions from Seerr defaults before creating members."
-        )
+        raise UnsafeDefaults(main.get("defaultPermissions"))
     return main
 
 

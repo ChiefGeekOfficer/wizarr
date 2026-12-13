@@ -62,11 +62,32 @@ def _selected():
     raise seerr.SeerrError("Choose an approved portal member.")
 
 
+def _defaults_help(value):
+    permissions = seerr.management_permissions(value)
+    if permissions:
+        reason = _(
+            "New Seerr accounts would receive elevated permissions (%(permissions)s). In Seerr → Settings → Users → Default Permissions, turn off those permissions and save.",
+            permissions=", ".join(permissions),
+        )
+    else:
+        reason = _(
+            "Wizarr connected to Seerr but couldn’t verify the default permissions. Review Settings → Users → Default Permissions in Seerr. Wizarr needs to read these settings before it can create accounts."
+        )
+    return (
+        reason
+        + "\n\n"
+        + _(
+            "Try again here, or uncheck “Let approved members create their Seerr account on first use” and link existing accounts manually."
+        )
+    )
+
+
 def settings():
     message = (
         _MESSAGES.get(request.args.get("done")) if request.method == "GET" else None
     )
     error = None
+    warning = None
     cfg = seerr.config()
     selected = None
     query = ""
@@ -90,9 +111,7 @@ def settings():
                     "Connected to Seerr. The API key works and settings are readable."
                 )
                 if not seerr.safe_permissions(main.get("defaultPermissions")):
-                    message = _(
-                        "Connected. Check Seerr’s default permissions before enabling new accounts."
-                    )
+                    warning = _defaults_help(main.get("defaultPermissions"))
             elif action == "verify":
                 member = seerr.member(_selected())
                 message = _(
@@ -126,7 +145,30 @@ def settings():
             if action in _MESSAGES:
                 return redirect(url_for("admin.seerr_settings", done=action), 303)
         except seerr.SeerrError as exc:
-            error = str(exc)
+            error = (
+                _defaults_help(exc.value)
+                if isinstance(exc, seerr.UnsafeDefaults)
+                else str(exc)
+            )
+            if action == "save":
+                if request.headers.get("HX-Target") == "tab-body":
+                    # Keep the original inputs mounted. Never echo a submitted API key.
+                    response = make_response(error, 400)
+                    response.mimetype = "text/plain"
+                    response.headers["Cache-Control"] = "private, no-store"
+                    response.headers["X-Settings-Error"] = "seerr"
+                    return response
+                cfg = {
+                    **cfg,
+                    "url": form.get("url", ""),
+                    "public_url": form.get("public_url", ""),
+                    **{
+                        name: form.get(name) == "yes"
+                        for name in ("enabled", "auto", "passwords")
+                    },
+                }
+                if form.get("key"):
+                    error += " " + _("Re-enter the API key before saving.")
     members, stale = _members() if cfg.get("secret") else ([], [])
     response = make_response(
         render_template(
@@ -143,9 +185,11 @@ def settings():
             query=query,
             matches=matches,
             message=message,
+            warning=warning,
             error=error,
         ),
         400 if error else 200,
     )
     response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Settings-Panel"] = "1"
     return response

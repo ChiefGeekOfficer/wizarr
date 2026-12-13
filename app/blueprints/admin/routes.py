@@ -93,6 +93,20 @@ def seerr_settings():
     return seerr.settings()
 
 
+@admin_bp.get("/admin/hub/address/<int:server_id>")
+@login_required
+@limiter.limit("60 per minute")
+def hub_address(server_id):
+    from app.services.hub_discovery import discover
+
+    server = db.get_or_404(MediaServer, server_id)
+    if server.server_type not in ("emby", "jellyfin"):
+        abort(404)
+    response = jsonify(address=discover(server))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @admin_bp.route("/admin/hub", methods=["GET", "POST"])
 @login_required
 def hub_settings():

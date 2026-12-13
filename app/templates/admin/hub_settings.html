@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "settings/_panel.html" if request.headers.get("HX-Target") == "tab-body" else "settings/index.html" %}
 {% import "playback_sync/_ui.html" as ui %}
 {% block title %}{{ _("Hub settings") }}{% endblock %}
 {% macro resource_row(label='',url='') %}
@@ -23,15 +23,26 @@
             onclick="this.closest('.hub-resource').remove()">{{ ui.icon("remove") }} {{ _("Remove") }}</button>
   </div>
 {% endmacro %}
-{% block main %}
+{% block settings_content %}
   <link rel="stylesheet"
         href="{{ url_for('static', filename='css/playback-sync.css') }}">
   <link rel="stylesheet"
         href="{{ url_for('static', filename='css/hub-settings.css') }}">
-  <div class="playback ps-page">
-    <main class="ps-container ps-stack hub-settings">
+  <div class="playback"
+       data-panel="hub"
+       data-hidden-label="{{ _('Hidden') }}"
+       data-empty-label="{{ _('No link') }}"
+       data-invalid-label="{{ _('Enter a public HTTPS address') }}"
+       data-replace-label="{{ _('Replace this Hub override with the detected address?') }}"
+       data-checking-label="{{ _('Checking the server…') }}"
+       data-unavailable-label="{{ _('No public HTTPS address detected. Check the server’s network settings or enter an override.') }}"
+       data-different-label="{{ _('Server reports a different address') }}"
+       data-detected-label="{{ _('Detected on server') }}">
+    <div class="ps-stack hub-settings">
       <nav class="ps-heading">
-        <a class="ps-back" href="{{ url_for('admin.dashboard') }}">{{ ui.icon("back") }} {{ _("Dashboard") }}</a>
+        <a class="ps-back"
+           data-switch="general"
+           href="{{ url_for('settings.page') }}">{{ ui.icon("back") }} {{ _("Settings") }}</a>
         <a class="ps-link" href="{{ url_for('portal.index') }}">{{ _("Open Hub") }}</a>
       </nav>
       <header>
@@ -43,7 +54,12 @@
       {% elif saved %}
         <p class="ps-notice ps-green" role="status">{{ ui.icon("check") }} {{ _("Hub settings saved.") }}</p>
       {% endif %}
-      <form method="post" class="ps-stack">
+      <form method="post"
+            action="{{ url_for('admin.hub_settings') }}"
+            hx-post="{{ url_for('admin.hub_settings') }}"
+            hx-target="#tab-body"
+            class="ps-stack"
+            data-settings-form>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="ps-panel">
           <label>
@@ -57,36 +73,59 @@
         <section class="ps-panel ps-stack">
           <div>
             <h2>{{ _("Service links") }}</h2>
-            <p class="ps-muted">{{ _("Leave a server address blank to use the External URL saved in Wizarr under Settings → Servers. Changes in the media apps do not update Wizarr. Hiding a shortcut does not revoke access.") }}</p>
             <p class="ps-muted">
-              {{ _("When enabled, Discover & request replaces the request site shortcuts below.") }}
-              <a class="ps-link" href="{{ url_for('admin.seerr_settings') }}">{{ _("Set up Seerr requests") }}</a>
+              {{ _("Blank overrides use the External URL in Wizarr. Review detected changes and save to publish them in the Hub.") }}
+              <a class="ps-link"
+                 data-switch="servers"
+                 href="{{ url_for('settings.page', tab='servers') }}">{{ _("Edit servers") }}</a>
+            </p>
+            <p class="ps-muted">
+              {{ _("Centralized Seerr is on. Per-server request links are saved but hidden.") if centralized else _("Use public HTTPS links for members.") }}
+              <a class="ps-link"
+                 data-switch="seerr"
+                 href="{{ url_for('admin.seerr_settings') }}">{{ _("Seerr settings") }}</a>
             </p>
           </div>
-          <p class="ps-notice ps-blue">{{ ui.icon("link") }} {{ _("Use public HTTPS addresses without credentials, query strings or fragments. For request sites, enter the address members use in their browser.") }}</p>
           {% for server,links in services %}
             <div class="hub-server">
               <div class="ps-media">
                 {{ ui.logo(server.server_type) }}
                 <strong>{{ server.name }}</strong>
               </div>
-              {% for link in links %}
-                <div class="hub-destination">
-                  <label>
-                    {{ _("Server address") if loop.first else link.name }}
-                    <input type="url"
-                           name="url_{{ link.key }}"
-                           value="{{ link.url }}"
-                           maxlength="2048"
-                           placeholder="{{ link.default or _('No public address available') }}">
-                  </label>
-                  <label class="hub-hide">
-                    <input type="checkbox"
-                           name="hide_{{ link.key }}"
-                           value="yes"
-                           {% if link.hidden %}checked{% endif %}>
-                    {{ _("Hide link") }}
-                  </label>
+              {% for link in (links[:1] if centralized else links) %}
+                <div class="hub-link-editor" data-default="{{ link.default or '' }}">
+                  <div class="hub-destination">
+                    <label>
+                      {{ _("Hub address override") if loop.first else link.name }}
+                      <input type="url"
+                             name="url_{{ link.key }}"
+                             value="{{ link.url }}"
+                             maxlength="2048"
+                             placeholder="{{ _('Use Wizarr default') if link.default else _('Enter a public HTTPS address') }}">
+                    </label>
+                    <label class="hub-hide">
+                      <input type="checkbox"
+                             name="hide_{{ link.key }}"
+                             value="yes"
+                             {% if link.hidden %}checked{% endif %}>
+                      {{ _("Hide link") }}
+                    </label>
+                  </div>
+                  <p class="ps-muted">{{ _("Wizarr default") }} · <bdi>{{ link.default or _("No public address available") }}</bdi></p>
+                  {% if loop.first and server.server_type in ("emby","jellyfin") %}
+                    <div class="hub-discovery"
+                         data-discover="{{ url_for('admin.hub_address',server_id=server.id) }}">
+                      <div role="status" class="ps-muted" data-result></div>
+                      <div class="ps-actions">
+                        <button type="button" class="ps-button" data-refresh>{{ _("Refresh from server") }}</button>
+                        <button type="button"
+                                class="ps-button ps-primary"
+                                data-apply
+                                hidden>{{ _("Use detected address") }}</button>
+                      </div>
+                    </div>
+                  {% endif %}
+                  <p class="hub-preview">{{ _("Member preview") }} · <bdi data-preview></bdi></p>
                 </div>
               {% endfor %}
             </div>
@@ -117,9 +156,11 @@
         </section>
         <div class="ps-actions">
           <button type="submit" class="ps-button ps-primary">{{ _("Save Hub settings") }}</button>
-          <a class="ps-button" href="{{ url_for('admin.dashboard') }}">{{ _("Cancel") }}</a>
+          <a class="ps-button"
+             data-switch="general"
+             href="{{ url_for('settings.page') }}">{{ _("Cancel") }}</a>
         </div>
       </form>
-    </main>
+    </div>
   </div>
 {% endblock %}

@@ -214,3 +214,24 @@ def test_shared_identity(account, remote, session):
     client = seerr.member(auth.approved_accounts(other.email), provision=True)
     assert client.user_id == seerr.member(auth.approved_accounts(EMAIL)).user_id
     assert seerr.SeerrLink.query.one().email == EMAIL.lower()
+
+
+def test_failed_save_never_echoes_key(admin_client, remote):
+    form = {
+        "action": "save",
+        "url": BASE,
+        "public_url": "https://request.example.org",
+        "key": KEY,
+        "auto": "yes",
+        "enabled": "yes",
+        "passwords": "yes",
+    }
+    remote.defaults = 2 | 32
+    response = admin_client.post(PATH, data=form, headers={"HX-Target": "tab-body"})
+    assert response.status_code == 400 and response.mimetype == "text/plain"
+    assert "Admin" in response.text and KEY not in response.text
+    response = admin_client.post(PATH, data=form)
+    assert response.status_code == 400 and KEY not in response.text
+    assert BASE in response.text and form["public_url"] in response.text
+    assert "Re-enter the API key" in response.text
+    assert not seerr.config()

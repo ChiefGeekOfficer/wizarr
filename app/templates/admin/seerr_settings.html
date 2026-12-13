@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "settings/_panel.html" if request.headers.get("HX-Target") == "tab-body" else "settings/index.html" %}
 {% import "playback_sync/_ui.html" as ui %}
 {% block title %}{{ _("Seerr requests") }}{% endblock %}
 {% macro fields(action, user=None) %}
@@ -6,7 +6,10 @@
   {% if user %}<input type="hidden" name="account" value="{{ user.id }}">{% endif %}
 {% endmacro %}
 {% macro unlink(link) %}
-  <form method="post">
+  <form method="post"
+        action="{{ url_for('admin.seerr_settings') }}"
+        hx-post="{{ url_for('admin.seerr_settings') }}"
+        hx-target="#tab-body">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {{ fields("remove") }}
     <input type="hidden" name="person" value="{{ link.person }}">
@@ -14,16 +17,20 @@
     <button class="ps-button ps-danger">{{ _("Remove link") }}</button>
   </form>
 {% endmacro %}
-{% block main %}
+{% block settings_content %}
   <link rel="stylesheet"
         href="{{ url_for('static',filename='css/playback-sync.css') }}">
   <link rel="stylesheet"
         href="{{ url_for('static',filename='css/hub-settings.css') }}">
-  <div class="playback ps-page">
-    <main class="ps-container ps-stack hub-settings">
+  <div class="playback" data-panel="seerr">
+    <div class="ps-stack hub-settings">
       <nav class="ps-heading">
-        <a class="ps-back" href="{{ url_for('admin.dashboard') }}">{{ ui.icon("back") }} {{ _("Dashboard") }}</a>
-        <a class="ps-link" href="{{ url_for('admin.hub_settings') }}">{{ _("Hub settings") }}</a>
+        <a class="ps-back"
+           data-switch="general"
+           href="{{ url_for('settings.page') }}">{{ ui.icon("back") }} {{ _("Settings") }}</a>
+        <a class="ps-link"
+           data-switch="hub"
+           href="{{ url_for('admin.hub_settings') }}">{{ _("Hub settings") }}</a>
       </nav>
       <header>
         <h1 class="ps-title">{{ _("Seerr requests") }}</h1>
@@ -31,13 +38,19 @@
       </header>
       {% if error %}
         <p class="ps-notice ps-red" role="alert">{{ ui.icon("warning") }} {{ error }}</p>
+      {% elif warning %}
+        <p class="ps-notice ps-amber" role="status">{{ ui.icon("warning") }} {{ warning }}</p>
       {% elif message %}
         <p class="ps-notice ps-green" role="status">{{ ui.icon("check") }} {{ _(message) }}</p>
       {% endif %}
       {% if selected and not error %}
         <section class="ps-panel ps-stack">
           <h2>{{ _("Link requests for") }} {{ selected.username }}</h2>
-          <form method="post" class="hub-destination">
+          <form method="post"
+                action="{{ url_for('admin.seerr_settings') }}"
+                hx-post="{{ url_for('admin.seerr_settings') }}"
+                hx-target="#tab-body"
+                class="hub-destination">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             {{ fields("search",selected) }}
             <label>
@@ -47,7 +60,11 @@
           </form>
           <p class="ps-muted">{{ _("Only regular, unlinked Seerr members appear. Search another address if their Plex email differs.") }}</p>
           {% for match in matches %}
-            <form method="post" class="hub-server ps-stack">
+            <form method="post"
+                  action="{{ url_for('admin.seerr_settings') }}"
+                  hx-post="{{ url_for('admin.seerr_settings') }}"
+                  hx-target="#tab-body"
+                  class="hub-server ps-stack">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               {{ fields("link",selected) }}
               <input type="hidden" name="token" value="{{ match.token }}">
@@ -68,13 +85,21 @@
         <div class="ps-heading">
           <h2>{{ _("Main connection") }}</h2>
           {% if connected %}
-            <form method="post">
+            <form method="post"
+                  action="{{ url_for('admin.seerr_settings') }}"
+                  hx-post="{{ url_for('admin.seerr_settings') }}"
+                  hx-target="#tab-body">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               {{ fields("check") }}<button class="ps-button">{{ _("Check connection") }}</button>
             </form>
           {% endif %}
         </div>
-        <form method="post" class="ps-stack">
+        <form method="post"
+              action="{{ url_for('admin.seerr_settings') }}"
+              hx-post="{{ url_for('admin.seerr_settings') }}"
+              hx-target="#tab-body"
+              class="ps-stack"
+              data-settings-form>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           {{ fields("save") }}
           <label>
@@ -120,8 +145,16 @@
             {{ _("Allow members to set or reset their local Seerr password") }}
           </label>
           <p class="ps-muted">{{ _("Enable local sign-in in Seerr first. When the Seerr email matches an approved address, any shared sign-in can reset that password. Plex passwords stay unchanged.") }}</p>
-          <div>
+          <div data-save-error
+               tabindex="-1"
+               role="alert"
+               class="ps-notice ps-red"
+               hidden></div>
+          <div class="ps-actions">
             <button class="ps-button ps-primary">{{ _("Save settings") }}</button>
+            <a class="ps-button"
+               data-switch="general"
+               href="{{ url_for('settings.page') }}">{{ _("Cancel") }}</a>
           </div>
         </form>
       </section>
@@ -149,7 +182,10 @@
                 {% if item.link %}
                   <div class="ps-actions">
                     {% if active and not item.problem %}
-                      <form method="post">
+                      <form method="post"
+                            action="{{ url_for('admin.seerr_settings') }}"
+                            hx-post="{{ url_for('admin.seerr_settings') }}"
+                            hx-target="#tab-body">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         {{ fields("verify",item.user) }}
                         <button class="ps-button">{{ _("Check link") }}</button>
@@ -158,7 +194,10 @@
                     {{ unlink(item.link) }}
                   </div>
                 {% elif not item.problem %}
-                  <form method="post">
+                  <form method="post"
+                        action="{{ url_for('admin.seerr_settings') }}"
+                        hx-post="{{ url_for('admin.seerr_settings') }}"
+                        hx-target="#tab-body">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     {{ fields("search",item.user) }}<button class="ps-button">{{ _("Find in Seerr") }}</button>
                   </form>
@@ -179,6 +218,6 @@
           </section>
         {% endif %}
       {% endif %}
-    </main>
+    </div>
   </div>
 {% endblock %}

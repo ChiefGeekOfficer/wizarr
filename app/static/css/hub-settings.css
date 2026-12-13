@@ -18,3 +18,11 @@
   .hub-settings .hub-resource, .hub-settings .hub-destination { grid-template-columns: minmax(0,1fr); gap: .6rem; }
   .hub-settings .hub-resource + .hub-resource { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 }
+.hub-link-editor { min-width: 0; overflow-wrap: anywhere; }
+.hub-link-editor + .hub-link-editor { border-top: 1px solid var(--line); margin-top: 1rem; }
+.hub-discovery .ps-actions { margin-top: .65rem; }
+.hub-discovery .ps-amber { padding: .55rem .75rem; border-radius: .55rem; }
+.hub-discovery [hidden] { display: none; }
+.hub-preview { background: var(--soft); margin-top: .75rem; border-radius: .6rem; padding: .65rem .8rem; font-weight: 550; }
+.hub-settings [data-save-error][hidden] { display: none; }
+.hub-settings [data-save-error] { white-space: pre-line; }
