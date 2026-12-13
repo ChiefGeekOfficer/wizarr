@@ -62,7 +62,7 @@ def test_deleting_own_account_signs_this_browser_out(admin_client, session, admi
         f"/settings/admins/?delete={admin_user.id}", headers=HTMX
     )
 
-    assert response.headers["HX-Redirect"] == "/login"
+    assert response.headers["HX-Redirect"] == "/admin/login"
     assert AdminAccount.query.count() == 1
     assert admin_client.get("/admin").status_code == 302
     with admin_client.session_transaction() as sess:

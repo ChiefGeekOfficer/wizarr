@@ -1,8 +1,7 @@
 """Explicit delivery of existing-account setup links through the saved SMTP transport."""
 
 from datetime import UTC, datetime, timedelta
-from email.message import EmailMessage
-from email.utils import format_datetime, formataddr
+from email.utils import format_datetime
 from urllib.parse import quote
 
 from cryptography.fernet import InvalidToken
@@ -12,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.models import EmbyConnectSetup, EmbyConnectSetupMail
 from app.services import invitation_email
+from app.services.branding import member_message, member_name
 
 MAIL_LEASE = timedelta(minutes=10)
 COOLDOWN = timedelta(seconds=60)
@@ -48,15 +48,12 @@ def delivery_details(setup):
 
 
 def _message(setup, config, key, *, verification=False):
-    message = EmailMessage()
-    message["From"] = formataddr(
-        (config.get("from_name") or "Wizarr", config["from_email"])
-    )
-    message["To"] = setup.recipient_email
-    message["Subject"] = (
+    message = member_message(
+        config,
+        setup.recipient_email,
         "Verify Emby Connect for your existing account"
         if verification
-        else "Set up Emby Connect for your existing account"
+        else "Set up Emby Connect for your existing account",
     )
     message["Date"] = format_datetime(datetime.now(UTC))
     domain = config["from_email"].rsplit("@", 1)[1]
@@ -75,12 +72,13 @@ def _message(setup, config, key, *, verification=False):
         else "Connect is a separate optional account and may require signup, email confirmation and PIN verification. "
     )
     message.set_content(
-        introduction
+        f"{member_name()}\n\n"
+        + introduction
         + "Open your personal link on your phone or computer:\n"
         + link(setup, config)
         + "\n\nThis does not create another server account or change your password or library access. "
         + next_steps
-        + "Wizarr never asks for your Connect password.\n\n"
+        + "We never ask for your Connect password.\n\n"
         + f"This personal link expires on {expires}. Keep it private. "
         "After starting, continue in the same browser.\n"
     )

@@ -1,0 +1,11 @@
+.portal .member-auth {
+  padding: 0;
+  box-shadow: 0 12px 32px -12px rgb(27 18 52 / 15%);
+}
+
+.member-auth #code {
+  font: 600 1.5rem/1.5 ui-monospace, monospace;
+  letter-spacing: .45em;
+  text-indent: .45em;
+  text-align: center;
+}

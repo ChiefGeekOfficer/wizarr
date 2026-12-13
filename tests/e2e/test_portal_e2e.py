@@ -49,6 +49,7 @@ def portal_inbox(session, admin_user, monkeypatch):
         user.set_accessible_libraries(["Movies", "TV"] if service == "emby" else ["TV"])
         users.append(user)
     session.add(Settings(key="portal_requests_enabled", value="true"))
+    session.add(Settings(key="member_name", value="My Terawhat"))
     session.add_all(users)
     session.flush()
     portal_auth.grant_portal(users, True)
@@ -86,7 +87,7 @@ def test_member_portal(page, guarded_url, portal_inbox, width, monkeypatch):  # 
     page.get_by_role("link", name="Manage my media account").click()
     capture(page, f"login-{width}.png")
     page.get_by_label("Email address").fill("jane@example.org")
-    page.get_by_role("button", name="Send sign-in link").click()
+    page.get_by_role("button", name="Send sign-in code").click()
     expect(page.get_by_role("heading", name="Check your inbox")).to_be_visible()
     link = re.search(r"/account/confirm\?token=[\w-]+", portal_inbox[0])
     assert link
@@ -128,7 +129,7 @@ def test_member_portal(page, guarded_url, portal_inbox, width, monkeypatch):  # 
     page.get_by_role("button", name="Send request").click()
     expect(page.get_by_text("Awaiting review")).to_be_visible()
     page.get_by_role("button", name="Sign out").click()
-    expect(page.get_by_role("button", name="Send sign-in link")).to_be_visible()
+    expect(page.get_by_role("button", name="Send sign-in code")).to_be_visible()
     assert "jane@example.org" not in page.content()
 
 
@@ -222,3 +223,29 @@ def test_admin_portal_server_request(invite_admin, session):  # noqa: F811
     page.get_by_role("button", name="Home", exact=True).click()
     expect(page.get_by_role("heading", name="Dashboard")).to_be_visible()
     expect(page.get_by_role("button", name="Review requests")).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_cross_device_code(page, browser, guarded_url, portal_inbox, width):  # noqa: F811
+    page.set_viewport_size({"width": width, "height": 960})
+    page.goto(f"{guarded_url}/")
+    expect(page.get_by_text("My Terawhat", exact=True)).to_be_visible()
+    page.get_by_label("Email address").fill("jane@example.org")
+    page.get_by_role("button", name="Send sign-in code").click()
+    expect(page.get_by_label("6-digit code")).to_be_visible()
+    capture(page, f"code-{width}.png")
+    code = re.search(r"\b[0-9]{6}\b", portal_inbox[0])
+    link = re.search(r"/account/confirm\?token=[\w-]+", portal_inbox[0])
+    assert code and link
+    phone = browser.new_page(viewport={"width": 390, "height": 844})
+    try:
+        phone.goto(guarded_url + link.group())
+        confirm = phone.get_by_role("button", name="Sign in to my account")
+        expect(confirm).to_be_visible()
+        page.get_by_label("6-digit code").fill(code.group())
+        page.get_by_role("button", name="Sign in", exact=True).click()
+        expect(page.get_by_role("heading", name="My account")).to_be_visible()
+        confirm.click()
+        expect(phone.get_by_role("alert")).to_contain_text("invalid or has expired")
+    finally:
+        phone.close()

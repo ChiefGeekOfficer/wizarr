@@ -48,6 +48,16 @@
                   {% for err in form.server_name.errors %}<p class="text-red-500 text-sm mt-1">{{ err }}</p>{% endfor %}
                 </div>
                 <div class="col-span-1 md:col-span-2">
+                  {{ form.member_name.label(class="block mb-2 text-sm font-medium text-gray-900 dark:text-white") }}
+                  {{ form.member_name(class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary focus:border-primary block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white", maxlength=80, placeholder=form.server_name.data or "Wizarr", aria_describedby="member-name-help") }}
+                  <p id="member-name-help"
+                     class="text-xs text-gray-600 dark:text-gray-400 mt-1">
+                    {{ _("Shown on member pages and in account and invitation emails. Leave blank to use the display name. This does not change your public URL or administrator pages.") }}
+                  </p>
+                  {% for err in form.member_name.errors %}<p class="text-red-500 text-sm mt-1"
+   role="alert">{{ err }}</p>{% endfor %}
+                </div>
+                <div class="col-span-1 md:col-span-2">
                   {{ form.cinema_posters_source.label(class="block mb-2 text-sm font-medium text-gray-900 dark:text-white") }}
                   {{ form.cinema_posters_source(class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary focus:border-primary block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white") }}
                   <p class="text-xs text-gray-600 dark:text-gray-400 mt-1">

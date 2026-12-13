@@ -17,7 +17,14 @@ from flask import (
 from flask_babel import gettext as _
 
 from app.extensions import db, limiter
-from app.models import Invitation, MediaServer, Settings, User, invitation_servers
+from app.models import (
+    AdminAccount,
+    Invitation,
+    MediaServer,
+    Settings,
+    User,
+    invitation_servers,
+)
 from app.services import plex_join
 from app.services.invites import (
     claim_invitation,
@@ -83,11 +90,10 @@ def _apply_safe_media_user_policy(
 # ─── Landing “/” ──────────────────────────────────────────────────────────────
 @public_bp.route("/")
 def root():
-    # check if admin_username exists
-    admin_setting = Settings.query.filter_by(key="admin_username").first()
-    if not admin_setting:
-        return redirect("/setup/")  # installation wizard
-    return redirect("/admin")
+    """Keep initial setup reachable, then welcome members regardless of admin state."""
+    if not AdminAccount.query.first():
+        return redirect(url_for("setup.onboarding"))
+    return redirect(url_for("portal.index"))
 
 
 # ─── Favicon ─────────────────────────────────────────────────────────────────

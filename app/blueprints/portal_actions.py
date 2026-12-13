@@ -8,7 +8,7 @@ from flask_login import login_required
 from sqlalchemy.exc import IntegrityError
 
 from app.blueprints.admin.routes import admin_bp
-from app.blueprints.portal import portal_accounts, portal_bp
+from app.blueprints.portal import _end_portal_session, portal_accounts, portal_bp
 from app.extensions import db, limiter
 from app.models import PasswordResetToken, User
 from app.services import portal_auth as auth
@@ -116,7 +116,7 @@ def _in_use(address):
 @portal_bp.post("/email")
 @limiter.limit("5 per hour")
 def change_email():
-    accounts = portal_accounts()
+    accounts = portal_accounts(fresh=True)
     try:
         address = email_address(request.form.get("email", ""))
     except ValueError:
@@ -138,7 +138,7 @@ def change_email():
         auth.send_link(
             address,
             url_for("portal.confirm_email", token=token),
-            _("Confirm your new Wizarr email"),
+            _("Confirm your new email address"),
             _("Open this link in the browser where you requested the change."),
         )
     return _home(
@@ -150,7 +150,7 @@ def change_email():
 @portal_bp.route("/email-confirm", methods=["GET", "POST"])
 @limiter.limit("20 per hour")
 def confirm_email():
-    accounts = portal_accounts()
+    accounts = portal_accounts(fresh=True)
     if request.method == "GET":
         if (
             not session.get("portal_new_email")
@@ -184,7 +184,5 @@ def confirm_email():
         identity.primary_email = address
     auth.grant_portal(accounts, True)
     db.session.commit()
-    session.pop("portal_email_nonce", None)
-    session.pop("portal_new_email", None)
-    session.pop("portal", None)
+    _end_portal_session()
     return _home(_("Email updated. Sign in with your new address."), True)

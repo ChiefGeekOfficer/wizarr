@@ -84,7 +84,21 @@
       </article>
     {% endfor %}
   </section>
-  {% if password_accounts or sync_available %}
+  {% if not fresh_login %}
+    <section class="portal-card member-verify">
+      <div>
+        <h2 class="portal-heading">{{ _("Verify your email to make changes") }}</h2>
+        <p class="portal-muted">{{ _("Verify again before updating your password, sign-in email, server access or other trusted browsers.") }}</p>
+      </div>
+      <form method="post" action="{{ url_for('portal.index') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit"
+                name="action"
+                value="verify_again"
+                class="portal-button">{{ _("Verify again") }}</button>
+      </form>
+    </section>
+  {% elif password_accounts or sync_available %}
     <div class="grid items-start gap-5
                 {% if password_accounts and sync_available %}md:grid-cols-2{% endif %}">
       {% if password_accounts %}
@@ -153,11 +167,12 @@
     {% include "portal/_playback.html" %}
   {% endif %}
   {% include "portal/_extras.html" %}
+  {% include "portal/_devices.html" %}
   <section id="help" class="portal-card scroll-mt-4">
     <h2 class="portal-heading mb-2">{{ _("Setup and help") }}</h2>
     <details>
       <summary class="min-h-11 cursor-pointer py-3 font-medium">{{ _("How do I sign in on a new device?") }}</summary>
-      <p class="portal-muted pb-3">{{ _("Install the app for your media server. If prompted for a server address, use the one your administrator shared. Sign in with the username above and your media password. The email sign-in link only opens this account page.") }}</p>
+      <p class="portal-muted pb-3">{{ _("Install the app for your media server. If prompted for a server address, use the one your administrator shared. Sign in with the username above and your media password. The emailed code or link only opens this account page.") }}</p>
     </details>
     <details class="border-t dark:border-gray-700">
       <summary class="min-h-11 cursor-pointer py-3 font-medium">{{ _("What if I can’t see a server or library?") }}</summary>

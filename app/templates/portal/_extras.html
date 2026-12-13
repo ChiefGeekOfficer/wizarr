@@ -42,24 +42,26 @@
     </section>
   {% endif %}
   <div class="{% if requests_enabled or access_requests %}space-y-5{% else %}contents{% endif %}">
-    <section class="portal-card space-y-3">
-      <h2 class="portal-heading">{{ _("Change sign-in email") }}</h2>
-      <p class="portal-muted">{{ _("Update the Wizarr address for the accounts shown here. Your Emby Connect login stays the same.") }}</p>
-      <form method="post"
-            action="{{ url_for('portal.change_email') }}"
-            class="space-y-3">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <label class="block">
-          {{ _("New email") }}
-          <input class="portal-field"
-                 type="email"
-                 name="email"
-                 autocomplete="email"
-                 required>
-        </label>
-        <button class="portal-button-secondary" type="submit">{{ _("Send verification link") }}</button>
-      </form>
-    </section>
+    {% if fresh_login %}
+      <section class="portal-card space-y-3">
+        <h2 class="portal-heading">{{ _("Change sign-in email") }}</h2>
+        <p class="portal-muted">{{ _("Update the sign-in address for the accounts shown here. Your Emby Connect login stays the same.") }}</p>
+        <form method="post"
+              action="{{ url_for('portal.change_email') }}"
+              class="space-y-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label class="block">
+            {{ _("New email") }}
+            <input class="portal-field"
+                   type="email"
+                   name="email"
+                   autocomplete="email"
+                   required>
+          </label>
+          <button class="portal-button-secondary" type="submit">{{ _("Send verification link") }}</button>
+        </form>
+      </section>
+    {% endif %}
     <section class="portal-card space-y-3">
       <h2 class="portal-heading">{{ _("Recent devices") }}</h2>
       {% for device in devices %}

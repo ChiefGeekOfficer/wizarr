@@ -20,7 +20,7 @@ from flask_babel import gettext as _
 from app.extensions import limiter
 from app.models import User
 from app.playback_models import PlaybackGroup
-from app.services import playback_sync
+from app.services import playback_sync, portal_devices, portal_login
 from app.services import portal_auth as auth
 from app.services import portal_sync as sync
 from app.services.portal_extras import portal_extras
@@ -56,19 +56,59 @@ def _clear_portal():
     session.pop("portal_new_email", None)
 
 
+def _start_session(state):
+    session["portal"] = {**state, "expires": time.time() + 1800}
+    regenerate = getattr(current_app.session_interface, "regenerate", None)
+    if regenerate:
+        regenerate(session)
+
+
+def _complete_login(payload):
+    remember = request.form.get("remember") == "1"
+    portal_devices.forget_current(clear_cookie=not remember)
+    _clear_portal()
+    if remember:
+        accounts = _resolve(payload)
+        if not accounts:
+            abort(403)
+        payload["device_id"] = portal_devices.remember(
+            accounts[0].id, payload["binding"]
+        )
+    _start_session(payload)
+    return redirect(url_for("portal.index"), code=303)
+
+
+def _end_portal_session():
+    portal_login.clear_challenge()
+    portal_devices.forget_current()
+    _clear_portal()
+
+
 def _signed_in() -> list[User]:
     state = session.get("portal")
     if state and state["expires"] > time.time() and auth.portal_available():
         accounts = _resolve(state)
-        if accounts:
+        if accounts and portal_devices.session_valid(state):
             return accounts
     _clear_portal()
+    # Restore only on an intentional visit, never while handling a form or link.
+    if (
+        request.method == "GET"
+        and request.endpoint == "portal.index"
+        and request.cookies.get(portal_devices.COOKIE)
+        and auth.portal_available()
+    ):
+        restored = portal_devices.restore()
+        if restored:
+            accounts, state = restored
+            _start_session(state)
+            return accounts
     return []
 
 
-def portal_accounts() -> list[User]:
+def portal_accounts(*, fresh=False) -> list[User]:
     accounts = _signed_in()
-    if not accounts:
+    if not accounts or (fresh and session["portal"].get("restored")):
         abort(403)
     return accounts
 
@@ -77,6 +117,9 @@ def _home(accounts, *, plan=None, password_results=None):
     return render_template(
         "portal/home.html",
         email=accounts[0].email.strip(),
+        fresh_login=not session["portal"].get("restored"),
+        trusted_browsers=portal_devices.trusted_browsers(session["portal"]["binding"]),
+        current_browser=session["portal"].get("device_id"),
         accounts=accounts,
         password_accounts=sync.password_accounts(accounts),
         sync_available=sync.sync_available(accounts),
@@ -87,10 +130,28 @@ def _home(accounts, *, plan=None, password_results=None):
     )
 
 
+def _requested_email():
+    if request.form.get("action") == "verify_again":
+        return session.get("portal", {}).get("email", "")
+    if request.form.get("resend") == "1":
+        return session.get("portal_challenge", {}).get("address", "")
+    return request.form.get("email", "").strip()
+
+
 def _email_key():
-    return hashlib.sha256(
-        request.form.get("email", "").strip().lower().encode()
-    ).hexdigest()
+    return hashlib.sha256(_requested_email().lower().encode()).hexdigest()
+
+
+def _login_form(*, sent=False, invalid=False, invalid_code=False):
+    challenge = session.get("portal_challenge") if sent else None
+    return render_template(
+        "portal/login.html",
+        available=auth.portal_available(),
+        sent=bool(challenge),
+        invalid=invalid,
+        invalid_code=invalid_code,
+        resend_after=portal_login.resend_after(challenge) if challenge else 0,
+    )
 
 
 @portal_bp.route("", methods=["GET", "POST"], strict_slashes=False)
@@ -98,68 +159,79 @@ def _email_key():
 @limiter.limit("3 per 15 minutes", methods=["POST"], key_func=_email_key)
 def index():
     if accounts := _signed_in():
-        return _home(accounts)
-    available = auth.portal_available()
-    sent = available and request.method == "POST"
-    if sent:
-        accounts = auth.approved_accounts(request.form.get("email", ""))
-        if accounts:
-            # Address the stored mailbox even if the submitted casing differs.
-            email = accounts[0].email.strip()
-            token = auth.issue_token(
-                {
-                    "purpose": "login",
-                    "email": email,
-                    "binding": auth.account_binding(accounts),
-                }
-            )
-            auth.send_link(
-                email,
-                f"/account/confirm?token={token}",
-                _("Sign in to your media account"),
-                _(
-                    "Open this link to manage your media account or reset a local password."
-                ),
-            )
-    return render_template(
-        "portal/login.html", available=available, sent=sent, invalid=False
+        if request.method != "POST" or request.form.get("action") != "verify_again":
+            return _home(accounts)
+        address = accounts[0].email.strip()
+        _end_portal_session()
+    else:
+        address = _requested_email()
+    if request.method == "POST" and auth.portal_available():
+        portal_login.begin(address)
+        return _login_form(sent=True)
+    return _login_form(sent=request.args.get("verify") == "1")
+
+
+def _finish_challenge(payload):
+    portal_login.clear_challenge()
+    # Session state must never contain the code verifier or retry counter.
+    return _complete_login(
+        {key: payload[key] for key in ("purpose", "email", "binding")}
     )
+
+
+@portal_bp.post("/code")
+@limiter.limit("15 per minute")
+def verify_code():
+    if auth.portal_available():
+        payload = portal_login.consume_code(request.form.get("code", ""))
+        if payload and _resolve(payload):
+            return _finish_challenge(payload)
+    return _login_form(sent=True, invalid_code=True), 400
 
 
 @portal_bp.route("/confirm", methods=["GET", "POST"])
 @limiter.limit("20 per minute")
 def confirm():
     # A mail scanner following the URL must not consume it or sign in.
-    available = auth.portal_available()
-    if available:
+    if auth.portal_available():
         if request.method != "POST":
             token = request.args.get("token", "")
             if len(token) == 43:
                 return render_template("portal/confirm.html", token=token)
         else:
-            payload = auth.consume_token(request.form.get("token", ""), "login")
+            token = request.form.get("token", "")
+            payload = auth.consume_token(token, "login")
             if payload and _resolve(payload):
-                _clear_portal()
-                session["portal"] = {**payload, "expires": time.time() + 1800}
-                regenerate = getattr(current_app.session_interface, "regenerate", None)
-                if regenerate:
-                    regenerate(session)
-                return redirect(url_for("portal.index"), code=303)
-    return render_template(
-        "portal/login.html", available=available, sent=False, invalid=True
-    ), 400
+                return _finish_challenge(payload)
+            if session.get("portal_challenge", {}).get("digest") == auth._digest(token):
+                session.pop("portal_challenge")
+    return _login_form(invalid=True), 400
 
 
 @portal_bp.post("/logout")
 def logout():
-    _clear_portal()
+    _end_portal_session()
+    return redirect(url_for("portal.index"), code=303)
+
+
+@portal_bp.post("/devices/<device_id>/remove")
+@limiter.limit("20 per minute")
+def remove_device(device_id):
+    portal_accounts(fresh=True)
+    state = session["portal"]
+    if not portal_devices.revoke(device_id, state["binding"]):
+        abort(404)
+    if state.get("device_id") == device_id:
+        _end_portal_session()
+    else:
+        flash(_("Browser removed."), "portal-success")
     return redirect(url_for("portal.index"), code=303)
 
 
 @portal_bp.post("/password")
 @limiter.limit("5 per 15 minutes")
 def password():
-    accounts = portal_accounts()
+    accounts = portal_accounts(fresh=True)
     password = request.form.get("password", "")
     selected = request.form.getlist("account_ids")
     try:
@@ -182,7 +254,7 @@ def password():
 @portal_bp.post("/sync/preview")
 @limiter.limit("10 per minute")
 def preview():
-    accounts = portal_accounts()
+    accounts = portal_accounts(fresh=True)
     try:
         plan = sync.preview_sync(accounts)
     except sync.PortalSyncError as exc:
@@ -194,7 +266,7 @@ def preview():
 @portal_bp.post("/sync/apply")
 @limiter.limit("5 per minute")
 def apply():
-    accounts = portal_accounts()
+    accounts = portal_accounts(fresh=True)
     try:
         sync.apply_sync(accounts, request.form.get("token", ""))
         flash(

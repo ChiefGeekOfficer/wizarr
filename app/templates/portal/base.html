@@ -3,16 +3,20 @@
   {{ _("My account") }}
 {% endblock title %}
 {% block main %}
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/member.css') }}">
   <div class="portal">
     <header class="border-b bg-white dark:border-gray-700 dark:bg-gray-900">
       <div class="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-8">
         <a href="{{ url_for('portal.index') }}"
            class="mr-auto flex min-w-0 items-center gap-3 text-lg font-semibold">
-          <img src="{{ url_for('static', filename='wizarr-logo.png') }}"
-               alt=""
-               width="32"
-               height="32">
-          <span class="truncate">{{ server_name }}</span>
+          <svg aria-hidden="true"
+               class="size-8 shrink-0 text-rose-600 dark:text-rose-300"
+               viewBox="0 0 32 32">
+            <rect width="32" height="32" rx="10" fill="currentColor"></rect>
+            <path fill="white" d="M12 9.5Q12 8 13.5 9L24 15Q25.5 16 24 17L13.5 23Q12 24 12 22.5Z"></path>
+          </svg>
+          <span class="truncate">{{ member_name }}</span>
         </a>
         <button type="button"
                 id="theme-toggle"
@@ -47,21 +51,33 @@
         {% endif %}
       {% endfor %}
       {% block content %}
-        <section class="portal-card mx-auto mt-6 max-w-md space-y-5 sm:mt-16 sm:p-8">
-          <div class="grid size-12 place-items-center rounded-xl bg-rose-50 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300">
-            <svg aria-hidden="true"
-                 class="size-6"
-                 fill="none"
-                 stroke="currentColor"
-                 viewBox="0 0 24 24"
-                 stroke-width="1.75">
-              <rect x="2" y="5" width="20" height="14" rx="3"></rect>
-              <path d="m3 7 9 6 9-6"></path>
-            </svg>
+        <section class="member-auth portal-card mx-auto max-w-md overflow-hidden">
+          <svg class="block w-full" viewBox="0 0 448 108" aria-hidden="true">
+            <defs>
+            <linearGradient id="sky" x2="0" y2="1">
+            <stop stop-color="#332657" />
+            <stop offset=".56" stop-color="#be537e" />
+            <stop offset="1" stop-color="#ffb573" />
+            </linearGradient>
+            </defs>
+            <path fill="url(#sky)" d="M0 0H448V108H0Z"></path>
+            <path stroke="#fff5e5" stroke-linecap="round" stroke-width="2" d="M30 39h0M101 15h0M156 30h0M245 19h0M374 31h0M413 12h0M80 47h0M204 43h0">
+            </path>
+            <circle cx="310" cy="72" r="40" fill="#ffe7ad" opacity=".15"></circle>
+            <circle cx="310" cy="72" r="32" fill="#ffebbc"></circle>
+            <path fill="#914777" d="M0 81L85 45L163 86L226 58L299 93L373 68L448 79V108H0Z"></path>
+            <path fill="#543362" d="M0 43L52 68L86 60L164 92L222 76L285 94L336 78L401 44L448 62V108H0Z"></path>
+            <path fill="#281f43" d="M0 59L72 88L132 76L201 99L258 93L297 101L354 83L384 86L448 52V108H0Z"></path>
+          </svg>
+          <div class="space-y-5 p-5 sm:p-8">
+            {% block sign_in %}
+            {% endblock sign_in %}
           </div>
-          {% block sign_in %}
-          {% endblock sign_in %}
         </section>
+        <div class="text-center">
+          <a class="portal-muted inline-flex min-h-11 items-center hover:underline"
+             href="{{ url_for('admin.dashboard') }}">{{ _("Administrator sign-in") }}</a>
+        </div>
       {% endblock content %}
     </main>
   </div>

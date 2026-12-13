@@ -10,7 +10,7 @@
     {% elif playback.status != "idle" %}
       {{ _("Your administrator may need to review this sync.") }}
     {% else %}
-      {{ _("Wizarr checks your linked accounts for changes to watched movies and episodes every %(minutes)s minutes.", minutes=playback.interval_minutes) }}
+      {{ _("%(brand)s checks your linked accounts for changes to watched movies and episodes every %(minutes)s minutes.", brand=member_name, minutes=playback.interval_minutes) }}
       {% if playback.sync_resume %}{{ _("This includes playback positions.") }}{% endif %}
       {% if playback.sync_unwatched %}{{ _("Marking an item unwatched can reset it on your other servers.") }}{% endif %}
     {% endif %}

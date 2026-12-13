@@ -65,6 +65,7 @@ def _sign_in_ok() -> None:
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])
+@auth_bp.route("/admin/login", methods=["GET", "POST"])
 @limiter.limit(
     "10 per minute;50 per hour",
     methods=["POST"],
@@ -95,12 +96,12 @@ def login():
         )
         login_user(AdminUser())
         _sign_in_ok()
-        return redirect("/")
+        return redirect(url_for("admin.dashboard"))
 
     if os.getenv("DISABLE_BUILTIN_AUTH", "").lower() == "true":
         login_user(AdminUser(), remember=bool(request.form.get("remember")))
         _sign_in_ok()
-        return redirect("/")
+        return redirect(url_for("admin.dashboard"))
 
     # A new visit or a new attempt ends any earlier 2FA sign-in.
     two_factor.clear()
@@ -143,7 +144,7 @@ def login():
                 "login.html", show_2fa=True, username=username, has_passkeys=True
             )
         if success:
-            return redirect("/")
+            return redirect(url_for("admin.dashboard"))
 
         return render_template(
             "login.html",
@@ -170,7 +171,7 @@ def login():
             )
         # No passkeys, allow direct login
         login_user(account, remember=bool(request.form.get("remember")))
-        return redirect("/")
+        return redirect(url_for("admin.dashboard"))
 
     # Log failed login with IP
     logging.warning(
@@ -220,7 +221,7 @@ def complete_2fa():
 
     login_user(account, remember=remember)
     _sign_in_ok()
-    return redirect("/")
+    return redirect(url_for("admin.dashboard"))
 
 
 # ── Logout ────────────────────────────────────────────────────────────

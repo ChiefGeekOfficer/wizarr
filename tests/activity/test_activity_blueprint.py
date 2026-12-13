@@ -6,7 +6,7 @@ from app.services.activity import ActivityService
 def test_activity_requires_login(client):
     response = client.get("/activity/")
     assert response.status_code == 302
-    assert response.headers["Location"].startswith("/login")
+    assert response.headers["Location"].startswith("/admin/login")
 
 
 def test_activity_index_renders(admin_client):

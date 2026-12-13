@@ -7,17 +7,17 @@ import re
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from email.message import EmailMessage
-from email.utils import formataddr
 from threading import BoundedSemaphore
 from urllib.parse import urlsplit
 
 from cryptography.fernet import InvalidToken
 from flask import current_app
+from flask_babel import gettext as _
 
 from app.extensions import db
 from app.models import User
 from app.services import invitation_email
+from app.services.branding import member_message, member_name
 from app.services.identity_linking import EXPLICIT_LINK_SOURCES
 
 logger = logging.getLogger(__name__)
@@ -267,28 +267,36 @@ def prepare_mail(
             if config.get("password")
             else ""
         )
-        message = EmailMessage()
-        message["To"] = recipient
-        message["From"] = formataddr(
-            (config.get("from_name") or "Wizarr", config["from_email"])
+        message = member_message(config, recipient, subject)
+        message.set_content(
+            f"{member_name()}\n\n{introduction}\n\n{base}{path}\n\n{footer}"
         )
-        message["Subject"] = subject
-        message.set_content(f"{introduction}\n\n{base}{path}\n\n{footer}")
         return message, recipient, config, password
     except (InvalidToken, ValueError, KeyError):
         logger.warning("Check portal mail configuration")
         return None
 
 
-def send_link(email: str, path: str, subject: str, introduction: str) -> None:
-    mail = prepare_mail(
-        email,
-        path,
-        subject,
-        introduction,
-        "This private link expires in 15 minutes and can be used once. "
-        "If you didn't request it, ignore this email.",
-    )
+def send_link(
+    email: str, path: str, subject: str, introduction: str, *, code: str | None = None
+) -> None:
+    if code is not None:
+        introduction = _(
+            "Your sign-in code is %(code)s.\n\n"
+            "Enter this code in the browser where you requested it. "
+            "To sign in on this device instead, open the link below.",
+            code=code,
+        )
+        footer = _(
+            "The code and link expire in 10 minutes. Using either will disable both. "
+            "Never share your code or link. If you didn't request this email, ignore it."
+        )
+    else:
+        footer = _(
+            "This private link expires in 15 minutes and can be used once. "
+            "If you didn't request it, ignore this email."
+        )
+    mail = prepare_mail(email, path, subject, introduction, footer)
     if not mail:
         return
     message, recipient, config, password = mail

@@ -1,10 +1,15 @@
 from flask_wtf import FlaskForm
 from wtforms import BooleanField, SelectField, StringField
-from wtforms.validators import DataRequired, Optional
+from wtforms.validators import DataRequired, Length, Optional, ValidationError
 
 
 class GeneralSettingsForm(FlaskForm):
     server_name = StringField("Display Name", validators=[DataRequired()])
+    member_name = StringField(
+        "Member site name",
+        filters=[lambda name: (name or "").strip()],
+        validators=[Optional(), Length(max=80)],
+    )
     wizard_acl_enabled = BooleanField(
         "Protect Wizard Access", default=True, validators=[Optional()]
     )
@@ -29,6 +34,10 @@ class GeneralSettingsForm(FlaskForm):
         default="",
         validators=[Optional()],
     )
+
+    def validate_member_name(self, field):
+        if field.data and not field.data.isprintable():
+            raise ValidationError("Use a single line for the member site name.")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

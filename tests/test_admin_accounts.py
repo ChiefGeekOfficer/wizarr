@@ -1,10 +1,10 @@
 def test_admin_login(client, admin_user):
-    """POST /login authenticates an AdminAccount and redirects home."""
+    """POST /login authenticates an AdminAccount and redirects to the dashboard."""
     resp = client.post(
         "/login", data={"username": "testadmin", "password": "TestPass123"}
     )
     assert resp.status_code == 302
-    assert resp.headers["Location"].endswith("/")
+    assert resp.headers["Location"] == "/admin"
 
 
 def test_admin_login_rejects_a_wrong_password(client, admin_user):

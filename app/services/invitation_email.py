@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
 from app.models import Invitation, InvitationEmailAttempt, InvitationEmailTest, Settings
+from app.services.branding import member_message, member_name
 from app.services.invites import is_invite_valid
 
 PREFIX = "invitation_mail_"
@@ -205,12 +206,9 @@ def link(invitation, config=None):
 
 def _message(invitation, config, key):
     # Deliberately exclude recipient_name/private_note and any account password.
-    message = EmailMessage()
-    message["From"] = formataddr(
-        (config.get("from_name") or "Wizarr", config["from_email"])
+    message = member_message(
+        config, invitation.recipient_email, "Your media server invitation"
     )
-    message["To"] = invitation.recipient_email
-    message["Subject"] = "Your media server invitation"
     message["Date"] = format_datetime(datetime.now(UTC))
     domain = config["from_email"].rsplit("@", 1)[1]
     message["Message-ID"] = f"<wizarr-{invitation.id}-{key}@{domain}>"
@@ -222,7 +220,7 @@ def _message(invitation, config, key):
         else "This invitation has no expiry date."
     )
     body = (
-        "You've been invited to join a media server.\n\nOpen your personal invitation on your phone or computer:\n"
+        f"{member_name()}\n\nYou've been invited to join a media server.\n\nOpen your personal invitation on your phone or computer:\n"
         + link(invitation, config)
     )
     body += (
@@ -231,7 +229,7 @@ def _message(invitation, config, key):
         + "\nKeep this link private. It grants access to your invitation.\n"
     )
     if invitation.emby_account_mode in ("connect", "optional"):
-        body += "\nDuring setup, you can confirm the email for your separate Emby Connect account. Connect may require signup and email confirmation. Wizarr will never ask for your Emby Connect password.\n"
+        body += "\nDuring setup, you can confirm the email for your separate Emby Connect account. Connect may require signup and email confirmation. We will never ask for your Emby Connect password.\n"
     message.set_content(body)
     return message
 

@@ -185,7 +185,7 @@
             // Handle back to login button
             if (backToLoginBtn) {
                 backToLoginBtn.addEventListener('click', function() {
-                    window.location.href = '/login';
+                    window.location.href = {{ url_for('auth.login')|tojson }};
                 });
             }
 
@@ -265,7 +265,7 @@
                                     }
                                 });
                                 if (completeLoginResponse.ok) {
-                                    window.location.href = '/';
+                                    window.location.href = {{ url_for('admin.dashboard')|tojson }};
                                 } else {
                                     throw new Error('{{ _("Failed to complete 2FA login") }}');
                                 }

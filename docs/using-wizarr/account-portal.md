@@ -2,18 +2,30 @@
 
 The portal lets approved users check their media access and recover a forgotten local Emby or Jellyfin password. A portal sign-in grants no access to the Wizarr admin dashboard.
 
+## Member and administrator addresses
+
+After initial setup, the site root opens the member portal at `/account`. Administrators can bookmark `/admin` or use **Administrator sign-in** on the member sign-in page. The older `/login` address still works. Invitations keep their `/j/<code>` links, and members can enter a code at `/join`.
+
+In **Settings → General → Display**, set **Member site name** to the name members should see on the portal and in email. Leave it blank to use the existing display name. This field does not change DNS, the admin site name or the public URL.
+
+To move from an invitation hostname to a member hostname, first configure DNS, HTTPS and the reverse proxy for both names. Keep the old hostname serving existing invitation links. Update **Public Wizarr URL** after verifying the new address. Start sign-in on the new hostname because browser sessions are specific to each hostname.
+
 ## Enable access
 
 1. Open **Settings → Invitation email**, enable outgoing mail, enter your SMTP details and set **Public Wizarr URL** to the HTTPS address your users can reach. Save and send a test email. The portal builds links from this address.
 2. In **Users**, choose **Manage** on the user’s card. Find **Self-service portal** in **Overview**. Verify the server, username and email with the account owner. Anyone who controls this mailbox can reset the local media password.
 3. Turn on the **Self-service portal** switch for each account the person should manage. Only active local Emby and Jellyfin users are eligible. Administrators, LDAP accounts and disabled or expired users are excluded.
-4. Share the portal address, for example `https://invite.example.com/account`. Keep URL query strings out of access logs because confirmation links contain temporary credentials.
+4. Share the portal address, for example `https://my.example.com/`. Keep URL query strings out of access logs because confirmation links contain temporary credentials.
 
 For two accounts, link them explicitly in Wizarr or through the same invitation. Use the same email on both accounts and approve each one separately. Automatic matches by email cannot combine accounts for portal access. If multiple approved accounts share an address but belong to different people or the same server, resolve the conflict before trying again.
 
 ## Sign in and recover a password
 
-Enter your email at `/account`, open the message and confirm sign-in. Each link works once and expires after 15 minutes. The portal session lasts 30 minutes. Sign out after using a shared device.
+Enter your email and choose **Send sign-in code**. If you read your email on your phone and want to sign in on your computer, type the six digits into the original browser on your computer. Alternatively, open the link and confirm on the device you want to use. Opening the link alone does not sign you in.
+
+The code and link expire together after 10 minutes. Using either one, entering five incorrect codes or requesting a replacement in that browser invalidates both. You can resend after one minute. Sign-in requests are limited to three per address in 15 minutes.
+
+A session lasts 30 minutes. On a personal browser, select **Remember this device for 30 days** to return without typing a code each time. A restored session requires **Verify again** before changing your password, email, server access or trusted browsers. **Sign out** forgets the current browser. Under **Trusted browsers**, remove any other browser you no longer use. This does not sign you out of media apps.
 
 Under **Media password**, select the eligible accounts, enter and confirm a new password of 12 to 128 characters, then choose **Save password**. Check each result. If one server fails, retry only that account. Emby Connect credentials stay separate.
 
@@ -38,7 +50,7 @@ Turning off requests hides the form and blocks new submissions. Administrators c
 
 The sign-in page gives the same reply for eligible and unknown addresses. If no message arrives, check spam, verify SMTP delivery and confirm the exact email and approval under **Users**. After changing the email administratively, reassigning an account or replacing a server, review and re-enable the affected grants.
 
-Turn off the **Self-service portal** switch to invalidate outstanding links and portal sessions for that account. This leaves the media account and its existing media app sessions intact.
+Turn off the **Self-service portal** switch to invalidate outstanding codes, links, remembered browsers and portal sessions for that account. This leaves the media account and its existing media app sessions intact.
 
 ## Optional expiry reminders
 

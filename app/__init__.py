@@ -67,8 +67,10 @@ def create_app(config_object=DevelopmentConfig):
         inject_plus_features,
         inject_server_name,
     )
+    from .services.branding import inject_member_name
 
     app.context_processor(inject_server_name)
+    app.context_processor(inject_member_name)
     app.context_processor(inject_plus_features)
     app.context_processor(inject_app_version)
     register_error_handlers(app)

@@ -1,0 +1,25 @@
+{% if trusted_browsers %}
+  <section class="portal-card space-y-3" id="trusted-browsers">
+    <h2 class="portal-heading">{{ _("Trusted browsers") }}</h2>
+    <p class="portal-muted">{{ _("Sign out to forget this browser. Removing a browser ends its portal session without signing it out of media apps.") }}</p>
+    {% for browser in trusted_browsers %}
+      <div class="flex flex-wrap items-center justify-between gap-3 border-t pt-3 dark:border-gray-700">
+        <div class="min-w-0">
+          <strong>{{ browser.label }}</strong>
+          {% if browser.id == current_browser %}<span class="portal-muted">· {{ _("This browser") }}</span>{% endif %}
+          <p class="portal-muted">{{ _("Last sign-in") }} · {{ browser.last_used|human_date }}</p>
+          <p class="portal-muted">{{ _("Expires") }} · {{ browser.expires_at|human_date }}</p>
+        </div>
+        {% if fresh_login %}
+          <form method="post"
+                action="{{ url_for('portal.remove_device', device_id=browser.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="portal-button-secondary">
+              {{ _("Forget this browser") if browser.id == current_browser else _("Remove browser") }}
+            </button>
+          </form>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </section>
+{% endif %}

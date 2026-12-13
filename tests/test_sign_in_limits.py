@@ -58,7 +58,7 @@ def test_failures_for_other_usernames_do_not_block_the_admin(visitor, admin_user
     response = visitor().post("/login", data=RIGHT, headers=PROXY)
 
     assert response.status_code == 302
-    assert response.headers["Location"] == "/"
+    assert response.headers["Location"] == "/admin"
 
 
 def test_correct_sign_ins_are_not_counted(visitor, admin_user):

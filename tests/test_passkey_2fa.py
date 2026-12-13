@@ -141,7 +141,7 @@ def test_verified_passkey_completes_sign_in(client, passkey_admin):
     response = client.post("/complete-2fa")
 
     assert response.status_code == 302
-    assert response.headers["Location"] == "/"
+    assert response.headers["Location"] == "/admin"
     assert client.get("/admin").status_code == 200
     assert client.get_cookie("session").value != session_cookie
     with client.session_transaction() as sess:
