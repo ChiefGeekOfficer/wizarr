@@ -35,7 +35,7 @@ One email address can sign in to one person’s approved accounts. If another pe
 For conflicts created before this check was added, open **Users → Review portal conflicts**. Sign-in stays blocked for those addresses until you confirm who should have access.
 
 - For one person on different servers, choose **Review merge**, verify every account, then confirm the merge.
-- For different people or two accounts on the same server, use **Turn off portal access** for the extra account. This also clears that account’s access request. Assign a different verified email before enabling it again.
+- For different people or two accounts on the same server, use **Turn off portal access** for the extra account. Assign a different verified email before enabling it again.
 
 Once the conflict is resolved, request a new sign-in email. The public page does not reveal which addresses are registered or blocked.
 
@@ -56,15 +56,9 @@ For library and permission changes, see [Emby and Jellyfin access synchronizatio
 - **Change sign-in email** sends a verification link to the new address. Confirm in the browser where you started the change, then sign in again with the new email. This updates the Wizarr address for the accounts shown.
 - **Recent devices** shows recorded playback activity. You cannot revoke device sessions here.
 
-## Optional access requests
-
-New requests are off by default. In **Settings → General → Access Control**, select **Allow portal access requests** and save. Members can then request more time, another library or an invitation to another server. Each account can have one pending request.
-
-On the admin dashboard, select **Review requests** or open **Users**. The oldest pending requests appear first. Edit the account or send the invitation before choosing **Mark complete**. Choose **Decline** to close a request without making any changes. Both buttons record a decision for the member to see in the portal.
+## Administrator changes
 
 In **Manage → Edit user**, choose the server account before updating permissions, expiry or libraries. Permission switches save immediately. For library changes, choose **All libraries** or select specific libraries, then choose **Save libraries**. Contact email applies to the person’s Emby, Jellyfin and local accounts. After changing it, review portal approval in **Overview**.
-
-Turning off requests hides the form and blocks new submissions. Administrators can still review pending requests, and members can see the latest request and decision for each account.
 
 ## Troubleshooting and revocation
 
@@ -76,6 +70,6 @@ Turn off the **Self-service portal** switch to invalidate outstanding codes, lin
 
 Set `PORTAL_EXPIRY_REMINDERS=true` and restart Wizarr to enable reminder emails. The default is off. Keep the scheduler enabled and configure portal email as described above.
 
-The scheduler first checks three minutes after startup, then hourly. For each approved account expiring within seven days, it sends the server name, expiry time in UTC and a link to `/account`. If requests are enabled, recipients can sign in to request an extension. Otherwise the reminder directs them to their administrator. The reminder contains no sign-in token.
+The scheduler first checks three minutes after startup, then hourly. For each approved account expiring within seven days, it sends the server name, expiry time in UTC and a link to `/account`. The reminder directs members who need more time to contact their administrator. The reminder contains no sign-in token.
 
 Wizarr attempts delivery once per account and expiry timestamp. Extending an account makes the new expiry eligible for its own notice. To avoid duplicates, failed or interrupted submissions are not retried automatically.

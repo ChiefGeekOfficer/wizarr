@@ -1,77 +1,33 @@
 <div class="grid gap-5 md:grid-cols-2">
-  {% if requests_enabled or access_requests %}
-    <section class="portal-card space-y-4" id="access-request">
-      <h2 class="portal-heading">{{ _("Request access") if requests_enabled else _("Your access requests") }}</h2>
-      {% if requests_enabled %}
-        <p class="portal-muted">{{ _("Ask an administrator for more time, another library or an invitation to a new server. Include the name or date below.") }}</p>
-      {% endif %}
-      {% for item in access_requests %}
-        <div class="rounded-lg bg-gray-50 p-3 dark:bg-gray-700">
-          <strong>{{ item.user.server.name }} · {{ request_types[item.kind] }}</strong>
-          <p class="break-words">{{ item.details }}</p>
-          <p class="portal-muted">{{ {"pending": _("Awaiting review"), "completed": _("Completed"), "declined": _("Declined")}[item.status] }}</p>
-        </div>
-      {% endfor %}
-      {% set waiting = access_requests|selectattr("status", "equalto", "pending")|map(attribute="user_id")|list %}
-      {% if requests_enabled and waiting|length < accounts|length %}
-        <form action="{{ url_for('portal.request_access') }}"
-              method="post"
-              class="space-y-3">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <label class="block">
-            {{ _("Current account") }}
-            <select name="user_id" class="portal-field">
-              {% for account in accounts if account.id not in waiting %}
-                <option value="{{ account.id }}">{{ account.server.name }} · {{ account.username }}</option>
-              {% endfor %}
-            </select>
-          </label>
-          <label class="block">
-            {{ _("Request type") }}
-            <select name="kind" class="portal-field">
-              {% for value, label in request_types.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-            </select>
-          </label>
-          <label class="block">
-            {{ _("Details") }}
-            <textarea name="details" class="portal-field" maxlength="300" rows="2" required></textarea>
-          </label>
-          <button class="portal-button-secondary" type="submit">{{ _("Send request") }}</button>
-        </form>
-      {% endif %}
+  {% if fresh_login %}
+    <section class="portal-card space-y-3">
+      <h2 class="portal-heading">{{ _("Change sign-in email") }}</h2>
+      <p class="portal-muted">{{ _("Update the sign-in address for the accounts shown here. Your Emby Connect login stays the same.") }}</p>
+      <form method="post"
+            action="{{ url_for('portal.change_email') }}"
+            class="space-y-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="block">
+          {{ _("New email") }}
+          <input class="portal-field"
+                 type="email"
+                 name="email"
+                 autocomplete="email"
+                 required>
+        </label>
+        <button class="portal-button-secondary" type="submit">{{ _("Send verification link") }}</button>
+      </form>
     </section>
   {% endif %}
-  <div class="{% if requests_enabled or access_requests %}space-y-5{% else %}contents{% endif %}">
-    {% if fresh_login %}
-      <section class="portal-card space-y-3">
-        <h2 class="portal-heading">{{ _("Change sign-in email") }}</h2>
-        <p class="portal-muted">{{ _("Update the sign-in address for the accounts shown here. Your Emby Connect login stays the same.") }}</p>
-        <form method="post"
-              action="{{ url_for('portal.change_email') }}"
-              class="space-y-3">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <label class="block">
-            {{ _("New email") }}
-            <input class="portal-field"
-                   type="email"
-                   name="email"
-                   autocomplete="email"
-                   required>
-          </label>
-          <button class="portal-button-secondary" type="submit">{{ _("Send verification link") }}</button>
-        </form>
-      </section>
-    {% endif %}
-    <section class="portal-card space-y-3">
-      <h2 class="portal-heading">{{ _("Recent devices") }}</h2>
-      {% for device in devices %}
-        <div>
-          <strong>{{ device.device_name }}</strong>
-          <p class="portal-muted">{{ device.username }} · {{ device.client_name or _("Unknown app") }} · {{ device.last_seen.strftime("%Y-%m-%d") }}</p>
-        </div>
-      {% else %}
-        <p class="portal-muted">{{ _("No playback devices recorded for these accounts yet.") }}</p>
-      {% endfor %}
-    </section>
-  </div>
+  <section class="portal-card space-y-3">
+    <h2 class="portal-heading">{{ _("Recent devices") }}</h2>
+    {% for device in devices %}
+      <div>
+        <strong>{{ device.device_name }}</strong>
+        <p class="portal-muted">{{ device.username }} · {{ device.client_name or _("Unknown app") }} · {{ device.last_seen.strftime("%Y-%m-%d") }}</p>
+      </div>
+    {% else %}
+      <p class="portal-muted">{{ _("No playback devices recorded for these accounts yet.") }}</p>
+    {% endfor %}
+  </section>
 </div>

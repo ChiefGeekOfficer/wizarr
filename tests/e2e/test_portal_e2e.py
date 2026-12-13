@@ -9,7 +9,6 @@ from playwright.sync_api import expect
 
 from app.models import Identity, MediaServer, Settings, User
 from app.services import invitation_email, portal_auth, portal_sync
-from app.services.portal_extras import PortalRequest
 from tests.e2e.test_auth_flows_csrf_e2e import guarded_url  # noqa: F401
 from tests.e2e.test_invite_delete_e2e import invite_admin  # noqa: F401
 from tests.e2e.test_user_server_invites_e2e import no_external_services  # noqa: F401
@@ -124,10 +123,8 @@ def test_member_portal(page, guarded_url, portal_inbox, width, monkeypatch):  # 
     page.get_by_role("button", name="Apply changes to Jellyfin").click()
     expect(page.get_by_role("status")).to_contain_text("Access synchronized")
     assert applied == ["reviewed"]
-    page.get_by_label("Request type").select_option("library")
-    page.get_by_label("Details", exact=True).fill("Please add Documentaries.")
-    page.get_by_role("button", name="Send request").click()
-    expect(page.get_by_text("Awaiting review")).to_be_visible()
+    expect(page.get_by_role("button", name="Send request")).to_have_count(0)
+    expect(page.get_by_role("heading", name="Recent devices")).to_be_visible()
     page.get_by_role("button", name="Sign out").click()
     expect(page.get_by_role("button", name="Send sign-in code")).to_be_visible()
     assert "jane@example.org" not in page.content()
@@ -164,65 +161,13 @@ def test_admin_portal_controls(invite_admin, session):  # noqa: F811
     capture(page, "admin-390.png")
     page.get_by_role("button", name="Close user details").click()
 
-    session.add(PortalRequest(user_id=account.id, kind="library", details="Movies"))
-    session.commit()
-    page.get_by_role("button", name="Home", exact=True).click()
-    page.get_by_role("button", name="Review requests").click()
-    requests = page.locator("#portal-requests")
-    expect(requests).to_contain_text("Movies")
-    expect(page).to_have_url(re.compile(r"#users$"))
-    requests.get_by_role("button", name="Edit user").click()
-    expect(page.locator("#modal-user")).to_contain_text("Edit user")
-    page.get_by_role("button", name="Close user details").click()
-    requests.get_by_role("button", name="Decline").click()
-    expect(requests).to_be_empty()
-    session.expire_all()
-    assert session.get(PortalRequest, account.id).status == "declined"
-
+    expect(page.locator("#portal-requests")).to_have_count(0)
     details.click()
     expect(portal).to_be_visible()
     revoke.click()
     expect(enable).to_be_visible()
     session.expire_all()
     assert not portal_auth.portal_granted(account)
-
-
-def test_admin_portal_server_request(invite_admin, session):  # noqa: F811
-    """Requests submitted before opt-out can still be reviewed and resolved."""
-    page = invite_admin
-    account = User(
-        username="Jane",
-        email="jane@example.org",
-        server=MediaServer.query.filter_by(name="EMPTY").one(),
-        token="jane",
-        remote_user_id="jane",
-        code="invite",
-    )
-    session.add(
-        MediaServer(
-            name="Family",
-            server_type="emby",
-            url="https://family.invalid",
-            api_key="test",
-        )
-    )
-    session.add(PortalRequest(user=account, kind="server", details="Please add Family"))
-    session.commit()
-    page.get_by_role("button", name="Users", exact=True).click()
-    requests = page.locator("#portal-requests")
-    requests.get_by_role("button", name="Invite to another server").click()
-    dialog = page.locator("#invite-modal #invite-dialog")
-    expect(dialog).to_be_visible()
-    expect(dialog).to_contain_text("Family")
-    page.keyboard.press("Escape")
-    expect(dialog).to_be_hidden()
-    requests.get_by_role("button", name="Mark complete").click()
-    expect(requests).to_be_empty()
-    session.expire_all()
-    assert session.get(PortalRequest, account.id).status == "completed"
-    page.get_by_role("button", name="Home", exact=True).click()
-    expect(page.get_by_role("heading", name="Dashboard")).to_be_visible()
-    expect(page.get_by_role("button", name="Review requests")).to_have_count(0)
 
 
 @pytest.mark.parametrize("width", [390, 1440])

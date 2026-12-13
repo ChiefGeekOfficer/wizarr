@@ -1,53 +1,11 @@
-"""A single current access request per account, and recent playback devices."""
-
-from datetime import UTC, datetime
-from uuid import uuid4
-
-from flask_babel import lazy_gettext as _
+"""Recent playback devices for the signed-in member."""
 
 from app.extensions import db
-from app.models import ActivitySession, Settings, User
-
-REQUEST_TYPES = {
-    "extension": _("Extend access"),
-    "library": _("Add a library"),
-    "server": _("Join another server"),
-}
-
-
-class PortalRequest(db.Model):
-    __tablename__ = "portal_request"
-    user_id = db.Column(
-        db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
-    )
-    user = db.relationship(User)
-    reference = db.Column(db.String(32), nullable=False, default=lambda: uuid4().hex)
-    kind = db.Column(db.String(16), nullable=False)
-    details = db.Column(db.String(300), nullable=False)
-    status = db.Column(db.String(16), nullable=False, default="pending")
-    created_at = db.Column(
-        db.DateTime, nullable=False, default=lambda: datetime.now(UTC)
-    )
-
-
-def requests_enabled():
-    setting = Settings.query.filter_by(key="portal_requests_enabled").first()
-    return bool(setting and (setting.value or "").lower() == "true")
-
-
-def pending_requests():
-    return (
-        PortalRequest.query.filter_by(status="pending")
-        .options(db.joinedload(PortalRequest.user).joinedload(User.server))
-        .order_by(PortalRequest.created_at)
-        .limit(50)
-        .all()
-    )
+from app.models import ActivitySession, User
 
 
 def portal_extras(accounts):
     ids = [user.id for user in accounts]
-    requests = PortalRequest.query.filter(PortalRequest.user_id.in_(ids)).all()
     # Do not trust usernames, inferred identities or a shared household device.
     activity = ActivitySession
     devices = (
@@ -71,9 +29,4 @@ def portal_extras(accounts):
         .limit(8)
         .all()
     )
-    return {
-        "requests_enabled": requests_enabled(),
-        "access_requests": requests,
-        "request_types": REQUEST_TYPES,
-        "devices": devices,
-    }
+    return {"devices": devices}

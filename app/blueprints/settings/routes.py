@@ -38,7 +38,6 @@ def _load_settings() -> dict:
         "allow_live_tv",
         "wizard_acl_enabled",
         "hide_support_banner",
-        "portal_requests_enabled",
     ]
     for field in boolean_fields:
         if field in settings and settings[field] is not None:

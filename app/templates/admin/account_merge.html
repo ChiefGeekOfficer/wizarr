@@ -42,7 +42,7 @@
                 <form method="post"
                       action="{{ url_for('admin.portal_grant',user_id=u.id) }}"
                       onsubmit="return confirm(this.dataset.confirm)"
-                      data-confirm="{{ _('Turn off portal access for %(user)s on %(server)s? This also clears their access request. Their media account stays active.',user=u.username,server=u.server.name) }}">
+                      data-confirm="{{ _('Turn off portal access for %(user)s on %(server)s? Their media account stays active.',user=u.username,server=u.server.name) }}">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <input type="hidden"
                          name="binding"

@@ -105,15 +105,6 @@
                   </label>
                 </div>
               </div>
-              <div class="flex items-start gap-3 rounded-lg bg-gray-50 p-4 dark:bg-gray-700/50">
-                {{ form.portal_requests_enabled(class="mt-1 w-4 h-4 text-primary border-gray-300 rounded focus:ring-primary", aria_describedby="portal-requests-help") }}
-                <div>
-                  <label for="portal_requests_enabled"
-                         class="text-sm font-medium text-gray-900 dark:text-white">{{ _("Allow portal access requests") }}</label>
-                  <p id="portal-requests-help"
-                     class="mt-1 text-xs text-gray-600 dark:text-gray-400">{{ _("Let members request more time, libraries or another server. Review requests in Users. Turning this off keeps existing requests and decisions.") }}</p>
-                </div>
-              </div>
             </div>
             {# ───── User Management ──────────────────────────── #}
             <div class="space-y-4">

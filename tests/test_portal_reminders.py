@@ -85,7 +85,8 @@ def test_reminders_once_per_expiry_without_credentials(app, session, reminders):
     session.commit()
     send_expiry_reminders(app)
     assert len(reminders) == 2
-    assert "Request access" in reminders[-1][0]
+    assert "Contact your administrator" in reminders[-1][0]
+    assert "Request access" not in reminders[-1][0]
 
 
 def test_skip_ambiguous_accounts_and_revoked_or_ineligible_users(

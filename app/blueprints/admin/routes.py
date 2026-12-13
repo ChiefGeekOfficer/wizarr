@@ -47,7 +47,6 @@ from app.services.media.service import (
     scan_libraries_for_server,
     upsert_scanned_libraries,
 )
-from app.services.portal_extras import REQUEST_TYPES, PortalRequest, pending_requests
 from app.services.update_check import (
     check_update_available,
     get_manifest_last_fetch,
@@ -106,7 +105,6 @@ def home():
     return render_template(
         "admin/home.html",
         servers=servers,
-        pending_count=PortalRequest.query.filter_by(status="pending").count(),
     )
 
 
@@ -769,8 +767,6 @@ def users():
     # The expired-users history loads lazily from /expired-users/table.
     return render_template(
         "admin/users.html",
-        pending_requests=pending_requests(),
-        request_types=REQUEST_TYPES,
         servers=servers,
         expiring_users=expiring_users,
     )
