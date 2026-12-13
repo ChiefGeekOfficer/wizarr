@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% import "playback_sync/_ui.html" as ui %}
+{% block title %}{{ _("Manage linked accounts") }}{% endblock %}
+{% macro account(u) %}
+  <div class="ps-media">
+    {{ ui.logo(u.server.server_type if u.server else none) }}
+    <div class="ps-text">
+      <strong>{{ u.username }} · {{ u.server.name if u.server else _("Local") }}</strong>
+      <span class="ps-muted">{{ u.email or _("No email") }}</span>
+    </div>
+  </div>
+{% endmacro %}
+{% macro candidate(u) %}
+  <div class="ps-action">
+    {{ account(u) }}
+    <a class="ps-open"
+       href="{{ url_for('admin.merge_accounts',uids=[source.id,u.id]) }}">{{ _("Review merge") }} {{ ui.icon("next") }}</a>
+  </div>
+{% endmacro %}
+{% block main %}
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/playback-sync.css') }}">
+  <div class="playback ps-page">
+    <main class="ps-container ps-stack" style="max-width:49rem">
+      <nav class="ps-heading">
+        <a class="ps-back"
+           href="{{ url_for('admin.dashboard',_anchor='users') }}">{{ ui.icon("back") }} {{ _("Users") }}</a>
+        {% if accounts %}<a class="ps-link"
+   href="{{ url_for('admin.merge_accounts') }}">{{ _("Suggested merges") }}</a>{% endif %}
+      </nav>
+      {% if suggestions is defined %}
+        <div>
+          <h1 class="ps-title">{{ _("Suggested merges") }}</h1>
+          <p class="ps-muted">{{ _("These accounts share an email address. Review them together only if they belong to one person.") }}</p>
+        </div>
+        {% for batch in suggestions %}
+          <section class="ps-panel ps-stack">
+            {% for u in batch %}
+              <div class="ps-action">
+                {{ account(u) }}
+                {% if batch|length > 2 %}<a class="ps-link"
+   href="{{ url_for('admin.merge_accounts',uids=u.id) }}">{{ _("Choose a match") }}</a>{% endif %}
+              </div>
+            {% endfor %}
+            <a class="ps-button"
+               href="{{ url_for('admin.merge_accounts',uids=batch|map(attribute='id')|list) }}">{{ _("Review merge") }} {{ ui.icon("next") }}</a>
+          </section>
+        {% else %}
+          <p class="ps-panel">{{ _("No matching addresses to review. To link accounts with different addresses, open Manage on a user card and choose Merge accounts.") }}</p>
+        {% endfor %}
+        <div class="ps-actions">
+          {% if page>1 %}<a class="ps-button"
+   href="{{ url_for('admin.merge_accounts',page=page-1) }}">{{ _("Previous") }}</a>{% endif %}
+          {% if more %}<a class="ps-button"
+   href="{{ url_for('admin.merge_accounts',page=page+1) }}">{{ _("Next") }}</a>{% endif %}
+        </div>
+      {% elif source %}
+        <div>
+          <h1 class="ps-title">{{ _("Manage linked accounts") }}</h1>
+          <p class="ps-muted">{{ _("Combine server accounts under one person or separate an account without deleting it.") }}</p>
+        </div>
+        {% if outcome in ["merged","separated"] %}
+          <div role="status" class="ps-notice ps-green">{{ _("Accounts merged. Sign in again to see updated portal access.") if outcome=='merged' else _("Account separated. Its portal access is off until approved again.") }}</div>
+        {% endif %}
+        <section class="ps-panel ps-stack">
+          <h2>{{ _("Current accounts") }} · {{ accounts|length }}</h2>
+          {% for u in accounts %}
+            <div class="ps-action">
+              {{ account(u) }}
+              {% if accounts|length>1 %}<a class="ps-link"
+   href="{{ url_for('admin.merge_accounts',uids=source.id,detach=u.id) }}">{{ _("Separate") }}</a>{% endif %}
+            </div>
+          {% endfor %}
+          {% if unconfirmed %}
+            <p class="ps-muted">{{ _("This group has unconfirmed links. Review them to enable shared account management.") }}</p>
+            <a class="ps-button ps-primary"
+               href="{{ url_for('admin.merge_accounts',uids=source.id,confirm_group=1) }}">{{ _("Review existing links") }}</a>
+          {% endif %}
+        </section>
+        {% if matches and outcome!="separated" %}
+          <section class="ps-panel ps-stack ps-new">
+            <h2>{{ _("Matching email") }}</h2>
+            {% for u in matches %}{{ candidate(u) }}{% endfor %}
+          </section>
+        {% endif %}
+        <section class="ps-panel ps-stack">
+          <h2>{{ _("Find another account") }}</h2>
+          <form method="get" class="ps-actions">
+            <input type="hidden" name="uids" value="{{ source.id }}">
+            <input class="min-w-0 flex-1 rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900"
+                   aria-label="{{ _('Username or email') }}"
+                   name="q"
+                   value="{{ query }}"
+                   type="search"
+                   required
+                   maxlength="128"
+                   placeholder="{{ _('Username or email') }}">
+            <button class="ps-button ps-primary">{{ _("Search") }}</button>
+          </form>
+          {% if query %}
+            {% for u in results %}{{ candidate(u) }}{% else %}<p role="status">{{ _("No other accounts found.") }}</p>{% endfor %}
+            {% if limited %}<p>{{ _("Showing the first 50 results. Refine your search to see more.") }}</p>{% endif %}
+          {% endif %}
+        </section>
+        {% if outcome %}<a class="ps-button"
+   href="{{ url_for('admin.dashboard',_anchor='users') }}">{{ _("Back to Users") }}</a>{% endif %}
+      {% else %}
+        <div>
+          <h1 class="ps-title">{{ _("Separate account") if detached else _("Review merge") }}</h1>
+          <p class="ps-muted">{{ _("Passwords, permissions, libraries and watch history stay on their original servers.") }}</p>
+        </div>
+        {% if error %}<p role="alert" class="ps-notice ps-red">{{ ui.icon("warning") }} {{ error }}</p>{% endif %}
+        <form class="ps-stack"
+              method="post"
+              action="{{ url_for('admin.merge_accounts') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="review" value="{{ review }}">
+          {% if detached %}<input type="hidden" name="detach" value="{{ detached.id }}">{% endif %}
+          <section class="ps-panel ps-stack">
+            {% if detached %}
+              <h2>{{ _("Review separation") }}</h2>
+              <p class="ps-muted">{{ _("The separated account will have its own user card. Its portal access will be turned off.") }}</p>
+            {% else %}
+              <h2>{{ _("One person") }} · {{ main.identity.nickname if main.identity and main.identity.nickname else main.username }}</h2>
+              <p class="ps-muted">{{ _("Each account keeps its email. Enable portal access only for verified addresses. Mailbox owners can reset passwords.") }}</p>
+              {% if main.email and main.email not in ["empty","None"] %}<p class="ps-muted">{{ _("Primary contact") }} · {{ main.email }}</p>{% endif %}
+              {% if different %}<p class="ps-notice ps-amber">{{ _("These accounts use different addresses. To see them in the same portal, update the contact email in Edit user and review access again.") }}</p>{% endif %}
+            {% endif %}
+            {% for u in accounts %}
+              <input type="hidden" name="uids" value="{{ u.id }}">
+              <div class="ps-action rounded-xl p-3" style="background:var(--soft)">
+                {{ account(u) }}
+                {% if detached %}
+                  <span class="ps-pill {{ 'ps-amber' if u==detached else 'ps-neutral' }}">{{ _("Separate") if u==detached else _("Keep") }}</span>
+                {% elif u.id not in eligible %}
+                  <span class="ps-pill ps-neutral">{{ _("Portal unavailable") }}</span>
+                {% elif states[u.id]=="approved" %}
+                  <span class="ps-pill ps-green">{{ _("Portal stays on") }}</span>
+                {% elif not error %}
+                  <label class="ps-media cursor-pointer">
+                    <input type="checkbox"
+                           name="approve"
+                           value="{{ u.id }}"
+                           class="rounded text-rose-700">{{ _("Reapprove portal access") if states[u.id]=='stale' else _("Enable portal access") }}
+                  </label>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </section>
+          {% if not error %}
+            <label class="ps-media cursor-pointer">
+              <input type="checkbox"
+                     name="verified"
+                     value="yes"
+                     required
+                     class="rounded text-rose-700">{{ _("Separate this account and turn off its portal access.") if detached else _("I verified that all these accounts belong to one person.") }}
+            </label>
+          {% endif %}
+          <div class="ps-actions">
+            {% if not error %}<button class="ps-button ps-primary">{{ _("Separate account") if detached else _("Merge accounts") }}</button>{% endif %}
+            <a class="ps-button"
+               href="{{ url_for('admin.dashboard',_anchor='users') }}">{{ _("Cancel") if detached else _("Keep separate") }}</a>
+          </div>
+        </form>
+      {% endif %}
+    </main>
+  </div>
+{% endblock %}

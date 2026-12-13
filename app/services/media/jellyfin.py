@@ -458,7 +458,14 @@ class JellyfinClient(RestApiMixin):
     ) -> None:
         """Sync permissions and library access from Jellyfin to database user."""
         user.username = jf_user.get("Name", user.username)
-        user.email = jf_user.get("Email", user.email)
+        # A server refresh must not replace a contact approved in Wizarr.
+        remote_email = jf_user.get("Email")
+        if (
+            isinstance(remote_email, str)
+            and EMAIL_RE.fullmatch(remote_email.strip())
+            and not EMAIL_RE.fullmatch((user.email or "").strip())
+        ):
+            user.email = remote_email.strip()
 
         # Store permissions in SQL columns
         perms = self._extract_jellyfin_permissions(jf_user)

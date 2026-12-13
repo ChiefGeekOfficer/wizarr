@@ -140,10 +140,10 @@ def _account(
 
 @pytest.mark.parametrize("target_type", ["plex", "emby", "jellyfin"])
 def test_person_invite_attaches_different_email_exact_new_account(
-    session, servers, target_type
+    monkeypatch, session, servers, target_type
 ):
     from app.models import Invitation
-    from app.services.media.service import _auto_link_identities
+    from app.services.media import service
 
     servers[0].server_type = target_type
     source = _account(session, servers[1], "source")
@@ -159,7 +159,8 @@ def test_person_invite_attaches_different_email_exact_new_account(
     assert dest.identity_link_source == source.identity_link_source == "invitation"
     dest.email = "changed@example.test"
     stranger = _account(session, servers[1], "stranger", email=dest.email)
-    _auto_link_identities()
+    monkeypatch.setattr(service, "_sync_server_users", lambda *a, **kw: True)
+    service.sync_users(force=True)
     assert dest.identity_id == source.identity_id
     assert stranger.identity_id != dest.identity_id
 
@@ -226,8 +227,10 @@ def test_manual_merge_conflicting_server_accounts_is_atomic(session, servers):
     assert not link_user_accounts([first.id, 999999])
 
 
-def test_background_email_refresh_never_merges_explicit_people(session, servers):
-    from app.services.media.service import _auto_link_identities
+def test_background_email_refresh_never_merges_explicit_people(
+    monkeypatch, session, servers
+):
+    from app.services.media import service
 
     first = _account(
         session,
@@ -246,7 +249,8 @@ def test_background_email_refresh_never_merges_explicit_people(session, servers)
         source="invitation",
     )
     before = (first.identity_id, second.identity_id)
-    _auto_link_identities()
+    monkeypatch.setattr(service, "_sync_server_users", lambda *a, **kw: True)
+    service.sync_users(force=True)
     assert (first.identity_id, second.identity_id) == before
 
 

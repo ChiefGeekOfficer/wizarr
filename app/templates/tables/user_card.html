@@ -1,4 +1,11 @@
 <div id="user_table">
+  {% if suggestion_count %}
+    <a href="{{ url_for('admin.merge_accounts') }}"
+       class="mb-4 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-white p-4 text-sm dark:border-gray-700 dark:bg-gray-800">
+      <span><strong>{{ _("Suggested merges") }} · {{ suggestion_count }}</strong><span class="block text-gray-600 dark:text-gray-300">{{ _("Review accounts that share an email address.") }}</span></span>
+      <span class="font-semibold text-rose-700 dark:text-rose-300">{{ _("Review") }} →</span>
+    </a>
+  {% endif %}
   {# The refresh request includes this field, so a refresh keeps the current page. #}
   <input type="hidden" id="users_page" name="page" value="{{ page or 1 }}">
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 animate__animated">
@@ -11,6 +18,7 @@
         <input id="uid{{ user.id }}"
                type="checkbox"
                class="sr-only link-check"
+               form="merge-selected"
                name="uids"
                value="{{ user.id }}">
         <label class="cursor-pointer block group transition-all duration-200 hover:shadow-md animate__animated bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 relative user-card"

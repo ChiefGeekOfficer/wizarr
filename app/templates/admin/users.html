@@ -151,18 +151,13 @@
       </div>
       <div id="link-bar"
            class="hidden flex flex-wrap gap-2 border-t border-gray-200 pt-4 dark:border-gray-700">
-        <button hx-post="/users/link"
-                hx-include=".link-check:checked"
-                hx-swap="none"
-                class="text-white bg-primary hover:bg-primary_hover focus:ring-4 focus:outline-none focus:ring-primary_hover font-medium rounded-lg text-sm px-3 py-2">
-          {{ _("Group selected accounts") }}
-        </button>
-        <button hx-post="/users/unlink"
-                hx-include=".link-check:checked"
-                hx-swap="none"
-                class="text-white bg-secondary hover:bg-secondary_hover focus:ring-4 focus:outline-none focus:ring-secondary_hover font-medium rounded-lg text-sm px-3 py-2">
-          {{ _("Ungroup accounts") }}
-        </button>
+        <form method="get"
+              action="{{ url_for('admin.merge_accounts') }}"
+              id="merge-selected">
+          <button class="text-white bg-primary hover:bg-primary_hover font-medium rounded-lg text-sm px-3 py-2">
+            {{ _("Review selected accounts") }}
+          </button>
+        </form>
         <button hx-post="/users/bulk-delete"
                 hx-include=".link-check:checked"
                 hx-swap="none"
@@ -302,6 +297,12 @@
         const contact = form.closest('.user-details-dialog').querySelector('[data-contact=editable]');
         if (contact && form.elements.email) {
             contact.textContent = form.elements.email.value.trim() || contact.dataset.empty;
+        }
+        const match = form.querySelector('[data-merge-match]');
+        if (match) {
+            const review = xhr.getResponseHeader('X-Merge-Review');
+            match.hidden = !review;
+            if (review) match.querySelector('a').href = review;
         }
         const toggle = form.querySelector('[role=switch]');
         if (toggle) {

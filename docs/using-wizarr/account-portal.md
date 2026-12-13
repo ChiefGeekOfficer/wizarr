@@ -17,7 +17,16 @@ To move from an invitation hostname to a member hostname, first configure DNS, H
 3. Turn on the **Self-service portal** switch for each account the person should manage. Only active local Emby and Jellyfin users are eligible. Administrators, LDAP accounts and disabled or expired users are excluded.
 4. Share the portal address, for example `https://my.example.com/`. Keep URL query strings out of access logs because confirmation links contain temporary credentials.
 
-For two accounts, link them explicitly in Wizarr or through the same invitation. Use the same email on both accounts and approve each one separately. Automatic matches by email cannot combine accounts for portal access. If multiple approved accounts share an address but belong to different people or the same server, resolve the conflict before trying again.
+## Merge and separate accounts
+
+Matching email addresses suggest a link. They do not automatically combine users or grant password reset access.
+
+1. Open **Users → Suggested merges** or follow **Review matching accounts** after saving a contact email. For different usernames or addresses, choose **Manage → Merge accounts** and search. You can also select cards and choose **Review selected accounts**.
+2. Review every account shown, including existing links. A person can have only one account per configured server. Use **Review existing links** for older groups that were matched by email.
+3. Verify the mailbox for each eligible account. Existing valid portal approvals carry over. Choose **Enable portal access** or **Reapprove portal access** for any additional accounts you trust. Check the confirmation and choose **Merge accounts**.
+4. Sign in again to see the updated portal. Accounts need the same contact email and individual approval to appear together. A merge keeps each address, password, permission, library and watch history unchanged.
+
+To undo a link, open **Manage → Merge or separate accounts**, select **Separate** next to the account, and confirm. This turns off portal access for the separated account and keeps the media account intact. Remove it from playback sync first if necessary. Accounts with matching emails can still appear as suggestions, but refreshing the server list will not merge them again.
 
 ## Sign in and recover a password
 

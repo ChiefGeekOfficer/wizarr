@@ -6,7 +6,7 @@ For recurring synchronization in either direction, see [Native playback sync](pl
 
 ## Associate existing accounts
 
-Refresh server users first, especially Plex users imported before this update. In Users, select the accounts belonging to one person and use **Group selected accounts**. Explicit associations survive email changes. A person can have one account per configured server, with additional accounts on other servers. Conflicting groups are rejected rather than silently split.
+Refresh server users first, especially Plex users imported before this update. In Users, select the accounts belonging to one person and use **Review selected accounts**, verify the full group and confirm with **Merge accounts**. Explicit associations survive email changes. A person can have one account per configured server, with additional accounts on other servers. Conflicting groups are rejected rather than silently split.
 
 Existing email-based groups remain visible after updating, but are not treated as confirmed migration identities. Preparing a native migration asks the administrator to confirm the exact account pair. It preserves other accounts already in those groups. An email match alone cannot authorize a native copy.
 

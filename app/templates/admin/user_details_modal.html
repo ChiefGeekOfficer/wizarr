@@ -75,6 +75,10 @@
           </section>
         {% endfor %}
       </div>
+      <a class="ud-sync"
+         href="{{ url_for('admin.merge_accounts',uids=user.id) }}">
+        {{ ui.icon("user") }} {{ _("Merge or separate accounts") if linked|length>1 else _("Merge accounts") }} {{ ui.icon("next") }}
+      </a>
       {% if native %}
         <section id="portal-grants">
           <h3>{{ ui.icon("user") }} {{ _("Self-service portal") }}</h3>

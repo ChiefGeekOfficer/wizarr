@@ -8,7 +8,6 @@ dispatches requests to the appropriate media client implementation.
 import copy
 import logging
 import threading
-from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait as wait_for_futures
@@ -18,10 +17,11 @@ from typing import Any
 from flask import current_app
 
 from app.extensions import db
-from app.models import Identity, MediaServer, Settings, User
+from app.models import MediaServer, Settings, User
 from app.services import outbound
 
-from .client_base import CLIENTS, EMAIL_RE
+from .client_base import CLIENTS
+from .client_base import EMAIL_RE as EMAIL_RE
 
 # ---------------------------------------------------------------------------
 # Now playing
@@ -777,62 +777,11 @@ def get_now_playing_for_server(server_id: int):
         return []
 
 
-def _auto_link_identities():
-    """Group accounts that share the *same, valid* email address.
-
-    Users imported from Plex/Jellyfin which lack a real email often use
-    placeholders like "None" or "empty".  Linking those together would create
-    one giant pseudo-identity, so we now skip addresses that don't match a
-    simple *user@host* pattern.
-    """
-    users = db.session.query(User).filter(User.email.isnot(None)).all()
-
-    buckets: dict[str, list[User]] = defaultdict(list)
-    for u in users:
-        email = (u.email or "").strip()
-        if not EMAIL_RE.fullmatch(email):
-            # ignore invalid / placeholder addresses
-            continue
-        buckets[email.lower()].append(u)
-
-    for same in buckets.values():
-        if len(same) < 2:
-            continue  # nothing to link
-
-        # Email is only a suggestion, never authority to merge established people.
-        # Keep legacy groups stable and never absorb an account into an explicit
-        # manual/invitation group during a background refresh.
-        same = [
-            u
-            for u in same
-            if u.identity_id is None or u.identity_link_source == "email"
-        ]
-        existing_ids = {u.identity_id for u in same if u.identity_id is not None}
-        if len(same) < 2 or len(existing_ids) > 1:
-            continue
-        existing = next((u.identity for u in same if u.identity), None)
-        if existing and any(
-            u.identity_link_source != "email" for u in existing.accounts
-        ):
-            continue
-        identity = existing or Identity(
-            primary_email=same[0].email, primary_username=same[0].username
-        )
-        db.session.add(identity)
-        db.session.flush()
-        for u in same:
-            u.identity = identity
-            u.identity_link_source = "email"
-
-    db.session.commit()
-
-
 def list_users_all_servers():
     """Return users for all servers (mapping server -> list).
 
     This always runs the remote sync. Use ``sync_users`` for a throttled sync.
     """
-    _auto_link_identities()
     res = {}
     for server in db.session.query(MediaServer).all():
         try:
@@ -935,8 +884,6 @@ def sync_users(
         if _sync_server_users(srv, force=force, max_age=max_age):
             ran = True
 
-    if ran:
-        _auto_link_identities()
     return ran
 
 

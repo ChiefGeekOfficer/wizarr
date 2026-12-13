@@ -39,10 +39,9 @@ from app.models import (
 from app.services import invitation_email, user_server_invites
 from app.services.emby_admin_status import invitation_status
 from app.services.expiry import get_expiring_this_week_users
-from app.services.identity_linking import link_user_accounts, primary_account
+from app.services.identity_linking import primary_account
 from app.services.invites import create_invite
 from app.services.media.service import (
-    EMAIL_RE,
     delete_user,
     get_now_playing_all_servers,
     scan_libraries_for_server,
@@ -777,22 +776,9 @@ def users():
     )
 
 
-def _display_group_key(identity_id, email, user_id) -> str:
-    """Return the key that puts accounts on the same user card.
-
-    • Accounts that share the same `identity_id` are always grouped.
-    • If no identity link exists, we *only* group by e-mail when the address
-      looks like a real one according to the same regex used by the automatic
-      linker.  This prevents users imported from Plex/ABS that have blank or
-      placeholder addresses ("None", "", etc.) from being merged together.
-    """
-    if identity_id:
-        return f"id:{identity_id}"
-    email = (email or "").strip()
-    if EMAIL_RE.fullmatch(email):
-        return f"email:{email.lower()}"
-    # Fallback to the user record itself → no unintended merging
-    return f"user:{user_id}"
+def _display_group_key(identity_id, user_id) -> str:
+    """Match the membership used by Manage. Email is only a suggestion."""
+    return f"id:{identity_id}" if identity_id else f"user:{user_id}"
 
 
 def _sort_groups_by_expiry(keys, order, earliest):
@@ -823,7 +809,7 @@ def users_table():
 
     # 1. Get only the columns that grouping and sorting need, for all users
     #    that match the filters. This is cheap also for thousands of users.
-    q = db.session.query(User.id, User.identity_id, User.email, User.expires)
+    q = db.session.query(User.id, User.identity_id, User.expires)
     if order in ("invited_asc", "invited_desc"):
         # Join with Invitation to get the invited date for sorting
         q = q.outerjoin(Invitation, User.code == Invitation.code)
@@ -857,7 +843,7 @@ def users_table():
         if row.id in position:
             continue  # the outer join can give a user two times
         position[row.id] = len(position)
-        key = _display_group_key(row.identity_id, row.email, row.id)
+        key = _display_group_key(row.identity_id, row.id)
         groups.setdefault(key, []).append(row.id)
         if row.expires is not None and (
             key not in earliest or row.expires < earliest[key]
@@ -878,22 +864,25 @@ def users_table():
     #    the cards show, so that the template does not run one query per card.
     users = []
     if page_ids:
+        # A filter finds a person. Keep all badges and actions on that person's card.
+        identity_ids = [int(key[3:]) for key in page_keys if key.startswith("id:")]
         users = (
             User.query.options(db.joinedload(User.server), db.joinedload(User.identity))
-            .filter(User.id.in_(page_ids))
+            .filter(db.or_(User.id.in_(page_ids), User.identity_id.in_(identity_ids)))
             .all()
         )
-        users.sort(key=lambda u: position[u.id])
+        users.sort(key=lambda u: (position.get(u.id, len(position)), u.id))
+
+    from .account_merge import suggestion_count
 
     grouped = _group_users_for_display(users)
     rank = {key: idx for idx, key in enumerate(page_keys)}
-    grouped.sort(
-        key=lambda u: rank.get(_display_group_key(u.identity_id, u.email, u.id), 0)
-    )
+    grouped.sort(key=lambda u: rank.get(_display_group_key(u.identity_id, u.id), 0))
 
     return render_template(
         "tables/user_card.html",
         users=grouped,
+        suggestion_count=suggestion_count(),
         page=page,
         total=total,
         total_pages=total_pages,
@@ -948,6 +937,13 @@ def user_detail(db_id: int):
         db.session.commit()
 
         response = Response("")
+        if "email" in request.form:
+            from .account_merge import matches_for
+
+            if matches_for(user):
+                response.headers["X-Merge-Review"] = url_for(
+                    "admin.merge_accounts", uids=user.id
+                )
         response.headers["HX-Trigger"] = (
             "refreshUserTable"
             if request.form.get("inline") == "1"
@@ -1216,65 +1212,12 @@ def invite_scan_libraries():
     )
 
 
-@admin_bp.post("/users/link")
+@admin_bp.route("/users/merge", methods=["GET", "POST"])
 @login_required
-def link_accounts():
-    ids = request.form.getlist("uids")
-    if len(ids) < 2 or not link_user_accounts(ids):
-        return "", 400
+def merge_accounts():
+    from .account_merge import manage_accounts
 
-    # Trigger user table refresh to preserve filters/sorting
-    response = Response("")
-    response.headers["HX-Trigger"] = "refreshUserTable"
-    return response
-
-
-@admin_bp.post("/users/unlink")
-@login_required
-def unlink_account():
-    """Unlink one or more selected user accounts from their shared identity.
-
-    The frontend sends all selected checkboxes named "uids". Accept a list to
-    allow bulk-unlink just like the link and delete actions.
-    """
-
-    ids = request.form.getlist("uids") or []
-    # Fallback for legacy single-param payloads
-    single = request.form.get("uid")
-    if single:
-        ids.append(single)
-
-    # Ensure we have at least one uid to process
-    ids = [uid for uid in ids if uid and uid.isdigit()]
-    if not ids:
-        return "", 400
-
-    users = User.query.filter(User.id.in_(ids)).all()
-    if not users:
-        return "", 400
-
-    # Track identities that might become orphaned
-    identities_to_check = {u.identity_id for u in users if u.identity_id}
-
-    for user in users:
-        user.identity = None
-        user.identity_link_source = None
-
-    db.session.commit()
-
-    # Clean up orphaned Identity rows
-    from app.models import Identity  # local import to avoid circular refs
-
-    for iid in identities_to_check:
-        identity = db.session.get(Identity, iid)
-        if identity and not identity.accounts:
-            db.session.delete(identity)
-    db.session.commit()
-
-    # Trigger user table refresh to preserve filters/sorting
-    response = Response("")
-    response.headers["HX-Trigger"] = "refreshUserTable"
-    return response
+    return manage_accounts()
 
 
 @admin_bp.post("/users/bulk-delete")
@@ -1457,9 +1400,7 @@ def _group_users_for_display(user_list):
 
     groups: dict[str, list] = {}
     for u in user_list:
-        groups.setdefault(_display_group_key(u.identity_id, u.email, u.id), []).append(
-            u
-        )
+        groups.setdefault(_display_group_key(u.identity_id, u.id), []).append(u)
 
     # Get the invitation dates for all invite codes in one query, not one
     # query per user. For a code that more than one invitation has, use the
@@ -1549,8 +1490,7 @@ def edit_identity(identity_id):
 def edit_user_nickname(user_id):
     """Nickname editor for any user, including one with no Identity yet.
 
-    Identities are only created automatically when two accounts share an
-    email, so a user with a single account has nowhere to keep a nickname.
+    A standalone account may have no identity to keep a nickname on.
     Saving a nickname gives that user an Identity; opening the editor or
     saving an empty name does not.
     """

@@ -6,6 +6,8 @@ placeholder e-mail "empty" could become the primary account, and the result of
 a merge looked random.
 """
 
+import re
+
 import pytest
 
 from app.extensions import db
@@ -44,11 +46,14 @@ def accounts(session):
 def test_link_uses_the_account_with_a_real_email(admin_client, accounts):
     jf_user, plex_user = accounts
 
+    data = {"uids": [jf_user.id, plex_user.id]}
+    page = admin_client.get("/users/merge", query_string=data)
+    token = re.search(r'name="review"\s+value="([^"]+)"', page.text)
+    assert token
     response = admin_client.post(
-        "/users/link", data={"uids": [str(jf_user.id), str(plex_user.id)]}
+        "/users/merge", data=dict(data, review=token[1], verified="yes")
     )
-
-    assert response.status_code == 200
+    assert response.status_code == 303
     linked = db.session.get(User, jf_user.id)
     assert linked is not None
     identity = linked.identity

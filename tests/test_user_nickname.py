@@ -1,16 +1,14 @@
 """
 A user can be given a nickname whether or not they have an Identity.
 
-Identities are only created automatically when two accounts share an
-email, so before this fix a user with a single account had no edit button
-and no endpoint that could store a nickname for them.
+A standalone account may have no identity until the nickname is saved.
 """
 
 import pytest
 
 from app.extensions import db
 from app.models import Identity, MediaServer, User
-from app.services.media.service import _auto_link_identities
+from app.services.media import service
 
 
 @pytest.fixture
@@ -119,7 +117,9 @@ def test_renaming_reuses_the_existing_identity(admin_client, app, server):
         assert _load(Identity, identity_id).nickname == "Pat"
 
 
-def test_auto_link_keeps_a_named_identity_without_absorbing_email_matches(app, server):
+def test_auto_link_keeps_a_named_identity_without_absorbing_email_matches(
+    monkeypatch, app, server
+):
     """Email refresh preserves a named person without assuming account ownership."""
     with app.app_context():
         unnamed = _user(server, "second", "pat@example.com")
@@ -130,7 +130,8 @@ def test_auto_link_keeps_a_named_identity_without_absorbing_email_matches(app, s
         db.session.commit()
         named_id = named.id
 
-        _auto_link_identities()
+        monkeypatch.setattr(service, "_sync_server_users", lambda *a, **kw: True)
+        service.sync_users(force=True)
 
         assert _load(User, unnamed.id).identity_id is None
         assert _load(User, named_account.id).identity_id == named_id

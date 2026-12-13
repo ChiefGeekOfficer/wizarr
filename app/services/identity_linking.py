@@ -39,6 +39,19 @@ def _compatible_accounts(users: Iterable[User]) -> bool:
     return len(servers) == len(set(servers))
 
 
+def merge_reviewed(accounts: Sequence[User], primary: User) -> None:
+    """Only for a complete set of accounts explicitly reviewed by an admin."""
+    if primary not in accounts or not _compatible_accounts(accounts):
+        raise IdentityLinkConflict("Conflicting server accounts.")
+    identity = _ensure_identity(primary)
+    identity.primary_username = primary.username
+    identity.primary_email = primary.email if _has_valid_email(primary) else None
+    for user in accounts:
+        user.identity = identity
+        if user.identity_link_source not in EXPLICIT_LINK_SOURCES:
+            user.identity_link_source = "manual"
+
+
 def link_user_accounts(user_ids: Sequence[int | str]) -> bool:
     """Explicitly merge complete person groups; never split a previous group."""
     try:

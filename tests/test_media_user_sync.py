@@ -159,15 +159,19 @@ def test_media_sync_preserves_account_when_uuid_format_changes(session, cls):
     token = "AA112233-4455-6677-8899-AABBCCDDEEFF"
     _seed_users(session, server, [token])
     original = User.query.one()
+    original.email = "local@example.org"
     original.notes = "Retain local notes and invitation history"
     session.commit()
     client = _client(cls, server)
     canonical = token.lower().replace("-", "")
-    client.get = lambda *_a, **_kw: _Resp([{"Id": canonical, "Name": "Renamed"}])
+    client.get = lambda *_a, **_kw: _Resp(
+        [{"Id": canonical, "Name": "Renamed", "Email": None}]
+    )
     (user,) = client.list_users()
     assert user is original
     assert user.remote_user_id == canonical
     assert user.username == "Renamed"
+    assert user.email == "local@example.org"
     assert user.notes == "Retain local notes and invitation history"
 
 
@@ -356,15 +360,24 @@ def test_sync_of_one_server_leaves_the_other(session, fake_client):
     assert service.sync_users() is False
 
 
-def test_auto_link_runs_only_when_a_sync_ran(session, fake_client, monkeypatch):
-    _server(session, "jellyfin")
-    auto_link = Mock()
-    monkeypatch.setattr(service, "_auto_link_identities", auto_link)
-
-    service.sync_users()
-    service.sync_users()
-
-    auto_link.assert_called_once()
+def test_refresh_does_not_group_by_email(session, fake_client):
+    first = _server(session, "jellyfin", name="first")
+    second = _server(session, "emby", name="second")
+    for srv in (first, second):
+        session.add(
+            User(
+                server=srv,
+                username="guest",
+                email="shared@example.org",
+                token=srv.name,
+                code="local",
+            )
+        )
+    session.commit()
+    assert service.sync_users()
+    assert [
+        u.identity_id for u in User.query.filter_by(email="shared@example.org")
+    ] == [None, None]
 
 
 def test_changed_server_url_makes_the_sync_stale(session, fake_client):
