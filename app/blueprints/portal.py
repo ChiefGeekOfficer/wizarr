@@ -28,6 +28,7 @@ from app.services import (
     playback_sync,
     portal_devices,
     portal_login,
+    seerr,
 )
 from app.services import portal_auth as auth
 from app.services import portal_sync as sync
@@ -38,7 +39,15 @@ portal_bp = Blueprint("portal", __name__, url_prefix="/account")
 
 @portal_bp.context_processor
 def _hub_context():
-    return {"hub_name": hub.hub_name()}
+    context = {"hub_name": hub.hub_name()}
+    if session.get("portal"):
+        cfg = seerr.config()
+        if cfg.get("enabled") is True:
+            context.update(
+                seerr_url=hub.public_url(cfg.get("public_url")),
+                seerr_passwords=cfg.get("passwords") is True,
+            )
+    return context
 
 
 @portal_bp.app_context_processor
@@ -147,6 +156,7 @@ def _home(accounts, *, plan=None, password_results=None):
         "portal/home.html",
         services=services,
         request_sites=list(requests.values()),
+        discover_enabled=seerr.enabled(),
         resources=hub.resources(),
         platforms=platforms,
         notices=announcements.portal_notices(accounts),

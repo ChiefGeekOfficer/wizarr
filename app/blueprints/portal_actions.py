@@ -182,6 +182,13 @@ def confirm_email():
     ):
         return _home(_("This link is invalid or expired. Request a new email change."))
     address = payload["address"]
+    # A verified change to one mailbox must never replace other approved
+    # sign-ins. Rotating these grants also invalidates shared access.
+    accounts = [
+        user
+        for user in accounts
+        if auth.portal_email(user).lower() == session["portal"]["email"].lower()
+    ]
     for account in accounts:
         if account.server.server_type == "plex":
             grant = db.session.get(auth.PortalGrant, account.id)

@@ -57,7 +57,11 @@
         <section class="ps-panel ps-stack">
           <div>
             <h2>{{ _("Service links") }}</h2>
-            <p class="ps-muted">{{ _("Members see links for their approved servers. Leave an address blank to use the suggested destination. Hiding a shortcut does not revoke access.") }}</p>
+            <p class="ps-muted">{{ _("Leave a server address blank to use the External URL saved in Wizarr under Settings → Servers. Changes in the media apps do not update Wizarr. Hiding a shortcut does not revoke access.") }}</p>
+            <p class="ps-muted">
+              {{ _("When enabled, Discover & request replaces the request site shortcuts below.") }}
+              <a class="ps-link" href="{{ url_for('admin.seerr_settings') }}">{{ _("Set up Seerr requests") }}</a>
+            </p>
           </div>
           <p class="ps-notice ps-blue">{{ ui.icon("link") }} {{ _("Use public HTTPS addresses without credentials, query strings or fragments. For request sites, enter the address members use in their browser.") }}</p>
           {% for server,links in services %}

@@ -141,6 +141,7 @@ def _snapshot(accounts, main, detached, eligible, states):
                 states[u.id],
                 u.id in eligible,
                 grant.nonce if grant else None,
+                grant.shared_binding if grant else None,
             )
         )
     return hashlib.sha256(
@@ -209,6 +210,8 @@ def manage_accounts():
         return render_template(
             "admin/account_merge.html",
             source=user,
+            portal_auth=auth,
+            shared=auth.shared_accounts(user),
             accounts=accounts,
             unconfirmed=len(accounts) > 1
             and any(
@@ -223,6 +226,16 @@ def manage_accounts():
     main, error = _review(accounts, detached)
     eligible = {u.id for u in accounts if auth.portal_eligible(u)}
     states = {u.id: auth.portal_grant_state(u) for u in accounts}
+    existing = bool(main.identity_id) and all(
+        u.identity_id == main.identity_id
+        and u.identity_link_source in EXPLICIT_LINK_SOURCES
+        for u in accounts
+    )
+    shared = (
+        next((group for u in accounts if (group := auth.shared_accounts(u))), [])
+        if existing
+        else []
+    )
     snapshot = _snapshot(accounts, main, detached, eligible, states)
     signer = URLSafeTimedSerializer(current_app.secret_key, salt="account-review-v1")
     status = 200
@@ -243,6 +256,23 @@ def manage_accounts():
             or values.get("verified") != "yes"
         ):
             abort(400)
+        approved = [
+            u
+            for u in accounts
+            if u.id in eligible and (u.id in grants or states[u.id] == "approved")
+        ]
+        primary = None
+        if values.get("share_primary"):
+            primary = everyone.get(values.get("share_primary", type=int))
+            if detached or not primary or primary.id not in eligible:
+                abort(400)
+            if not error and (
+                primary not in approved
+                or len({auth.portal_email(u).lower() for u in approved}) < 2
+            ):
+                error = _(
+                    "Enable portal access for the primary address and at least one other address before sharing sign-in."
+                )
         if not error:
             try:
                 if detached:
@@ -255,32 +285,38 @@ def manage_accounts():
                     detached.identity_link_source = None
                     auth.grant_portal([detached], False)
                 else:
-                    merge_reviewed(accounts, main)
-                    db.session.flush()
+                    if not existing:
+                        merge_reviewed(accounts, main)
+                        db.session.flush()
                     for u in accounts:
-                        if u.id in eligible and (
-                            u.id in grants or states[u.id] == "approved"
-                        ):
+                        if u in approved:
                             auth.grant_portal([u], True)
                         elif states[u.id] == "stale" and auth.portal_granted(u):
                             # Returning to a previous identity cannot revive an old approval.
                             auth.grant_portal([u], False)
                     db.session.flush()
-                    if any(
-                        auth.approval_blockers(u)
-                        for u in accounts
-                        if u.id in grants
-                        or (u.id in eligible and states[u.id] == "approved")
-                    ):
+                    if any(auth.approval_blockers(u) for u in approved):
                         error = _(
                             "Another approved person uses this email. Resolve that conflict before enabling portal access."
+                        )
+                    elif primary:
+                        auth.share_sign_in(approved, primary)
+                        audit.record(
+                            "Administration",
+                            "Shared sign-in approved",
+                            approved,
+                            staged=True,
                         )
                 if error:
                     db.session.rollback()
                 else:
                     audit.record(
                         "Administration",
-                        "Accounts separated" if detached else "Accounts merged",
+                        "Accounts separated"
+                        if detached
+                        else "Portal access reviewed"
+                        if existing
+                        else "Accounts merged",
                         accounts,
                         staged=True,
                     )
@@ -289,7 +325,11 @@ def manage_accounts():
                         url_for(
                             "admin.merge_accounts",
                             uids=(detached or main).id,
-                            outcome="separated" if detached else "merged",
+                            outcome="separated"
+                            if detached
+                            else "reviewed"
+                            if existing
+                            else "merged",
                         ),
                         303,
                     )
@@ -302,6 +342,8 @@ def manage_accounts():
         "admin/account_merge.html",
         accounts=accounts,
         main=main,
+        existing=existing,
+        primary=shared[0] if shared and len(shared) == len(eligible) else None,
         portal_auth=auth,
         detached=detached,
         states=states,

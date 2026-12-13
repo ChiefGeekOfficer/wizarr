@@ -50,7 +50,7 @@ def _send_once(user_id, expires):
         return
     date = invitation_email._aware(expires).strftime("%Y-%m-%d at %H:%M UTC")
     mail = portal_auth.prepare_mail(
-        portal_auth.portal_email(user),
+        portal_auth.communication_email(user),
         "/account",
         "Your media access expires soon",
         f"Access to {user.server.name} expires on {date}. "

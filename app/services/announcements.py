@@ -78,13 +78,13 @@ def audience(server_id, ids=None):
     # A verified Plex contact is independent of the Plex profile address.
     grant = portal_auth.PortalGrant
     recipients = query.outerjoin(grant, grant.user_id == User.id).with_entities(
-        User.id, User.username, User.email, grant.contact_email
+        User.id, User.username, User.email, grant.contact_email, grant.shared_binding
     )
-    for uid, name, email, contact in recipients.order_by(User.id):
-        if contact:
+    for uid, name, email, contact, shared in recipients.order_by(User.id):
+        if contact or shared:
             account = db.session.get(User, uid)
             if account and portal_auth.portal_granted(account):
-                email = portal_auth.portal_email(account)
+                email = portal_auth.communication_email(account)
         try:
             address = mail.email_address(email or "")
         except ValueError:

@@ -1,6 +1,6 @@
 from app.activity.api.blueprint import activity_bp
 
-from . import portal_actions  # noqa: F401
+from . import discover, portal_actions  # noqa: F401
 from .admin.routes import admin_bp
 from .admin_accounts.routes import admin_accounts_bp
 from .api.api_routes import api_bp

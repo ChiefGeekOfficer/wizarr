@@ -89,3 +89,35 @@ def test_resolve_portal_conflict(invite_admin, session, width):  # noqa: F811
     expect(dialog.get_by_text("already approved", exact=False)).to_be_visible()
     dialog.get_by_role("link", name="Review merge").click()
     expect(page.get_by_text("Portal stays on")).to_be_visible()
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_approve_shared_sign_in(invite_admin, session, width):  # noqa: F811
+    page = invite_admin
+    first, second = _user("emby"), _user()
+    second.email = "second@example.org"
+    session.add_all([first, second])
+    session.flush()
+    auth.grant_portal([first, second], True)
+    session.commit()
+    page.set_viewport_size({"width": width, "height": 870})
+    page.get_by_role("button", name="Users", exact=True).click()
+    for user in [first, second]:
+        page.locator(f'.user-card[data-user-id="{user.id}"]').get_by_text(
+            user.username, exact=True
+        ).first.click()
+    page.get_by_role("button", name="Review selected accounts").click()
+    choice = page.get_by_label("Portal access and primary contact")
+    expect(choice).to_have_value("")
+    choice.select_option(str(second.id))
+    page.get_by_label("I verified").check()
+    capture(page, f"shared-{width}.png")
+    page.get_by_role("button", name="Merge accounts").click()
+    expect(page.get_by_text("Shared sign-in is on.", exact=False)).to_be_visible()
+    page.get_by_role("link", name="Review portal access").click()
+    expect(choice).to_have_value(str(second.id))
+    choice.select_option("")
+    page.get_by_label("I verified").check()
+    page.get_by_role("button", name="Save access").click()
+    expect(page.get_by_role("link", name="Review portal access")).to_be_visible()
+    expect(page.get_by_text("Shared sign-in is on.", exact=False)).to_have_count(0)

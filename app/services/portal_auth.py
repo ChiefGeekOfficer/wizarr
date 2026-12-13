@@ -55,6 +55,8 @@ class PortalGrant(db.Model):
     nonce = db.Column(db.String(32), nullable=False)
     # Plex owns User.email. A verified portal contact lives only with its grant.
     contact_email = db.Column(db.String(320))
+    # Role (primary/alternate) and digest of the exact grants reviewed together.
+    shared_binding = db.Column(db.String(65))
 
 
 def portal_email(user: User) -> str:
@@ -205,6 +207,7 @@ def grant_portal(accounts: list[User], enabled: bool) -> None:
             grant = grant or PortalGrant(user_id=user.id)
             grant.binding = user_binding(user)
             grant.nonce = secrets.token_hex(16)
+            grant.shared_binding = None
             db.session.add(grant)
         elif grant:
             db.session.delete(grant)
@@ -287,7 +290,64 @@ def approved_accounts(email: str) -> list[User]:
     except ValueError:
         return []
     users = _mailbox_accounts(address)
-    return users if _one_person(users) else []
+    if not users or not _one_person(users):
+        return []
+    # Login codes, re-verification and remembered browsers use the first
+    # account. Keep the requested mailbox first even for alternate sign-ins.
+    return users + [u for u in shared_accounts(users[0]) if u not in users]
+
+
+def share_sign_in(accounts: list[User], primary: User) -> None:
+    """Apply only after rotating and checking the reviewed portal grants."""
+    if (
+        primary not in accounts
+        or not _one_person(accounts)
+        or len({portal_email(u).lower() for u in accounts}) < 2
+    ):
+        raise ValueError("Select two different approved sign-in addresses.")
+    binding = account_binding(accounts)
+    for user in accounts:
+        grant = db.session.get(PortalGrant, user.id)
+        grant.shared_binding = ("P" if user == primary else "A") + binding
+
+
+def shared_accounts(user: User) -> list[User]:
+    """Return the approved group, primary first. Never infer trust from identity alone."""
+    if not user.identity_id:
+        return []
+    grant = db.session.get(PortalGrant, user.id)
+    if not grant or not grant.shared_binding:
+        return []
+    binding = grant.shared_binding[1:]
+    rows = _grant_rows().filter(User.identity_id == user.identity_id).all()
+    accounts = [
+        account
+        for account, row in rows
+        if portal_eligible(account) and row.binding == user_binding(account)
+    ]
+    primary = [
+        u for u, g in rows if g.shared_binding == "P" + binding and u in accounts
+    ]
+    if (
+        len(primary) != 1
+        or user not in accounts
+        or not _one_person(accounts)
+        or account_binding(accounts) != binding
+        or any(
+            not g.shared_binding or g.shared_binding[1:] != binding
+            for u, g in rows
+            if u in accounts
+        )
+        or any(approval_blockers(u) for u in accounts)
+    ):
+        return []
+    return primary + [u for u in accounts if u != primary[0]]
+
+
+def communication_email(user: User) -> str:
+    """Primary for notices only. Never redirect authentication mail."""
+    group = shared_accounts(user)
+    return portal_email(group[0] if group else user)
 
 
 def account_binding(accounts: list[User]) -> str:

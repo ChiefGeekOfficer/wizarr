@@ -1,7 +1,8 @@
-"""Recent playback devices for the signed-in member."""
+"""Recent playback devices and sign-in details for the signed-in member."""
 
 from app.extensions import db
 from app.models import ActivitySession, User
+from app.services import portal_auth as auth
 
 
 def portal_extras(accounts):
@@ -29,4 +30,14 @@ def portal_extras(accounts):
         .limit(8)
         .all()
     )
-    return {"devices": devices}
+    addresses = {}
+    for user in accounts:
+        address = auth.portal_email(user)
+        addresses.setdefault(address.lower(), address)
+    return {
+        "devices": devices,
+        "sign_in_addresses": list(addresses.values()),
+        "notice_email": auth.communication_email(accounts[0])
+        if len(addresses) > 1
+        else None,
+    }

@@ -45,7 +45,29 @@
       </article>
     {% endfor %}
   </div>
-  {% if request_sites %}
+  {% if discover_enabled %}
+    <section class="hub-requests portal-card">
+      <div>
+        <h3 class="portal-heading">{{ _("Discover & request") }}</h3>
+        <p class="portal-muted">{{ _("Find movies and shows, request seasons and follow your requests here.") }}</p>
+        {% if seerr_url or seerr_passwords %}
+          <a class="portal-link"
+             href="{{ url_for('portal.seerr_sign_in') }}">{{ _("Seerr sign-in & password") if seerr_passwords else _("Seerr sign-in") }}</a>
+        {% endif %}
+      </div>
+      <div class="hub-actions">
+        <a class="portal-button" href="{{ url_for('portal.discover') }}">{{ _("Browse titles") }}</a>
+        <a class="portal-button-secondary"
+           href="{{ url_for('portal.discover_requests') }}">{{ _("My requests") }}</a>
+        {% if seerr_url %}
+          <a class="portal-button-secondary"
+             href="{{ seerr_url }}"
+             target="_blank"
+             rel="noopener noreferrer">{{ _("Open Seerr") }} {{ icons.external() }}</a>
+        {% endif %}
+      </div>
+    </section>
+  {% elif request_sites %}
     <section class="hub-requests portal-card">
       <div>
         <h3 class="portal-heading">{{ _("Media requests") }}</h3>

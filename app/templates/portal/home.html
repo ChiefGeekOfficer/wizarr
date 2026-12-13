@@ -9,6 +9,7 @@
     </div>
     <nav class="hub-nav" aria-label="{{ _('Account sections') }}">
       <a href="#services">{{ _("Services") }}</a>
+      {% if discover_enabled %}<a href="{{ url_for('portal.discover') }}">{{ _("Discover & request") }}</a>{% endif %}
       {% if playback %}<a href="#watch-history">{{ _("Watch history") }}</a>{% endif %}
       <a href="#account">{{ _("Account settings") }}</a>
       <a href="#help">{{ _("Setup and help") }}</a>

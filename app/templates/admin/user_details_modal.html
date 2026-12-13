@@ -83,6 +83,10 @@
         <section id="portal-grants">
           <h3>{{ ui.icon("user") }} {{ _("Self-service portal") }}</h3>
           <p>{{ _("Verify each sign-in email before enabling access. Mailbox owners can reset local Emby and Jellyfin passwords. Plex manages its own passwords.") }}</p>
+          {% if portal_accounts|length > 1 %}
+            <a class="font-semibold underline"
+               href="{{ url_for('admin.merge_accounts',uids=user.id,confirm_group=1) }}">{{ _("Review portal access and shared sign-in") }}</a>
+          {% endif %}
           {% set ready = portal_auth.portal_available() %}
           {% for account in portal_accounts %}
             {% with binding=portal_auth.user_binding(account), eligible=portal_auth.portal_eligible(account) %}

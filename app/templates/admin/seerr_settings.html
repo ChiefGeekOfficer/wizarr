@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% import "playback_sync/_ui.html" as ui %}
+{% block title %}{{ _("Seerr requests") }}{% endblock %}
+{% macro fields(action, user=None) %}
+  <input type="hidden" name="action" value="{{ action }}">
+  {% if user %}<input type="hidden" name="account" value="{{ user.id }}">{% endif %}
+{% endmacro %}
+{% macro unlink(link) %}
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {{ fields("remove") }}
+    <input type="hidden" name="person" value="{{ link.person }}">
+    <input type="hidden" name="stamp" value="{{ link.fingerprint }}">
+    <button class="ps-button ps-danger">{{ _("Remove link") }}</button>
+  </form>
+{% endmacro %}
+{% block main %}
+  <link rel="stylesheet"
+        href="{{ url_for('static',filename='css/playback-sync.css') }}">
+  <link rel="stylesheet"
+        href="{{ url_for('static',filename='css/hub-settings.css') }}">
+  <div class="playback ps-page">
+    <main class="ps-container ps-stack hub-settings">
+      <nav class="ps-heading">
+        <a class="ps-back" href="{{ url_for('admin.dashboard') }}">{{ ui.icon("back") }} {{ _("Dashboard") }}</a>
+        <a class="ps-link" href="{{ url_for('admin.hub_settings') }}">{{ _("Hub settings") }}</a>
+      </nav>
+      <header>
+        <h1 class="ps-title">{{ _("Seerr requests") }}</h1>
+        <p class="ps-muted">{{ _("Use one Seerr library for all Hub members. Existing server connections stay unchanged.") }}</p>
+      </header>
+      {% if error %}
+        <p class="ps-notice ps-red" role="alert">{{ ui.icon("warning") }} {{ error }}</p>
+      {% elif message %}
+        <p class="ps-notice ps-green" role="status">{{ ui.icon("check") }} {{ _(message) }}</p>
+      {% endif %}
+      {% if selected and not error %}
+        <section class="ps-panel ps-stack">
+          <h2>{{ _("Link requests for") }} {{ selected.username }}</h2>
+          <form method="post" class="hub-destination">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {{ fields("search",selected) }}
+            <label>
+              {{ _("Seerr username or email") }}<input name="query" maxlength="254" value="{{ query }}" required>
+            </label>
+            <button class="ps-button">{{ _("Search") }}</button>
+          </form>
+          <p class="ps-muted">{{ _("Only regular, unlinked Seerr members appear. Search another address if their Plex email differs.") }}</p>
+          {% for match in matches %}
+            <form method="post" class="hub-server ps-stack">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              {{ fields("link",selected) }}
+              <input type="hidden" name="token" value="{{ match.token }}">
+              <strong>{{ match.username or _("Member") }} · #{{ match.uid }} · {{ match.email }}</strong>
+              <label class="hub-hide">
+                <input type="checkbox" name="confirmed" value="yes" required>{{ _("I verified that this Seerr account belongs to this member. They can see its request history and submit requests under its permissions.") }}
+              </label>
+              <div>
+                <button class="ps-button ps-primary">{{ _("Link account") }}</button>
+              </div>
+            </form>
+          {% else %}
+            <p class="ps-notice ps-amber">{{ _("No eligible match found. Check the address and permissions or allow creation for new users below.") }}</p>
+          {% endfor %}
+        </section>
+      {% endif %}
+      <section class="ps-panel ps-stack">
+        <div class="ps-heading">
+          <h2>{{ _("Main connection") }}</h2>
+          {% if connected %}
+            <form method="post">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              {{ fields("check") }}<button class="ps-button">{{ _("Check connection") }}</button>
+            </form>
+          {% endif %}
+        </div>
+        <form method="post" class="ps-stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          {{ fields("save") }}
+          <label>
+            {{ _("Seerr base URL") }}
+            <input name="url"
+                   type="url"
+                   placeholder="http://seerr:5055"
+                   value="{{ server }}"
+                   required>
+          </label>
+          <label>
+            {{ _("API key") }}
+            <input name="key"
+                   type="password"
+                   autocomplete="new-password"
+                   placeholder="{{ _('Leave blank to keep the saved key') if connected else _('From Seerr Settings → General') }}"
+                   {% if not connected %}required{% endif %}>
+          </label>
+          <p class="ps-muted">{{ _("Use HTTPS or a trusted private network. The Hub keeps the API key on the server.") }}</p>
+          <label>
+            {{ _("Public Seerr URL (optional)") }}
+            <input name="public_url"
+                   type="url"
+                   maxlength="2048"
+                   placeholder="https://requests.example.org"
+                   value="{{ public_url }}">
+          </label>
+          <p class="ps-muted">{{ _("Open Seerr uses this HTTPS address. Leave it blank to hide the button. Members sign in separately on Seerr.") }}</p>
+          <label class="hub-hide"><input type="checkbox"
+       name="enabled"
+       value="yes"
+       {% if active %}checked{% endif %}>{{ _("Show Discover & Request in the Hub") }}</label>
+          <label class="hub-hide"><input type="checkbox"
+       name="auto"
+       value="yes"
+       {% if auto %}checked{% endif %}>{{ _("Let approved members create their Seerr account on first use") }}</label>
+          <p class="ps-muted">{{ _("New accounts use the primary contact and Seerr’s default permissions and quotas. Existing matches always require your review.") }}</p>
+          <label class="hub-hide">
+            <input type="checkbox"
+                   name="passwords"
+                   value="yes"
+                   {% if passwords %}checked{% endif %}>
+            {{ _("Allow members to set or reset their local Seerr password") }}
+          </label>
+          <p class="ps-muted">{{ _("Enable local sign-in in Seerr first. When the Seerr email matches an approved address, any shared sign-in can reset that password. Plex passwords stay unchanged.") }}</p>
+          <div>
+            <button class="ps-button ps-primary">{{ _("Save settings") }}</button>
+          </div>
+        </form>
+      </section>
+      {% if connected %}
+        <section class="ps-panel ps-stack">
+          <div>
+            <h2>{{ _("Portal members") }} · {{ members|length }}</h2>
+            <p class="ps-muted">{{ _("Link existing Seerr accounts to keep their request history. Removing a link leaves the Seerr account intact.") }}</p>
+          </div>
+          {% if members %}
+            <label>
+              {{ _("Find a member") }}<input type="search"
+       oninput="for (const row of document.querySelectorAll('[data-member]')) row.hidden=!row.textContent.toLowerCase().includes(this.value.trim().toLowerCase())">
+            </label>
+          {% endif %}
+          {% for item in members %}
+            <div class="hub-server" data-member>
+              <div class="ps-heading">
+                <div>
+                  <strong>{{ item.user.username }}</strong>
+                  <p class="ps-muted">{{ item.email }}</p>
+                  {% if item.link %}<p>{{ _("Seerr") }} #{{ item.link.remote_id }} · {{ item.link.email }}</p>{% endif %}
+                  {% if item.problem %}<p class="ps-notice ps-amber">{{ item.problem }}</p>{% endif %}
+                </div>
+                {% if item.link %}
+                  <div class="ps-actions">
+                    {% if active and not item.problem %}
+                      <form method="post">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        {{ fields("verify",item.user) }}
+                        <button class="ps-button">{{ _("Check link") }}</button>
+                      </form>
+                    {% endif %}
+                    {{ unlink(item.link) }}
+                  </div>
+                {% elif not item.problem %}
+                  <form method="post">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    {{ fields("search",item.user) }}<button class="ps-button">{{ _("Find in Seerr") }}</button>
+                  </form>
+                {% endif %}
+              </div>
+            </div>
+          {% else %}
+            <p>{{ _("Enable portal access in Users to add members here.") }}</p>
+          {% endfor %}
+        </section>
+        {% if stale %}
+          <section class="ps-panel ps-stack">
+            <h2>{{ _("Inactive links") }}</h2>
+            <p class="ps-muted">{{ _("These members no longer have a matching approved sign-in. Remove a link before reassigning the Seerr account.") }}</p>
+            {% for link in stale %}
+              <div class="ps-heading"><strong>#{{ link.remote_id }} · {{ link.email }}</strong>{{ unlink(link) }}</div>
+            {% endfor %}
+          </section>
+        {% endif %}
+      {% endif %}
+    </main>
+  </div>
+{% endblock %}

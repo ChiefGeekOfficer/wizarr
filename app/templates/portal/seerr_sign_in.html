@@ -1,0 +1,76 @@
+{% extends "portal/base.html" %}
+{% from "_partials/password_toggle.html" import password_toggle %}
+{% import "portal/_hub.html" as icons %}
+{% block title %}{{ _("Seerr sign-in") }}{% endblock %}
+{% block content %}
+  <div class="mx-auto max-w-md space-y-5">
+    <a class="portal-link inline-flex" href="{{ url_for('portal.index') }}">← {{ _("My account") }}</a>
+    <section class="portal-card space-y-4">
+      <h1 class="text-2xl font-bold">{{ _("Seerr sign-in") }}</h1>
+      <p class="portal-muted">{{ _("Use the full Seerr site with the same request history and limits. You may need to sign in again there.") }}</p>
+      {% if options.plex %}<p>{{ _("Choose Sign in with Plex to use your existing Plex account.") }}</p>{% endif %}
+      {% if options.local %}
+        <p>{{ _("Seerr email") }} · <bdi class="break-all">{{ options.email }}</bdi></p>
+      {% else %}
+        <p>{{ _("Email and password sign-in is disabled on Seerr.") }}</p>
+      {% endif %}
+      <div class="hub-actions">
+        {% if seerr_url %}<a class="portal-button"
+   href="{{ seerr_url }}"
+   target="_blank"
+   rel="noopener noreferrer">{{ _("Open Seerr") }} {{ icons.external() }}</a>{% endif %}
+        <a class="portal-button-secondary"
+           href="{{ url_for('portal.discover') }}">{{ _("Browse in the Hub") }}</a>
+      </div>
+    </section>
+    {% if options.can_reset %}
+      <section class="portal-card space-y-4">
+        <h2 class="portal-heading">{{ _("Set or reset Seerr password") }}</h2>
+        <p class="portal-muted">{{ _("This replaces only your local Seerr password. Your Plex, Emby and Jellyfin passwords stay the same.") }}</p>
+        {% if fresh %}
+          <form method="post"
+                action="{{ url_for('portal.seerr_password') }}"
+                class="space-y-4">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="stamp" value="{{ options.stamp }}">
+            <input type="hidden"
+                   name="username"
+                   value="{{ options.email }}"
+                   autocomplete="username">
+            {% for field,label in [('password', _('New Seerr password')), ('confirm_password', _('Confirm new password'))] %}
+              <div>
+                <label for="{{ field }}" class="mb-1 block font-medium">{{ label }}</label>
+                <div class="relative">
+                  <input type="password"
+                         name="{{ field }}"
+                         id="{{ field }}"
+                         class="portal-field"
+                         minlength="12"
+                         maxlength="72"
+                         autocomplete="new-password"
+                         required
+                         aria-describedby="password-hint">
+                  {{ password_toggle(field) }}
+                </div>
+              </div>
+            {% endfor %}
+            <p class="portal-muted"
+               id="password-hint">{{ _("Use at least 12 characters. The limit is 72 bytes, so some characters take more space.") }}</p>
+            <button class="portal-button" type="submit">{{ _("Save Seerr password") }}</button>
+          </form>
+        {% else %}
+          <p>{{ _("Verify your email again before changing this password.") }}</p>
+          <form method="post" action="{{ url_for('portal.index') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="portal-button"
+                    type="submit"
+                    name="action"
+                    value="verify_again">{{ _("Verify again") }}</button>
+          </form>
+        {% endif %}
+      </section>
+    {% elif options.local %}
+      <p class="portal-muted">{{ _("Password management is unavailable here. Use Seerr’s password recovery or contact your administrator.") }}</p>
+    {% endif %}
+  </div>
+{% endblock %}

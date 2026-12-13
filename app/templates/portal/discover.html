@@ -1,0 +1,161 @@
+{% extends "portal/base.html" %}
+{% block title %}
+  {{ item.title if item else _("Discover & request") }}
+{% endblock title %}
+{% macro poster(entry) %}
+  <span class="dc-poster" aria-hidden="true">
+    {% if entry.poster %}
+      <img src="{{ entry.poster }}"
+           width="342"
+           height="513"
+           alt=""
+           loading="lazy"
+           referrerpolicy="no-referrer">
+    {% else %}
+      <svg viewBox="0 0 200 300" width="200" height="300" class="dc-art">
+        <circle cx="139" cy="97" r="46" fill="#fbd3a6" opacity=".22"></circle>
+        <circle cx="139" cy="97" r="34" fill="#ffdfad"></circle>
+        <path d="M0 144L32 110L117 169L179 115L200 130V300H0Z" fill="#8e506e"></path>
+        <path d="M0 148L60 174L96 154L150 188L200 163V300H0Z" fill="#563457"></path>
+        <path d="M0 198L32 183L113 222L200 180V300H0Z" fill="#211e40"></path>
+        <path d="M40 44h.1M18 73h.1M126 30h.1M159 163h.1M78 83h.1M172 39h.1M100 18h.1" stroke="white" stroke-linecap="round" stroke-width="2">
+        </path>
+      </svg>
+    {% endif %}
+    {% if entry.status %}
+      <span class="dc-state{% if entry.available %} dc-ready{% endif %}">{{ entry.status }}</span>
+    {% endif %}
+  </span>
+{% endmacro %}
+{% macro metadata(entry) %}
+  <span class="dc-meta">
+    {{ _("Movie") if entry.kind == "movie" else _("TV series") }}
+    {% if entry.year %}· {{ entry.year }}{% endif %}
+    {% if entry.rating %}<span class="dc-score"
+      title="{{ _('TMDB rating out of 10') }}">★ {{ entry.rating }}</span>{% endif %}
+  </span>
+{% endmacro %}
+{% macro allowance(kind) %}
+  {% set quota = limits[kind] %}
+  <span class="dc-limit">
+    <strong>{{ _("Movies") if kind == "movie" else _("TV seasons") }}</strong>
+    {% if quota.remaining is none %}
+      {{ _("Unlimited") }}
+    {% else %}
+      {{ _("%(count)s left", count=quota.remaining) }}
+      {% if quota.days %} · {{ _("%(days)s-day window", days=quota.days) }}{% endif %}
+    {% endif %}
+  </span>
+{% endmacro %}
+{% macro page_link(number) %}
+  {{ url_for('portal.discover_requests', page=number) if entries is defined else url_for('portal.discover', page=number, feed=feed, q=query) }}
+{% endmacro %}
+{% block content %}
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/discover.css') }}">
+  <div class="dc">
+    <nav class="dc-links" aria-label="{{ _('Media navigation') }}">
+      <a href="{{ url_for('portal.index') }}">← {{ _("My account") }}</a>
+      {% if seerr_url %}
+        <a href="{{ seerr_url }}" target="_blank" rel="noopener noreferrer">{{ _("Open Seerr") }} ↗</a>
+      {% endif %}
+      {% if item or entries is defined or error %}
+        <a href="{{ url_for('portal.discover') }}">{{ _("Discover") }}</a>
+      {% endif %}
+      {% if entries is not defined and not error %}
+        <a href="{{ url_for('portal.discover_requests') }}">{{ _("My requests") }}</a>
+      {% endif %}
+    </nav>
+    {% if error %}
+      <section class="portal-card space-y-4">
+        <h1>{{ _("Media requests") }}</h1>
+        {% if activate %}
+          <p>{{ _("Activate requests with your member email to browse movies and TV shows, request titles and check their progress.") }}</p>
+          <form method="post" action="{{ url_for('portal.discover_activate') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if request.endpoint == "portal.seerr_sign_in" %}<input type="hidden" name="destination" value="sign-in">{% endif %}
+            <button type="submit" class="portal-button">{{ _("Activate requests") }}</button>
+          </form>
+        {% else %}
+          <p role="alert">{{ error }}</p>
+        {% endif %}
+      </section>
+    {% elif item %}
+      {% include "portal/discover_detail.html" %}
+    {% elif entries is defined %}
+      <h1>{{ _("My requests") }}</h1>
+      <div class="dc-limits">{{ allowance("movie") }}{{ allowance("tv") }}</div>
+      <div class="portal-card dc-history">
+        {% for entry in entries %}
+          <a href="{{ url_for('portal.discover_detail', kind=entry.kind, tmdb=entry.id) }}">
+            <div>
+              {% if entry.title %}
+                <strong dir="auto">{{ entry.title }}</strong>
+              {% else %}
+                <strong hx-get="{{ url_for('portal.discover_detail', kind=entry.kind, tmdb=entry.id, label=1) }}"
+                        hx-trigger="revealed">
+                  {{ _("Movie") if entry.kind == "movie" else _("TV series") }} #{{ entry.id }}
+                </strong>
+              {% endif %}
+              <p class="portal-muted">
+                {{ entry.date }}
+                {% if entry.seasons %}· {{ _("Seasons") }} {{ entry.seasons|join(", ") }}{% endif %}
+                {% if entry.uhd %}· 4K{% endif %}
+              </p>
+            </div>
+            <span>{{ entry.status }}{% if entry.availability %} · {{ entry.availability }}{% endif %}</span>
+          </a>
+        {% else %}
+          <p class="portal-muted">{{ _("No requests to show.") }}</p>
+          <a class="portal-link" href="{{ url_for('portal.discover') }}">{{ _("Find a movie or TV series") }}</a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="dc-heading">
+        <h1>{{ _("Discover & request") }}</h1>
+        <form action="{{ url_for('portal.discover') }}" method="get" role="search">
+          <input class="portal-field"
+                 type="search"
+                 name="q"
+                 maxlength="120"
+                 aria-label="{{ _('Search movies and TV') }}"
+                 placeholder="{{ _('Search movies and TV') }}"
+                 value="{{ query }}"
+                 required>
+          <button class="portal-button" type="submit">{{ _("Search") }}</button>
+        </form>
+      </div>
+      <nav class="dc-tabs" aria-label="{{ _('Browse media') }}">
+        {% for key, label in [('trending', _('Trending')), ('movies', _('Popular movies')), ('tv', _('Popular TV'))] %}
+          <a href="{{ url_for('portal.discover', feed=key) }}"
+             {% if feed == key and not query %}aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </nav>
+      {% if query %}
+        <h2 class="portal-heading">{{ _("Results for") }} “<bdi>{{ query }}</bdi>”</h2>
+      {% endif %}
+      {% if items %}
+        <div class="dc-grid">
+          {% for entry in items %}
+            <a href="{{ url_for('portal.discover_detail', kind=entry.kind, tmdb=entry.id) }}">
+              {{ poster(entry) }}
+              <strong dir="auto">{{ entry.title }}</strong>
+              {{ metadata(entry) }}
+            </a>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p class="portal-card">{{ _("No movies or TV shows found. Try another search.") }}</p>
+      {% endif %}
+    {% endif %}
+    {% if page and (page > 1 or page < pages) %}
+      <nav class="dc-pages" aria-label="{{ _('Pages') }}">
+        {% if page > 1 %}<a class="portal-button-secondary"
+   href="{{ page_link(page - 1)|trim }}">{{ _("Previous") }}</a>{% endif %}
+        <span>{{ _("Page %(number)s", number=page) }}</span>
+        {% if page < pages %}<a class="portal-button-secondary"
+   href="{{ page_link(page + 1)|trim }}">{{ _("Next") }}</a>{% endif %}
+      </nav>
+    {% endif %}
+  </div>
+{% endblock content %}

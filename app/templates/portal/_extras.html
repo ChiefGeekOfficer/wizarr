@@ -2,7 +2,13 @@
   {% if fresh_login %}
     <section class="portal-card space-y-3">
       <h2 class="portal-heading">{{ _("Change sign-in email") }}</h2>
-      <p class="portal-muted">{{ _("Update the portal sign-in address for the accounts shown here. Your Plex and Emby Connect logins stay the same.") }}</p>
+      {% if notice_email %}
+        <p>{{ _("Shared sign-in") }} · {{ sign_in_addresses|join(", ") }}</p>
+        <p>{{ _("Announcements and reminders") }} · {{ notice_email }}</p>
+        <p class="portal-muted">{{ _("This changes only %(email)s. Each address will manage its own accounts until your administrator approves shared sign-in again.",email=email) }}</p>
+      {% else %}
+        <p class="portal-muted">{{ _("Update the portal sign-in address for the accounts shown here. Your Plex and Emby Connect logins stay the same.") }}</p>
+      {% endif %}
       <form method="post"
             action="{{ url_for('portal.change_email') }}"
             class="space-y-3">

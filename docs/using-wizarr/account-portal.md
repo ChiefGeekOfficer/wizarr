@@ -21,8 +21,9 @@ To move from an invitation hostname to a member hostname, first configure DNS, H
 
 Open **Settings → Member Hub** or `/admin/hub`. Set a display name such as Terawhat Hub. The default uses your member site name followed by Hub.
 
-- **Service links** use the server's public HTTPS address, with Plex Web as the fallback for Plex. The Hub never falls back to an internal media server API address. Supply a browser URL or hide a shortcut. Check that any suggested host is reachable by your members.
-- **Media requests** uses request services mapped to an approved server. Only HTTPS origins are suggested automatically. For a service behind a path prefix, provide its full public browser address. The request site controls sign-in and permissions. Multiple mappings to the same address produce one link.
+- **Service links** use the External URL saved under **Settings → Servers** in Wizarr, with Plex Web as the fallback for Plex. The Hub never falls back to an internal media server API address. Supply a browser URL or hide a shortcut. Check that any suggested host is reachable by your members.
+- **Discover & request** lets members browse and request titles without a second login. [Connect one Seerr instance](seerr-requests.md) to replace the external request shortcuts.
+- When discovery is off, **Media requests** uses request services mapped to an approved server. Only HTTPS origins are suggested automatically. For a service behind a path prefix, provide its full public browser address. The request site controls sign-in and permissions. Multiple mappings to the same address produce one link.
 - **Help and resources** links are visible to everyone signed in. Use them for a status page, support channel or other shared resources. Never include passwords or access tokens.
 
 Every approved account has a **Setup guide**. To reuse your onboarding content, edit a platform wizard step and choose **Onboarding and portal** or **Portal only**. Existing steps default to **Onboarding only**. Changes apply the next time members open that guide. Guides are shared across all approved accounts on the same platform, independent of invitation bundles. Use reusable instructions and the public server address variable. Avoid invitation codes, one-time actions and private links. The Hub displays read-only text, formatting and safe links.
@@ -37,10 +38,21 @@ Matching email addresses suggest a link. They do not automatically combine users
 
 1. Open **Users → Suggested merges** or follow **Review matching accounts** after saving a contact email. For different usernames or addresses, choose **Manage → Merge accounts** and search. You can also select cards and choose **Review selected accounts**.
 2. Review every account shown, including existing links. A person can have only one account per configured server. Use **Review existing links** for older groups that were matched by email.
-3. Verify the mailbox for each eligible account. Existing valid portal approvals carry over. Choose **Enable portal access** or **Reapprove portal access** for any additional accounts you trust. Check the confirmation and choose **Merge accounts**.
-4. Sign in again to see the updated portal. Accounts need the same contact email and individual approval to appear together. A merge keeps each address, password, permission, library and watch history unchanged.
+3. Verify the mailbox for each eligible account. Existing valid portal approvals carry over. Choose **Enable portal access** or **Reapprove portal access** for any additional accounts you trust. For different addresses, leave sign-ins separate or set up shared sign-in as described below.
+4. Confirm that all the accounts belong to one person. Choose **Merge accounts** for new groups or **Save access** for existing groups. Sign in again to see the updated portal. Each server retains its own email, password, permissions, libraries and watch history.
 
 To undo a link, open **Manage → Merge or separate accounts**, select **Separate** next to the account, and confirm. This turns off portal access for the separated account and keeps the media account intact. Remove it from playback sync first if necessary. Accounts with matching emails can still appear as suggestions, but refreshing the server list will not merge them again.
+
+### Share sign-in across different email addresses
+
+By default, each sign-in shows only the approved accounts using that mailbox. Existing groups keep this behavior after upgrading.
+
+For example, a member uses one address for Emby and another for Jellyfin. To let either address open both accounts, verify ownership of both mailboxes and enable portal access for both accounts. During a merge, or under **Users → Manage → Review portal access and shared sign-in**, open **Shared sign-in** and choose the primary contact. Confirm the review and save. Anyone controlling either mailbox can now reset both eligible local passwords.
+
+- Sign-in codes and magic links always go to the address entered.
+- Announcements and expiry reminders for the shared accounts go to the chosen primary address. A single announcement goes to that address once even when it covers multiple shared accounts.
+- Approving a new account does not automatically grant it access to the others. Review the group again after changing approvals.
+- To stop sharing, select **Keep sign-ins separate by email** and save. Previous codes, links, sessions and trusted browser credentials for the shared group stop working. Individual portal approvals remain in place.
 
 ## Resolve portal conflicts
 
@@ -67,7 +79,7 @@ For library and permission changes, see [Emby and Jellyfin access synchronizatio
 
 ## Other account tasks
 
-- **Change sign-in email** sends a verification link to the new address. Confirm in the browser where you started the change, then sign in again with the new email. This updates the Wizarr address for the accounts shown.
+- **Change sign-in email** sends a verification link to the new address. Confirm in the browser where you started the change, then sign in again with the new email. This updates the portal accounts using the address you signed in with. For shared sign-in, other addresses remain unchanged and an administrator must review sharing again.
 - **Recent devices** shows recorded playback activity. You cannot revoke device sessions here.
 
 ## Administrator changes

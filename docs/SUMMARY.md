@@ -14,6 +14,7 @@
 * [Native playback sync](using-wizarr/playback-sync.md)
 * [Playback server requirements](using-wizarr/playback-compatibility.md)
 * [Self-service account portal](using-wizarr/account-portal.md)
+* [Seerr requests in the Member Hub](using-wizarr/seerr-requests.md)
 * [Member announcements](using-wizarr/announcements.md)
 * [Sync access from Emby to Jellyfin](using-wizarr/portal-sync.md)
 * [Local people and native watch-history migration](using-wizarr/native-migration.md)

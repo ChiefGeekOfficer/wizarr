@@ -119,6 +119,7 @@ def _delete_test_data():
     )
 
     db.session.rollback()
+    db.session.execute(db.text("DELETE FROM seerr_link"))
     db.session.execute(db.text("DELETE FROM announcement"))
     db.session.execute(db.text("DELETE FROM audit_event"))
     db.session.execute(db.text("DELETE FROM activity_snapshot"))

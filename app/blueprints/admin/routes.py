@@ -85,6 +85,14 @@ def announcement_detail(notice_id):
     return announcements.detail(notice_id)
 
 
+@admin_bp.route("/admin/seerr", methods=["GET", "POST"])
+@login_required
+def seerr_settings():
+    from app.blueprints.admin import seerr
+
+    return seerr.settings()
+
+
 @admin_bp.route("/admin/hub", methods=["GET", "POST"])
 @login_required
 def hub_settings():
