@@ -7,7 +7,7 @@ import pytest
 from playwright.sync_api import expect
 
 from app.models import User
-from app.services import portal_auth, seerr
+from app.services import portal_auth, seerr, title_links
 from tests.e2e.test_auth_flows_csrf_e2e import guarded_url  # noqa: F401
 from tests.e2e.test_portal_e2e import capture, portal_inbox  # noqa: F401
 from tests.test_seerr import BASE, KEY, remote  # noqa: F401
@@ -16,6 +16,8 @@ from tests.test_seerr import BASE, KEY, remote  # noqa: F401
 @pytest.mark.parametrize("width", [390, 1440])
 def test_shared_discovery(page, guarded_url, portal_inbox, session, monkeypatch, width):  # noqa: F811
     primary, alternate = User.query.order_by(User.id).all()
+    primary.server.external_url = "https://emby.example.org"
+    alternate.server.external_url = "https://jellyfin.example.org"
     alternate.email = "second@example.org"
     portal_auth.grant_portal([alternate], True)
     session.flush()
@@ -202,6 +204,27 @@ def test_shared_discovery(page, guarded_url, portal_inbox, session, monkeypatch,
     page.get_by_role("link", name="My requests", exact=True).click()
     expect(page.get_by_text("The Last Observatory", exact=True).first).to_be_visible()
     capture(page, f"discovery-history-{width}.png")
+
+    title["mediaInfo"] = {"status": 7, "status4k": 5}
+    monkeypatch.setattr(
+        title_links,
+        "resolve",
+        lambda choice, item: guarded_url + "/account#" + choice["platform"],
+    )
+    detail = guarded_url + "/account/discover/movie/123"
+    page.goto(detail)
+    expect(page.get_by_text("Available in 4K")).to_be_visible()
+    expect(page.get_by_text("Request movie")).to_have_count(0)
+    page.locator(".dc-play summary").click()
+    expect(page.get_by_role("button", name="Play on Jellyfin")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    capture(page, f"play-choices-{width}.png")
+    page.get_by_role("button", name="Play on Jellyfin").click()
+    page.wait_for_url(guarded_url + "/account#jellyfin")
+    page.get_by_role("button", name="Sign out").click()
+    sign_in(alternate.email)
+    page.goto(detail)
+    expect(page.locator(".dc-play > button")).to_contain_text("Jellyfin")
     assert created == [primary.email]
     assert "secret-key" not in page.content()
 

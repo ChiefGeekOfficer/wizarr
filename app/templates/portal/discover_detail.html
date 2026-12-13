@@ -11,52 +11,87 @@
     <h1 dir="auto">{{ item.title }}</h1>
     {% if item.genres %}<p class="dc-genres">{{ item.genres|join(" · ") }}</p>{% endif %}
     {% if item.overview %}<p dir="auto">{{ item.overview }}</p>{% endif %}
-    {% if item.trailer %}
-      <a class="dc-trailer"
-         href="{{ item.trailer }}"
-         target="_blank"
-         rel="noopener noreferrer">▶ {{ _("Watch trailer") }}</a>
-    {% endif %}
+    <div class="dc-actions">
+      {% if options %}
+        <form method="post"
+              class="dc-play"
+              action="{{ url_for('portal.discover_detail', kind=item.kind, tmdb=item.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit"
+                  name="play"
+                  value="{{ options[0].account.id }}">▶ {{ _("Play on %(platform)s",platform=options[0].label) }}</button>
+          {% if options|length > 1 %}
+            <details>
+              <summary aria-label="{{ _('Choose another platform') }}">▾</summary>
+              <div class="dc-platforms">
+                {% for option in options[1:] %}
+                  <button type="submit"
+                          name="play"
+                          value="{{ option.account.id }}">{{ _("Play on %(platform)s",platform=option.label) }}</button>
+                {% endfor %}
+                <small>{{ _("Your last successful choice becomes your default.") }}</small>
+              </div>
+            </details>
+          {% endif %}
+        </form>
+      {% endif %}
+      {% if item.trailer %}
+        <a class="dc-trailer"
+           href="{{ item.trailer }}"
+           target="_blank"
+           rel="noopener noreferrer">▶ {{ _("Watch trailer") }}</a>
+      {% endif %}
+    </div>
   </div>
 </article>
-<section class="portal-card space-y-4">
-  <div class="dc-heading">
-    <h2 class="portal-heading">{{ _("Request options") }}</h2>
-    {{ allowance(item.kind) }}
-  </div>
-  {% if item.available %}
-    <p>{{ _("Already in the shared library. Check your media app for access.") }}</p>
-  {% elif not item.permitted %}
-    <p>{{ _("Your account does not have permission to request this type of media.") }}</p>
-  {% elif not item.requestable %}
-    <p>{{ _("No additional seasons are available to request.") if item.kind == 'tv' else _("This movie cannot be requested right now.") }}</p>
-  {% elif limits[item.kind].restricted %}
-    <p>{{ _("You’ve reached your current request limit.") }}</p>
-  {% else %}
-    <form method="post"
-          class="space-y-4"
-          action="{{ url_for('portal.discover_detail', kind=item.kind, tmdb=item.id) }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      {% if item.kind == "tv" %}
-        <fieldset>
-          <legend class="portal-muted">{{ _("Choose seasons to request. Each season counts toward your allowance.") }}</legend>
-          <div class="dc-seasons">
-            {% for season in item.seasons %}
-              <label>
-                <input type="checkbox"
-                       name="seasons"
-                       value="{{ season.number }}"
-                       {% if season.status %}disabled{% endif %}>
-                <span>{{ _("Season %(number)s", number=season.number) }}
-                  {% if season.status %}<small>{{ season.status }}</small>{% endif %}
-                </span>
-              </label>
-            {% endfor %}
-          </div>
-        </fieldset>
-      {% endif %}
-      <button class="portal-button"
-              type="submit">{{ _("Request movie") if item.kind == "movie" else _("Request selected seasons") }}</button>
-    </form>
-  {% endif %}
-</section>
+{% if fallback %}
+  <section class="portal-card space-y-4">
+    <h2 class="portal-heading">{{ _("Direct link unavailable") }}</h2>
+    <p role="alert">{{ _("We couldn’t verify this title in your %(platform)s library. Search there or choose another platform above.", platform=fallback.label) }}</p>
+    <a class="portal-button"
+       href="{{ fallback.base }}"
+       rel="noreferrer">{{ _("Open %(platform)s",platform=fallback.label) }} ↗</a>
+  </section>
+{% elif item.requestable %}
+  <section class="portal-card space-y-4">
+    <div class="dc-heading">
+      <h2 class="portal-heading">{{ _("Request options") }}</h2>
+      {{ allowance(item.kind) }}
+    </div>
+    {% if not item.permitted %}
+      <p>{{ _("Your account does not have permission to request this type of media.") }}</p>
+    {% elif limits[item.kind].restricted %}
+      <p>{{ _("You’ve reached your current request limit.") }}</p>
+    {% else %}
+      <form method="post"
+            class="space-y-4"
+            action="{{ url_for('portal.discover_detail', kind=item.kind, tmdb=item.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if item.kind == "tv" %}
+          <fieldset>
+            <legend class="portal-muted">{{ _("Choose seasons to request. Each season counts toward your allowance.") }}</legend>
+            <div class="dc-seasons">
+              {% for season in item.seasons %}
+                <label>
+                  <input type="checkbox"
+                         name="seasons"
+                         value="{{ season.number }}"
+                         {% if season.status %}disabled{% endif %}>
+                  <span>{{ _("Season %(number)s", number=season.number) }}
+                    {% if season.status %}<small>{{ season.status }}</small>{% endif %}
+                  </span>
+                </label>
+              {% endfor %}
+            </div>
+          </fieldset>
+        {% endif %}
+        <button class="portal-button"
+                type="submit">{{ _("Request movie") if item.kind == "movie" else _("Request selected seasons") }}</button>
+      </form>
+    {% endif %}
+  </section>
+{% elif item.playable and not options %}
+  <p class="portal-muted">{{ _("Check your media app for access. No public server link is configured for your account.") }}</p>
+{% elif not item.playable %}
+  <p class="portal-muted">{{ item.status or _("This title cannot be requested right now.") }}</p>
+{% endif %}

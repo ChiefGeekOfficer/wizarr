@@ -169,7 +169,7 @@ def test_personal_history_ownership(client, member):
     page = client.get(ROOT + "/requests?page=2&requestedBy=41")
     assert member.calls[0] == ("/request", {"take": 10, "skip": 10, "requestedBy": 42})
     assert "private" not in page.text and "Other member" not in page.text
-    assert "Approved" in page.text and "Processing" in page.text
+    assert "Approved" in page.text and "Awaiting availability" in page.text
     assert "/tv/55?label=1" in page.text
     label = client.get(ROOT + "/tv/55?label=1").text
     assert "Lighthouse" in label and "html" not in label
@@ -187,3 +187,88 @@ def test_activation_only_by_post(client, member, monkeypatch):
     assert client.get(ROOT + "/activate").status_code == 405
     assert client.post(ROOT + "/activate").status_code == 303
     assert not member.calls
+
+
+@pytest.mark.parametrize(
+    ("regular", "uhd", "label"),
+    [
+        (7, 5, "Available in 4K"),
+        (5, 5, "Available in HD &amp; 4K"),
+        (1, 3, "Awaiting 4K availability"),
+        (1, 2, "4K pending approval"),
+        (3, 1, "Awaiting availability"),
+    ],
+)
+def test_multiple_qualities(client, member, regular, uhd, label):
+    member.movie["mediaInfo"] = {"status": regular, "status4k": uhd}
+    assert label in client.get(ROOT + "?q=test").text
+    url = ROOT + "/movie/73"
+    page = client.get(url).text
+    assert label in page and "Request movie" not in page
+    client.post(url)
+    assert not member.sent
+
+
+def test_mixed_seasons(client, member):
+    info = member.tv["mediaInfo"]
+    info["seasons"].append({"seasonNumber": 3, "status": 7, "status4k": 5})
+    info["requests"][0]["is4k"] = True
+    url = ROOT + "/tv/55"
+    page = client.get(url).text
+    assert "Available in 4K" in page and "Requested in 4K" in page
+    for n in ("1", "2", "3"):
+        client.post(url, data={"seasons": n})
+    assert not member.sent
+    client.post(url, data={"seasons": "4"})
+    assert member.sent[0][1]["seasons"] == [4]
+
+
+def test_transfer_evidence(client, member):
+    row = {"status": "queued", "title": "private-release"}
+    member.movie["mediaInfo"] = {"status": 3, "downloadStatus": [row]}
+    url = ROOT + "/movie/73"
+    assert "Download queued" in client.get(url).text
+    row.update(status="downloading", sizeLeft=34)
+    page = client.get(url).text
+    assert "Downloading" in page and "private-release" not in page
+    row.update(sizeLeft=0)
+    assert "Awaiting availability" in client.get(url).text
+
+
+def test_playback_access_and_fallback(client, member, session, monkeypatch):
+    from app.models import User
+    from app.services import title_links
+
+    user = User.query.one()
+    user.server.external_url = "https://media.example.org"
+    link = seerr.SeerrLink(
+        person=seerr.person([user]),
+        remote_id=member.user_id,
+        binding="test",
+        fingerprint="stamp",
+        email=user.email,
+        playback_platform="plex",
+    )
+    session.add(link)
+    session.commit()
+    member.movie["mediaInfo"] = {"status": 7, "status4k": 5}
+    url = ROOT + "/movie/73"
+    assert client.post(url, data={"play": user.id + 1}).status_code == 403
+    monkeypatch.setattr(title_links, "resolve", lambda option, item: None)
+    page = client.post(url, data={"play": user.id})
+    assert "Direct link unavailable" in page.text and "Open Jellyfin" in page.text
+    assert link.playback_platform == "plex"
+    user.server.external_url = None
+    session.commit()
+    assert client.post(url, data={"play": user.id}).status_code == 403
+    assert not member.sent
+
+
+def test_upgraded_request_history(client, member, monkeypatch):
+    from app.services.discover import history
+
+    data = member.get("/request")
+    data["results"][1]["media"].update(status=7, status4k=5)
+    monkeypatch.setattr(member, "get", lambda path, params: data)
+    entries, _ = history(member, 1)
+    assert entries[0]["availability"] == "Available in 4K" and not entries[0]["uhd"]

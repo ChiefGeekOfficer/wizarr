@@ -6,8 +6,8 @@ from flask import abort, flash, redirect, render_template, request, session, url
 from flask_babel import gettext as _
 
 from app.blueprints.portal import portal_accounts, portal_bp
-from app.extensions import limiter
-from app.services import audit, seerr
+from app.extensions import db, limiter
+from app.services import audit, seerr, title_links
 from app.services import discover as catalog
 
 
@@ -104,7 +104,31 @@ def discover_detail(accounts, client, kind, tmdb):
     if request.method == "GET" and request.args.get("label") == "1":
         # Request rows only include TMDB IDs. Load visible titles progressively.
         return render_template("portal/discover_label.html", item=item)
-    limits = catalog.quotas(client)
+    options = []
+    link = None
+    if item["playable"]:
+        link = db.session.get(seerr.SeerrLink, seerr.person(accounts))
+        options = title_links.choices(
+            accounts, link.playback_platform if link else None
+        )
+    if request.method == "POST" and "play" in request.form:
+        selected = request.form.get("play", type=int)
+        choice = next((o for o in options if o["account"].id == selected), None)
+        if not choice or not link or link.remote_id != client.user_id:
+            abort(403)
+        destination = title_links.resolve(choice, item)
+        if destination:
+            link.playback_platform = choice["platform"]
+            db.session.commit()
+            return redirect(destination, code=303)
+        return render_template(
+            "portal/discover.html",
+            accounts=accounts,
+            item=item,
+            fallback=choice,
+            options=options,
+        )
+    limits = catalog.quotas(client) if item["requestable"] else {}
     if request.method == "POST":
         try:
             catalog.submit(client, item, limits, request.form.getlist("seasons"))
@@ -120,7 +144,11 @@ def discover_detail(accounts, client, kind, tmdb):
         )
         return redirect(url_for("portal.discover_requests"), code=303)
     return render_template(
-        "portal/discover.html", accounts=accounts, item=item, limits=limits
+        "portal/discover.html",
+        accounts=accounts,
+        item=item,
+        limits=limits,
+        options=options,
     )
 
 

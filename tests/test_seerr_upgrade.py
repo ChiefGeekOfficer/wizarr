@@ -32,6 +32,17 @@ def test_existing_grant_stays_unshared(migration_app, temp_db):  # noqa: F811
                     "SELECT binding,nonce,contact_email,shared_binding FROM portal_grant WHERE user_id=71"
                 )
             ).one() == ("bound", "old", "member@example.org", None)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO seerr_link VALUES ('person-1','bound',42,'stamp','member@example.org')"
+                )
+            )
+        upgrade(revision="20261224_playback_platform")
+        with engine.connect() as conn:
+            assert conn.execute(
+                text("SELECT remote_id,playback_platform FROM seerr_link")
+            ).one() == (42, None)
         downgrade(revision=previous)
         assert not inspect(engine).has_table("seerr_link")
         with engine.connect() as conn:

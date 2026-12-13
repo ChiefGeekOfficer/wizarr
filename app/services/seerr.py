@@ -37,6 +37,7 @@ class SeerrLink(db.Model):
     remote_id = db.Column(db.Integer, nullable=False, unique=True)
     fingerprint = db.Column(db.String(64), nullable=False)
     email = db.Column(db.String(320), nullable=False)
+    playback_platform = db.Column(db.String(16))
 
 
 class SeerrError(Exception):
