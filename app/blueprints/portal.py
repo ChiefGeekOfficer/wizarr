@@ -165,7 +165,7 @@ def _home(accounts, *, plan=None, password_results=None):
         trusted_browsers=portal_devices.trusted_browsers(session["portal"]["binding"]),
         current_browser=session["portal"].get("device_id"),
         accounts=accounts,
-        password_accounts=sync.password_accounts(accounts),
+        password_options=sync.password_options(accounts),
         sync_available=sync.sync_available(accounts),
         plan=plan,
         password_results=password_results,

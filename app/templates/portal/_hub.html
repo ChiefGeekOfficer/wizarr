@@ -44,8 +44,14 @@
   </div>
 {%- endmacro %}
 {% macro plex_account() -%}
-  <a class="portal-link"
-     href="https://app.plex.tv/desktop/#!/settings/account"
-     rel="noopener noreferrer"
-     target="_blank">{{ _("Manage Plex account") }} {{ external() }}</a>
+  <span class="flex flex-wrap gap-x-4">
+    <a class="portal-link"
+       href="https://app.plex.tv/desktop/#!/settings/account"
+       rel="noopener noreferrer"
+       target="_blank">{{ _("Manage Plex account") }} {{ external() }}</a>
+    <a class="portal-link"
+       href="https://app.plex.tv/auth#?resetPassword"
+       rel="noopener noreferrer"
+       target="_blank">{{ _("Reset Plex password") }} {{ external() }}</a>
+  </span>
 {%- endmacro %}

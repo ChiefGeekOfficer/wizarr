@@ -14,12 +14,12 @@ from tests.e2e.test_invite_delete_e2e import invite_admin  # noqa: F401
 from tests.e2e.test_user_server_invites_e2e import no_external_services  # noqa: F401
 
 
-def capture(page, name):
+def capture(page, name, *, full_page=True):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     if directory := os.environ.get("WIZARR_PORTAL_SCREENSHOTS"):
         Path(directory).mkdir(parents=True, exist_ok=True)
         page.screenshot(
-            path=str(Path(directory) / name), full_page=True, animations="disabled"
+            path=str(Path(directory) / name), full_page=full_page, animations="disabled"
         )
 
 
@@ -96,18 +96,67 @@ def test_member_portal(page, guarded_url, portal_inbox, width, monkeypatch):  # 
     expect(page.get_by_text("Movies", exact=True)).to_be_visible()
     assert "private-" not in page.content()
     capture(page, f"account-{width}.png")
-    page.get_by_text("Change password", exact=True).click()
-    page.locator('input[name="account_ids"]').first.check()
-    page.locator("#password").fill("new-test-password")
-    page.locator("#confirm_password").fill("new-test-password")
+    emby = page.get_by_role("button", name="Change password for Family Emby")
+    jellyfin = page.get_by_role("button", name="Change password for Family Jellyfin")
+    dialog = page.get_by_role("dialog")
+    password_field = dialog.get_by_label("New password", exact=True)
+    confirmation = dialog.get_by_label("Confirm new password", exact=True)
+    extra = dialog.get_by_role("checkbox")
+    submit = dialog.get_by_role("button", name="Update password")
+    emby.click()
+    expect(dialog).to_have_accessible_name("Change Emby password")
+    expect(extra).not_to_be_checked()
+    expect(password_field).to_be_focused()
+    extra.check()
+    capture(page, f"password-{width}.png", full_page=False)
+    password_field.fill("new-test-password")
+    dialog.locator("[data-password-toggle]").first.click()
+    expect(password_field).to_have_attribute("type", "text")
+    page.keyboard.press("Escape")
+    expect(emby).to_be_focused()
+    emby.click()
+    expect(password_field).to_have_value("")
+    expect(password_field).to_have_attribute("type", "password")
+    expect(extra).not_to_be_checked()
+    dialog.get_by_role("button", name="Cancel").click()
+    jellyfin.click()
+    expect(dialog).to_have_accessible_name("Change Jellyfin password")
+    expect(
+        dialog.get_by_text("Also update my Emby password", exact=False)
+    ).to_be_visible()
+    expect(extra).not_to_be_checked()
+    password_field.fill("new-test-password")
+    confirmation.fill("different-password")
+    submit.click()
+    expect(dialog).to_be_visible()
+    assert confirmation.evaluate("field => field.validity.customError")
+    confirmation.fill("new-test-password")
+
+    selections = []
 
     def change(accounts, selected, password):
-        assert selected == [accounts[0].id] and password == "new-test-password"
-        return [portal_sync.PasswordResult(accounts[0], True)]
+        assert password == "new-test-password"
+        selections.append([u.server.server_type for u in accounts if u.id in selected])
+        return [
+            portal_sync.PasswordResult(
+                u, len(selected) == 1 or u.server.server_type == "emby"
+            )
+            for u in accounts
+            if u.id in selected
+        ]
 
     monkeypatch.setattr(portal_sync, "change_password", change)
-    page.get_by_role("button", name="Save password").click()
+    submit.click()
     expect(page.get_by_text("Updated", exact=True)).to_be_visible()
+    assert selections == [["jellyfin"]]
+    emby.click()
+    extra.check()
+    password_field.fill("new-test-password")
+    confirmation.fill("new-test-password")
+    submit.click()
+    expect(page.get_by_text("Update failed", exact=True)).to_be_visible()
+    expect(page.get_by_text("Updated", exact=True)).to_be_visible()
+    assert sorted(selections[1]) == ["emby", "jellyfin"]
     assert "new-test-password" not in page.content()
 
     applied = []

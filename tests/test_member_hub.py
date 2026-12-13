@@ -46,6 +46,7 @@ def test_service_scope_and_live_guides(client, app, session, monkeypatch):
     _login(client, emby)
     page = client.get("/account")
     assert path in page.text
+    assert "Reset Plex password" not in page.text
     assert 'href="https://request.example.org"' in page.text
     assert 'href="https://watch.example.org"' in page.text
     assert "do-not-share" not in page.text and "hidden.example.org" not in page.text
@@ -75,9 +76,12 @@ def test_plex_contact_for_notice_and_guide(client, session, monkeypatch):
     _login(client, plex)
     home = client.get("/account").text
     assert "Manage Plex account" in home and "Open Plex" in home
-    assert "Media password" not in home and "Copy address" not in home
+    assert "password-dialog-" not in home and "Copy address" not in home
     guide = client.get(f"/account/guide/{plex.id}")
     assert "Get the app" in guide.text and "Manage Plex account" in guide.text
+    for html in (home, guide.text):
+        assert html.count('href="https://app.plex.tv/auth#?resetPassword"') == 1
+        assert "Reset Plex password" in html
     grant = session.get(portal_auth.PortalGrant, plex.id)
     grant.contact_email = "alternative@example.org"
     portal_auth.grant_portal([plex], True)

@@ -25,6 +25,9 @@
   {% if password_results %}
     <section class="portal-card space-y-2" role="status">
       <h2 class="portal-heading">{{ _("Password update results") }}</h2>
+      {% if password_results|selectattr("success")|list and password_results|rejectattr("success")|list %}
+        <p class="portal-muted">{{ _("Your passwords may differ. To make them match, retry only the failed account with the same new password.") }}</p>
+      {% endif %}
       {% for result in password_results %}
         <div class="flex flex-wrap justify-between gap-2">
           <span>{{ result.user.server.name }} · {{ result.user.username }}</span>
@@ -77,70 +80,15 @@
                 class="portal-button">{{ _("Verify again") }}</button>
       </form>
     </section>
-  {% elif password_accounts or sync_available %}
-    <div class="grid items-start gap-5
-                {% if password_accounts and sync_available %}md:grid-cols-2{% endif %}">
-      {% if password_accounts %}
-        <section class="portal-card space-y-3">
-          <h2 class="portal-heading">{{ _("Media password") }}</h2>
-          <p class="portal-muted">{{ _("Set a new local password for one or more servers. Your Emby Connect password stays the same.") }}</p>
-          <details class="group">
-            <summary class="portal-button list-none cursor-pointer">
-              <span class="group-open:hidden">{{ _("Change password") }}</span>
-              <span class="hidden group-open:inline">{{ _("Hide password form") }}</span>
-            </summary>
-            <form class="mt-4 space-y-4"
-                  action="{{ url_for('portal.password') }}"
-                  method="post">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <fieldset>
-                <legend class="font-medium">{{ _("Choose accounts to update") }}</legend>
-                {% for account in password_accounts %}
-                  <label class="flex min-h-11 cursor-pointer items-center gap-3">
-                    <input type="checkbox"
-                           name="account_ids"
-                           value="{{ account.id }}"
-                           class="size-5 shrink-0 rounded border-gray-400 text-rose-700"
-                           {% if password_accounts|length == 1 %}checked required{% endif %}>
-                    <span>{{ account.server.name }} · <bdi>{{ account.username }}</bdi></span>
-                  </label>
-                {% endfor %}
-              </fieldset>
-              {% for field, label in [('password', _('New password')), ('confirm_password', _('Confirm new password'))] %}
-                <div>
-                  <label for="{{ field }}" class="mb-1 block font-medium">{{ label }}</label>
-                  <div class="relative">
-                    <input class="portal-field"
-                           id="{{ field }}"
-                           type="password"
-                           name="{{ field }}"
-                           autocomplete="new-password"
-                           aria-describedby="password-hint"
-                           minlength="12"
-                           maxlength="128"
-                           required>
-                    {{ password_toggle(field) }}
-                  </div>
-                </div>
-              {% endfor %}
-              <p class="portal-muted"
-                 id="password-hint">{{ _("Use 12 to 128 characters. Sign in again on your devices after changing your password.") }}</p>
-              <button class="portal-button" type="submit">{{ _("Save password") }}</button>
-            </form>
-          </details>
-        </section>
-      {% endif %}
-      {% if sync_available %}
-        <section class="portal-card space-y-3">
-          <h2 class="portal-heading">{{ _("Sync access") }}</h2>
-          <p class="portal-muted">{{ _("Copy eligible libraries and permissions from Emby to Jellyfin. Your current access stays in place.") }}</p>
-          <form action="{{ url_for('portal.preview') }}" method="post">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" class="portal-button-secondary">{{ _("Preview changes") }}</button>
-          </form>
-        </section>
-      {% endif %}
-    </div>
+  {% elif sync_available %}
+    <section class="portal-card space-y-3">
+      <h2 class="portal-heading">{{ _("Sync access") }}</h2>
+      <p class="portal-muted">{{ _("Copy eligible libraries and permissions from Emby to Jellyfin. Your current access stays in place.") }}</p>
+      <form action="{{ url_for('portal.preview') }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="portal-button-secondary">{{ _("Preview changes") }}</button>
+      </form>
+    </section>
   {% endif %}
   {% include "portal/_extras.html" %}
   {% include "portal/_devices.html" %}

@@ -20,3 +20,22 @@ for (const button of document.querySelectorAll("[data-copy-address]")) {
     timer = setTimeout(() => { feedback.textContent = ""; }, 4000);
   });
 }
+
+for (const trigger of document.querySelectorAll(".hub-password-action")) {
+  const dialog = document.getElementById(trigger.getAttribute("aria-controls"));
+  const form = dialog.querySelector("form");
+  const password = form.elements.password;
+  const confirm = form.elements.confirm_password;
+  trigger.addEventListener("click", () => dialog.showModal());
+  form.querySelector("[data-cancel]").addEventListener("click", () => dialog.close());
+  form.addEventListener("input", () => {
+    confirm.setCustomValidity(confirm.value && confirm.value !== password.value ? form.dataset.mismatch : "");
+  });
+  dialog.addEventListener("close", () => {
+    form.reset();
+    confirm.setCustomValidity("");
+    for (const toggle of form.querySelectorAll('[data-password-toggle][aria-pressed="true"]')) {
+      toggle.click();
+    }
+  });
+}

@@ -172,6 +172,16 @@ def test_guest_or_changed_remote_account_is_ineligible(pair, alter):
     source.post.assert_not_called()
 
 
+def test_password_card_options_require_explicit_link(pair):
+    users, _, _ = pair
+    emby, jellyfin = users
+    assert sync.password_options(users) == {emby.id: [jellyfin], jellyfin.id: [emby]}
+    emby.identity_link_source = None
+    assert sync.password_options(users) == {emby.id: [], jellyfin.id: []}
+    jellyfin.remote_user_id = None
+    assert sync.password_options(users) == {emby.id: []}
+
+
 def test_invalid_selection_and_unlinked_bulk_password_rejected(pair):
     users, source, target = pair
     for selected in ([], [users[0].id, -1], [users[0].id] * 2):

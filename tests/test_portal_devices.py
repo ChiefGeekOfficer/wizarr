@@ -72,7 +72,7 @@ def test_opt_in_and_cookie_only_restores_limited_session(
     assert b"Trusted browsers" in restored.data
     assert b"Verify again" in restored.data
     assert b"Change sign-in email" not in restored.data
-    assert b"Media password" not in restored.data
+    assert b"password-dialog-" not in restored.data
     with client.session_transaction() as state:
         assert state["portal"]["restored"] and "_user_id" not in state
     assert client.get_cookie(COOKIE).value != value

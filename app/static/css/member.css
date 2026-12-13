@@ -84,3 +84,14 @@
 }
 
 .hub-notice { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.hub-password-action { display:inline-flex; align-items:center; gap:.4rem; color:var(--hub-accent); font-weight:600; font-size:.9rem; min-height:44px; }
+.hub-password-action:hover { text-decoration:underline; text-underline-offset:.2rem; }
+dialog.hub-password { margin:auto; width:min(29rem, calc(100% - 2rem)); max-height:calc(100dvh - 2rem); color:inherit; overflow:auto; overscroll-behavior:contain; box-shadow:0 20px 70px #0f172a38; }
+.hub-password::backdrop { background:rgb(15 23 42 / 55%); }
+.hub-password form { display:grid; gap:1rem; }
+.hub-password .hub-heading { padding-bottom:1rem; border-bottom:1px solid var(--hub-line); overflow-wrap:anywhere; }
+.hub-password-extra { display:flex; align-items:center; gap:.75rem; padding:.85rem; background:var(--hub-soft); border:1px solid var(--hub-line); border-radius:.75rem; cursor:pointer; font-weight:550; overflow-wrap:anywhere; }
+.hub-password-extra:has(:checked) { border-color:var(--hub-accent); background:var(--hub-highlight); }
+.hub-password .hub-actions { justify-content:flex-end; }
+body:has(.hub-password[open]) { overflow:hidden; }

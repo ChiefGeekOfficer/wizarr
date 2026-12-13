@@ -73,6 +73,19 @@ def _linked(users: list[User]) -> bool:
     )
 
 
+def password_options(accounts: list[User]) -> dict[int, list[User]]:
+    """Only offer additional accounts that pass the same binding check as a write."""
+    eligible = password_accounts(accounts)
+    return {
+        user.id: [
+            other
+            for other in eligible
+            if other.id != user.id and _linked([user, other])
+        ]
+        for user in eligible
+    }
+
+
 def _profile(user: User):
     """Recheck live policy. The media clients' get_user reads cached data."""
     platform = user.server.server_type
