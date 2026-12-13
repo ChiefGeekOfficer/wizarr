@@ -78,7 +78,17 @@ def test_hub(page, guarded_url, portal_inbox, session, width):  # noqa: F811
         "href", "https://status.example.org"
     )
     expect(page.locator("#watch-history")).to_contain_text("Plex")
-    expect(page.locator("input[name=account_ids]")).to_have_count(2)
+    expect(page.get_by_role("link", name="Reset Plex password")).to_have_attribute(
+        "href", "https://app.plex.tv/auth#?resetPassword"
+    )
+    expect(page.locator(".hub-password")).to_have_count(2)
+    for primary, other in (users, users[::-1]):
+        dialog = page.locator(f"#password-dialog-{primary.id}")
+        targets = dialog.locator("input[name=account_ids]")
+        expect(targets).to_have_count(2)
+        expect(targets.first).to_have_value(str(primary.id))
+        expect(targets.last).to_have_value(str(other.id))
+        expect(targets.last).not_to_be_checked()
     capture(page, f"hub-{width}.png")
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     page.get_by_role("button", name="Copy address").first.click()

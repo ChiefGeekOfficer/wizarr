@@ -68,7 +68,7 @@ def test_last_admin_delete_shows_its_error(page: Page, guarded_url, admin_user):
     _submit_login(page, guarded_url)
     page.wait_for_url(lambda url: "/login" not in url)
     page.goto(f"{guarded_url}/settings/")
-    page.evaluate("() => htmx.ajax('GET', '/settings/admins', {target: '#tab-body'})")
+    page.locator('#settings-tabs [data-section="admins"]').click()
     page.on("dialog", lambda dialog: dialog.accept())
 
     page.click(f"[data-admin-id='{admin_user.id}'] button[hx-delete]")
