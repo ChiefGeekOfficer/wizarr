@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% import "playback_sync/_ui.html" as ui %}
+{% block title %}{{ _("Hub settings") }}{% endblock %}
+{% macro resource_row(label='',url='') %}
+  <div class="hub-resource">
+    <label>{{ _("Link name") }}
+      <input name="resource_name" value="{{ label }}" maxlength="80" placeholder="{{ _('Service status') }}">
+    </label>
+    <label>{{ _("Public URL") }}
+      <input type="url" name="resource_url" value="{{ url }}" maxlength="2048" placeholder="https://status.example.com">
+    </label>
+    <button class="ps-button ps-danger" type="button" onclick="this.closest('.hub-resource').remove()">{{ ui.icon("remove") }} {{ _("Remove") }}</button>
+  </div>
+{% endmacro %}
+{% block main %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/playback-sync.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/hub-settings.css') }}">
+  <div class="playback ps-page">
+    <main class="ps-container ps-stack hub-settings">
+      <nav class="ps-heading">
+        <a class="ps-back" href="{{ url_for('admin.dashboard') }}">{{ ui.icon("back") }} {{ _("Dashboard") }}</a>
+        <a class="ps-link" href="{{ url_for('portal.index') }}">{{ _("Open Hub") }}</a>
+      </nav>
+      <header>
+        <h1 class="ps-title">{{ _("Hub settings") }}</h1>
+        <p class="ps-muted">{{ _("Choose what members see when they sign in. Media server and connection settings stay unchanged.") }}</p>
+      </header>
+      {% if error %}
+        <p class="ps-notice ps-red" role="alert">{{ ui.icon('warning') }} {{ error }}</p>
+      {% elif saved %}
+        <p class="ps-notice ps-green" role="status">{{ ui.icon('check') }} {{ _("Hub settings saved.") }}</p>
+      {% endif %}
+      <form method="post" class="ps-stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="ps-panel">
+          <label>{{ _("Hub name") }}
+            <input name="hub_name" maxlength="80" placeholder="{{ default_name }}" value="{{ name }}">
+          </label>
+        </div>
+        <section class="ps-panel ps-stack">
+          <div>
+            <h2>{{ _("Service links") }}</h2>
+            <p class="ps-muted">{{ _("Members see links for their approved servers. Leave an address blank to use the suggested destination. Hiding a shortcut does not revoke access.") }}</p>
+          </div>
+          <p class="ps-notice ps-blue">{{ ui.icon('link') }} {{ _("Use public HTTPS addresses without credentials, query strings or fragments. For request sites, enter the address members use in their browser.") }}</p>
+          {% for server,links in services %}
+            <div class="hub-server">
+              <div class="ps-media">
+                {{ ui.logo(server.server_type) }}
+                <strong>{{ server.name }}</strong>
+              </div>
+              {% for link in links %}
+                <div class="hub-destination">
+                  <label>
+                    {{ _("Server address") if loop.first else link.name }}
+                    <input type="url" name="url_{{ link.key }}" value="{{ link.url }}" maxlength="2048" placeholder="{{ link.default or _('No public address available') }}">
+                  </label>
+                  <label class="hub-hide">
+                    <input type="checkbox" name="hide_{{ link.key }}" value="yes" {% if link.hidden %}checked{% endif %}>
+                    {{ _("Hide link") }}
+                  </label>
+                </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <p class="ps-muted">{{ _("Add a Plex, Jellyfin or Emby server to configure shortcuts.") }}</p>
+          {% endfor %}
+        </section>
+        <section class="ps-panel ps-stack">
+          <div>
+            <h2>{{ _("Help and resources") }}</h2>
+            <p class="ps-muted">{{ _("Share links with every signed-in member. Add a status page, support channel, community or app guide.") }}</p>
+          </div>
+          <div id="hub-resources">
+            {% for item in resources %}
+              {{ resource_row(item.name,item.url) }}
+            {% else %}
+              {{ resource_row() }}
+            {% endfor %}
+          </div>
+          <template id="hub-resource-template">{{ resource_row() }}</template>
+          <div>
+            <button type="button" class="ps-button"
+                    onclick="const list=document.getElementById('hub-resources'); list.append(document.getElementById('hub-resource-template').content.cloneNode(true)); list.lastElementChild.querySelector('input').focus()">
+              {{ ui.icon("plus") }} {{ _("Add link") }}
+            </button>
+          </div>
+        </section>
+        <div class="ps-actions">
+          <button type="submit" class="ps-button ps-primary">{{ _("Save Hub settings") }}</button>
+          <a class="ps-button" href="{{ url_for('admin.dashboard') }}">{{ _("Cancel") }}</a>
+        </div>
+      </form>
+    </main>
+  </div>
+{% endblock %}

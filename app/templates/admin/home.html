@@ -5,6 +5,11 @@
       <div>
         <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ _("Dashboard") }}</h1>
       </div>
+      <div class="flex flex-wrap items-center gap-3">
+      <a class="font-medium text-primary hover:underline px-3 py-2"
+         href="{{ url_for('admin.member_announcements') }}">{{ _("Announcements") }}</a>
+      <a class="font-medium text-primary hover:underline px-3 py-2"
+         href="{{ url_for('admin.activity_log') }}">{{ _("Activity log") }}</a>
       <button id="newInviteBtn"
               class="bg-primary hover:bg-primary_hover text-white font-medium px-6 py-3 rounded-lg shadow-sm transition-all duration-200 flex items-center gap-2"
               onclick="openInviteModal()">
@@ -13,6 +18,7 @@
         </svg>
         {{ _("New Invite") }}
       </button>
+      </div>
     </div>
     <!-- Dashboard Grid Layout -->
     <div class="dashboard-content space-y-6">

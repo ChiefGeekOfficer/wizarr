@@ -19,6 +19,7 @@ from app.blueprints.admin.routes import admin_bp
 from app.blueprints.portal import _end_portal_session, portal_accounts, portal_bp
 from app.extensions import db, limiter
 from app.models import PasswordResetToken, User
+from app.services import audit
 from app.services import portal_auth as auth
 from app.services.invitation_email import email_address
 
@@ -34,7 +35,7 @@ def portal_grant(user_id):
             .values(nonce=auth.PortalGrant.nonce)
         )
     user = db.get_or_404(User, user_id)
-    if not user.server or user.server.server_type not in {"emby", "jellyfin"}:
+    if not user.server or user.server.server_type not in {"emby", "jellyfin", "plex"}:
         abort(404)
     blocked = False
     if request.method == "POST":
@@ -51,7 +52,23 @@ def portal_grant(user_id):
         ):
             abort(409)
         blocked = action == "enable" and bool(auth.approval_blockers(user))
-        if not blocked:
+        if blocked:
+            audit.record(
+                "Administration",
+                "Enable portal access",
+                [user],
+                outcome="Blocked",
+                reason="Conflicting approvals",
+                staged=True,
+            )
+            db.session.commit()
+        else:
+            audit.record(
+                "Administration",
+                "Portal enabled" if action == "enable" else "Portal revoked",
+                [user],
+                staged=True,
+            )
             auth.grant_portal([user], action == "enable")
             db.session.commit()
             if resolving:
@@ -78,12 +95,20 @@ def _home(message, success=False):
     return redirect(url_for("portal.index"), code=303)
 
 
-def _in_use(address):
-    return (
-        User.query.filter(
-            db.func.lower(db.func.trim(User.email)) == address.lower()
+def _in_use(address, accounts):
+    # Allow returning to this member's own Plex email. Never take another
+    # account's contact, even when the grant is temporarily inactive.
+    ids = [user.id for user in accounts]
+    return bool(
+        any(auth.portal_email(user).lower() == address.lower() for user in accounts)
+        or User.query.filter(
+            User.id.notin_(ids),
+            db.func.lower(db.func.trim(User.email)) == address.lower(),
         ).first()
-        is not None
+        or auth.PortalGrant.query.filter(
+            auth.PortalGrant.user_id.notin_(ids),
+            db.func.lower(auth.PortalGrant.contact_email) == address.lower(),
+        ).first()
     )
 
 
@@ -97,7 +122,7 @@ def change_email():
         return _home(_("Enter a valid email address."))
     if not auth.portal_available():
         return _home(_("Email changes are unavailable. Contact your administrator."))
-    if not _in_use(address):
+    if not _in_use(address, accounts):
         nonce = uuid4().hex
         session["portal_email_nonce"] = nonce
         session["portal_new_email"] = address
@@ -139,23 +164,45 @@ def confirm_email():
             token=request.args.get("token", ""),
         )
     payload = auth.consume_token(request.form.get("token", ""), "email")
+    # Token consumption commits. Keep the next approval check and change
+    # together, even when a second member is verifying the same address.
+    if payload and db.engine.dialect.name == "sqlite":
+        db.session.execute(
+            db.update(auth.PortalGrant)
+            .where(db.false())
+            .values(nonce=auth.PortalGrant.nonce)
+        )
     if (
         not payload
         or payload["nonce"] != session.get("portal_email_nonce")
         or payload["address"] != session.get("portal_new_email")
+        or accounts != auth.approved_accounts(session["portal"]["email"])
         or payload["binding"] != auth.account_binding(accounts)
-        or _in_use(payload["address"])
+        or _in_use(payload["address"], accounts)
     ):
         return _home(_("This link is invalid or expired. Request a new email change."))
     address = payload["address"]
     for account in accounts:
+        if account.server.server_type == "plex":
+            grant = db.session.get(auth.PortalGrant, account.id)
+            grant.contact_email = (
+                None
+                if address.lower() == (account.email or "").strip().lower()
+                else address
+            )
+            continue
         account.email = address
         PasswordResetToken.query.filter_by(user_id=account.id, used=False).update(
             {"used": True}
         )
     identity = accounts[0].identity
-    if identity and {a.id for a in identity.accounts} == {a.id for a in accounts}:
+    if (
+        identity
+        and not any(a.server.server_type == "plex" for a in accounts)
+        and {a.id for a in identity.accounts} == {a.id for a in accounts}
+    ):
         identity.primary_email = address
+    audit.portal("Email updated", accounts, staged=True)
     auth.grant_portal(accounts, True)
     db.session.commit()
     _end_portal_session()

@@ -12,6 +12,7 @@ from flask import current_app, session
 from flask_babel import gettext as _
 
 from app.extensions import db
+from app.services import audit
 from app.services import portal_auth as auth
 from app.services.portal_auth import PortalToken
 
@@ -52,6 +53,9 @@ def begin(address: str) -> None:
     previous = session.get("portal_challenge")
     if previous:
         if previous["address"].lower() == address.lower() and resend_after(previous):
+            audit.portal(
+                "Sign-in requested", outcome="Blocked", reason="Resend cooldown"
+            )
             return
         _discard(previous)
 
@@ -70,9 +74,10 @@ def begin(address: str) -> None:
     )
     if not accounts:
         db.session.commit()
+        audit.denied(address)
         return
 
-    email = accounts[0].email.strip()
+    email = auth.portal_email(accounts[0])
     code = f"{secrets.randbelow(1_000_000):06d}"
     payload = {
         "purpose": "login",
@@ -89,13 +94,19 @@ def begin(address: str) -> None:
         )
     )
     db.session.commit()
-    auth.send_link(
+    event_id = audit.record(
+        "Portal", "Sign-in requested", accounts, actor="Visitor", outcome="Queued"
+    )
+    queued = auth.send_link(
         email,
         f"/account/confirm?token={token}",
         _("Sign in to your media account"),
         _("Open this link to manage your media account or reset a local password."),
         code=code,
+        event_id=event_id,
     )
+    if not queued:
+        audit.mail_result(event_id, False)
 
 
 def consume_code(code: str) -> dict | None:

@@ -5,6 +5,16 @@ from wtforms.validators import DataRequired, Optional
 
 
 class WizardStepForm(FlaskForm):
+    visibility = SelectField(
+        "Show in",
+        choices=[
+            ("onboarding", "Onboarding only"),
+            ("both", "Onboarding and portal"),
+            ("portal", "Portal only"),
+        ],
+        default="onboarding",
+    )
+
     server_type = SelectField(
         "Server Type",
         choices=[

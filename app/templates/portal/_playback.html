@@ -1,5 +1,10 @@
-<section class="portal-card space-y-3">
+<section class="portal-card space-y-3" id="watch-history">
   <h2 class="portal-heading">{{ _("Watch history sync") }}</h2>
+  <div class="hub-platforms">
+    {% for platform in platforms %}
+      <span>{{ icons.logo(platform) }} {{ platform|capitalize }}</span>
+    {% endfor %}
+  </div>
   <p class="portal-muted">
     {% if not playback.enabled %}
       {{ _("Automatic syncing is off. Contact your administrator to enable it.") }}
@@ -10,13 +15,15 @@
     {% elif playback.status != "idle" %}
       {{ _("Your administrator may need to review this sync.") }}
     {% else %}
-      {{ _("%(brand)s checks your linked accounts for changes to watched movies and episodes every %(minutes)s minutes.", brand=member_name, minutes=playback.interval_minutes) }}
+      {{ _("%(brand)s checks your linked accounts for changes to watched movies and episodes every %(minutes)s minutes.", brand=hub_name, minutes=playback.interval_minutes) }}
       {% if playback.sync_resume %}{{ _("This includes playback positions.") }}{% endif %}
       {% if playback.sync_unwatched %}{{ _("Marking an item unwatched can reset it on your other servers.") }}{% endif %}
     {% endif %}
   </p>
   {% if playback.last_success %}
-    <p class="text-sm">{{ _("Last successful check") }} · {{ playback.last_success.strftime("%Y-%m-%d %H:%M UTC") }}</p>
+    <p class="text-sm">{{ _("Last successful check") }} · {{ playback.last_success|local_date("%b %d, %Y %H:%M %Z") }}</p>
+  {% else %}
+    <p class="portal-muted">{{ _("No successful check yet.") }}</p>
   {% endif %}
   {% if (playback.enabled or playback.user_paused) and playback.status not in ("queued", "running") %}
     <form action="{{ url_for('portal.playback_control') }}"
@@ -26,14 +33,14 @@
       <input type="hidden" name="group_id" value="{{ playback.id }}">
       <input type="hidden" name="revision" value="{{ playback.revision }}">
       {% if playback.user_paused %}
-        <button class="portal-button-secondary" name="action" value="resume">{{ _("Allow automatic sync") }}</button>
+        <button type="submit" class="portal-button-secondary" name="action" value="resume">{{ _("Allow automatic sync") }}</button>
       {% else %}
         {% if playback.status == "idle" %}
-          <button class="portal-button-secondary"
+          <button type="submit" class="portal-button-secondary"
                   name="action"
                   value="check">{{ _("Check watch history now") }}</button>
         {% endif %}
-        <button class="portal-button-secondary" name="action" value="pause">{{ _("Pause automatic sync") }}</button>
+        <button type="submit" class="portal-button-secondary" name="action" value="pause">{{ _("Pause automatic sync") }}</button>
       {% endif %}
     </form>
   {% endif %}

@@ -1,0 +1,42 @@
+{% extends "portal/base.html" %}
+{% import "portal/_hub.html" as icons %}
+{% block title %}{{ _("Setup guide") }}{% endblock %}
+{% block content %}
+  {% set platform = account.server.server_type %}
+  {% set apps = {"plex":"https://www.plex.tv/media-server-downloads/#plex-app","emby":"https://emby.media/download.html","jellyfin":"https://jellyfin.org/downloads/clients/all/"} %}
+  <div class="hub-guide">
+    <a class="portal-link" href="{{ url_for('portal.index', _anchor='services') }}">← {{ _("My services") }}</a>
+    <div class="hub-heading">
+      {{ icons.logo(platform) }}
+      <div>
+        <h1 class="hub-section">{{ _("Set up %(platform)s",platform=platform|capitalize) }}</h1>
+        <p class="portal-muted">{{ account.server.name }} · <bdi>{{ account.username }}</bdi></p>
+      </div>
+    </div>
+    <section class="portal-card space-y-3">
+      <h2 class="portal-heading">{{ _("Connect a device") }}</h2>
+      {% if platform == 'plex' %}
+        <p>{{ _("Install Plex and sign in with the Plex account that accepted your invitation. Choose your shared libraries in the sidebar.") }}</p>
+        <p>{{ icons.plex_account() }}</p>
+      {% else %}
+        <p>{{ _("Install the app, choose Add server and enter the server address. Sign in with your media username and password.") }}</p>
+        {% if service.url %}
+          {{ icons.address(service.url) }}
+        {% else %}
+          <p class="portal-muted">{{ _("Ask your administrator for the server address.") }}</p>
+        {% endif %}
+      {% endif %}
+      <div class="hub-actions">
+        <a class="portal-button" href="{{ apps[platform] }}" target="_blank" rel="noopener noreferrer">{{ _("Get the app") }} {{ icons.external() }}</a>
+        {% if service.url %}<a class="portal-button-secondary" href="{{ service.url }}" target="_blank" rel="noopener noreferrer">{{ _("Open %(platform)s",platform=platform|capitalize) }} {{ icons.external() }}</a>{% endif %}
+      </div>
+    </section>
+    {% for title,content in steps %}
+      <section class="portal-card">
+        <h2 class="portal-heading" dir="auto">{{ title }}</h2>
+        <div class="hub-markdown" dir="auto">{{ content }}</div>
+      </section>
+    {% endfor %}
+    <a class="portal-link" href="{{ url_for('portal.index',_anchor='help') }}">{{ _("More help") }}</a>
+  </div>
+{% endblock %}

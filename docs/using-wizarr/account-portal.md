@@ -1,6 +1,6 @@
 # Self-service account portal
 
-The portal lets approved users check their media access and recover a forgotten local Emby or Jellyfin password. A portal sign-in grants no access to the Wizarr admin dashboard.
+The Member Hub lets approved Plex, Emby and Jellyfin users open their services, find setup instructions and review access. Members can reset eligible local Emby and Jellyfin passwords. A portal sign-in grants no access to the Wizarr admin dashboard.
 
 ## Member and administrator addresses
 
@@ -14,8 +14,22 @@ To move from an invitation hostname to a member hostname, first configure DNS, H
 
 1. Open **Settings → Invitation email**, enable outgoing mail, enter your SMTP details and set **Public Wizarr URL** to the HTTPS address your users can reach. Save and send a test email. The portal builds links from this address.
 2. In **Users**, choose **Manage** on the user’s card. Find **Self-service portal** in **Overview**. Verify the server, username and email with the account owner. Anyone who controls this mailbox can reset the local media password.
-3. Turn on the **Self-service portal** switch for each account the person should manage. Only active local Emby and Jellyfin users are eligible. Administrators, LDAP accounts and disabled or expired users are excluded.
+3. Turn on the **Self-service portal** switch for each account the person should manage. Active Plex, Emby and Jellyfin users with valid email addresses are eligible. Administrators, LDAP accounts and disabled or expired users are excluded.
 4. Share the portal address, for example `https://my.example.com/`. Keep URL query strings out of access logs because confirmation links contain temporary credentials.
+
+## Configure the Member Hub
+
+Open **Settings → Member Hub** or `/admin/hub`. Set a display name such as Terawhat Hub. The default uses your member site name followed by Hub.
+
+- **Service links** use the server's public HTTPS address, with Plex Web as the fallback for Plex. The Hub never falls back to an internal media server API address. Supply a browser URL or hide a shortcut. Check that any suggested host is reachable by your members.
+- **Media requests** uses request services mapped to an approved server. Only HTTPS origins are suggested automatically. For a service behind a path prefix, provide its full public browser address. The request site controls sign-in and permissions. Multiple mappings to the same address produce one link.
+- **Help and resources** links are visible to everyone signed in. Use them for a status page, support channel or other shared resources. Never include passwords or access tokens.
+
+Every approved account has a **Setup guide**. To reuse your onboarding content, edit a platform wizard step and choose **Onboarding and portal** or **Portal only**. Existing steps default to **Onboarding only**. Changes apply the next time members open that guide. Guides are shared across all approved accounts on the same platform, independent of invitation bundles. Use reusable instructions and the public server address variable. Avoid invitation codes, one-time actions and private links. The Hub displays read-only text, formatting and safe links.
+
+## Plex accounts
+
+A Plex-only member signs in using the same email code or link as other users once you approve the account. **Manage Plex account** opens Plex for credentials and account settings. Changing the verified Hub address updates the portal contact without changing the Plex profile. Revoking Plex portal access removes this alternate contact. Verify the current address before reapproving.
 
 ## Merge and separate accounts
 
@@ -59,6 +73,16 @@ For library and permission changes, see [Emby and Jellyfin access synchronizatio
 ## Administrator changes
 
 In **Manage → Edit user**, choose the server account before updating permissions, expiry or libraries. Permission switches save immediately. For library changes, choose **All libraries** or select specific libraries, then choose **Save libraries**. Contact email applies to the person’s Emby, Jellyfin and local accounts. After changing it, review portal approval in **Overview**.
+
+## Review sign-in activity
+
+Open **Dashboard → Activity log** (`/admin/activity`) and filter by **Portal**. For one person, use **Users → Manage → Recent activity → View full log**. The log starts when this version is installed. Attempts without a matching account appear only in the full log.
+
+- **Sign-in requested** records the mail attempt. Success means the mail server accepted the message. Check for a separate **Code sign-in**, **Magic link sign-in** or **Trusted browser sign-in** to confirm access.
+- **Blocked** can indicate missing approval, conflicting approvals or a rate limit. These details stay private to administrators. A request naming an account does not prove who made it.
+- Five or more failed or blocked attempts from one IP within 15 minutes can trigger a warning in the log. Shared networks and reverse proxies can group multiple visitors under one IP. Check your [reverse proxy configuration](../getting-started/reverse-proxy.md) when interpreting these warnings.
+
+The log includes timestamps, account names when available, IP addresses and broad browser and platform labels. It omits passwords, verification codes, link tokens and unrecognized email addresses. **Log retention** defaults to 90 days. The background scheduler removes older records daily, so keep it running for automatic cleanup.
 
 ## Troubleshooting and revocation
 

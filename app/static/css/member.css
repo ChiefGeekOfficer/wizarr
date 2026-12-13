@@ -9,3 +9,78 @@
   text-indent: .45em;
   text-align: center;
 }
+
+/* Member Hub */
+.portal {
+  --hub-line: #dfe4eb;
+  --hub-soft: #f3f6fa;
+  --hub-muted: #536177;
+  --hub-accent: #be123c;
+  --hub-highlight: #fff1f4;
+  --hub-green: #08634d;
+  --hub-mint: #e1f8ee;
+}
+.dark .portal {
+  --hub-line: #405067;
+  --hub-soft: #172234;
+  --hub-muted: #c0cddd;
+  --hub-accent: #fda4af;
+  --hub-highlight: #452838;
+  --hub-green: #81ebbe;
+  --hub-mint: #133e37;
+}
+.portal :is(section,h2)[id] { scroll-margin-top: 1.2rem; }
+.hub-section { font-weight: 700; font-size: 1.26rem; line-height: 1.35; letter-spacing: -.025em; }
+.hub-nav, .hub-actions, .hub-platforms, .hub-heading, .hub-links, .hub-requests, .hub-expiry, .hub-libraries {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .6rem;
+}
+.hub-nav { gap: .25rem; }
+.hub-nav a, .hub-links a, .hub-plex a, .hub-guide .portal-link, .hub-address button:not([hidden]) {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; gap: .4rem;
+  color: var(--hub-accent); font-weight: 600;
+}
+.hub-nav a { padding: .4rem .75rem; border-radius: .65rem; }
+.hub-nav a:hover, .hub-address button:hover { background: var(--hub-highlight); }
+.hub-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap: 1rem; margin-top: .85rem; }
+.hub-service { display: flex; flex-direction: column; gap: 1rem; }
+.hub-heading { gap: .85rem; flex-wrap: nowrap; }
+.hub-heading > div { min-width: 0; flex: 1; }
+.hub-logo { flex: none; width: 46px; height: 46px; padding: 9px; border-radius: 14px; object-fit: contain; }
+.hub-logo.emby { background: #dff5eb; }
+.hub-logo.jellyfin { background: #eeebff; }
+.hub-logo.plex { background: #fff3d5; }
+.hub-active { flex: none; color: var(--hub-green); background: var(--hub-mint); font-size: .75rem; font-weight: 650; padding: .22rem .65rem; border-radius: 1rem; }
+.hub-service .hub-actions > a { flex: 1 1 auto; padding-inline: .7rem; }
+.hub-address { display: flex; flex-wrap: wrap; align-items: center; border: 1px solid var(--hub-line); border-radius: .65rem; background: var(--hub-soft); }
+.hub-address bdi { min-width: 0; flex: 1; padding: .6rem; font-size: .84rem; user-select: all; }
+.hub-address button { padding: 0 .65rem; font-size: .8rem; border-radius: .6rem; }
+.hub-address > span:not(:empty) { flex-basis: 100%; padding: .3rem .65rem; color: var(--hub-muted); }
+.hub-expiry { margin-top: auto; justify-content: space-between; padding-top: .65rem; border-top: 1px solid var(--hub-line); }
+.hub-label, .hub-expiry { font-size: .82rem; color: var(--hub-muted); }
+.hub-label { margin-bottom: .35rem; font-weight: 550; }
+.hub-libraries { gap: .36rem; }
+.hub-libraries span, .hub-platforms span { display: inline-flex; align-items: center; gap: .4rem; background: var(--hub-soft); border-radius: .42rem; padding: .22rem .55rem; font-size: .81rem; font-weight: 550; }
+.hub-platforms .hub-logo { width: 26px; height: 26px; padding: 4px; border-radius: .45rem; }
+.hub-requests { margin-top: 1rem; justify-content: space-between; gap: 1rem; }
+.hub-requests > div:first-child { flex: 1 1 18rem; }
+.hub-links a { background: var(--hub-highlight); border-radius: .7rem; padding: .6rem .9rem; }
+.hub-links a:hover, .hub-markdown a { text-decoration: underline; text-underline-offset: .2rem; }
+.hub-guide { display: grid; max-width: 46rem; margin-inline: auto; gap: 1.2rem; grid-template-columns: minmax(0,1fr); }
+.hub-guide > a { justify-self: start; }
+.hub-markdown { line-height: 1.7; overflow-x: auto; }
+.hub-markdown :is(h1,h2,h3,h4,h5,h6) { font-weight: 650; font-size: 1.04rem; }
+.hub-markdown :is(ol,ul) { padding-inline-start: 1.5rem; list-style: revert; }
+.hub-markdown > *, .hub-markdown li + li { margin-top: .6rem; }
+.hub-markdown :is(code,pre,blockquote) { border-radius: .4rem; background: var(--hub-soft); padding: .25rem; white-space: pre-wrap; }
+.hub-markdown :is(td,th) { border: 1px solid var(--hub-line); padding: .4rem; }
+.hub-markdown a { color: var(--hub-accent); }
+@media (max-width: 560px) {
+  .hub-nav { display: grid; width: 100%; grid-template-columns: 1fr 1fr; gap: .4rem; }
+  .hub-nav a { background: var(--hub-highlight); padding: .3rem; }
+  .hub-nav a:last-child:nth-child(odd) { grid-column: span 2; }
+  .hub-grid .portal-card { padding: 1rem; }
+  .hub-heading { gap: .55rem; }
+  .hub-service .hub-actions { gap: .5rem; }
+}
+
+.hub-notice { white-space: pre-wrap; overflow-wrap: anywhere; }

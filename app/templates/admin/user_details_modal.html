@@ -1,6 +1,6 @@
 {% import "playback_sync/_ui.html" as ui %}
 {% set linked = user.identity.accounts if user.identity else [user] %}
-{% set native = linked|selectattr("server")|selectattr("server.server_type", "in", ["jellyfin", "emby"])|list %}
+{% set portal_accounts = linked|selectattr("server")|selectattr("server.server_type", "in", ["jellyfin", "emby", "plex"])|list %}
 <div class="user-details-dialog flex w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white text-left shadow-xl dark:bg-gray-800"
      style="max-height: calc(100dvh - 2rem)"
      data-user-id="{{ user.id }}"
@@ -79,12 +79,12 @@
          href="{{ url_for('admin.merge_accounts',uids=user.id) }}">
         {{ ui.icon("user") }} {{ _("Merge or separate accounts") if linked|length>1 else _("Merge accounts") }} {{ ui.icon("next") }}
       </a>
-      {% if native %}
+      {% if portal_accounts %}
         <section id="portal-grants">
           <h3>{{ ui.icon("user") }} {{ _("Self-service portal") }}</h3>
-          <p>{{ _("Verify the email before enabling access. Anyone with this mailbox can reset the account password.") }}</p>
+          <p>{{ _("Verify each sign-in email before enabling access. Mailbox owners can reset local Emby and Jellyfin passwords. Plex manages its own passwords.") }}</p>
           {% set ready = portal_auth.portal_available() %}
-          {% for account in native %}
+          {% for account in portal_accounts %}
             {% with binding=portal_auth.user_binding(account), eligible=portal_auth.portal_eligible(account) %}
               {% include "portal/_grant.html" %}
             {% endwith %}
@@ -102,6 +102,20 @@
         <a href="{{ url_for('playback_sync.setup', identity_id=user.identity_id) }}"
            class="ud-sync">{{ ui.icon("sync") }} {{ _("Manage playback sync") }} {{ ui.icon("next") }}</a>
       {% endif %}
+      <section>
+        <div class="ud-row justify-between">
+          <h3>{{ ui.icon("history") }} {{ _("Recent activity") }}</h3>
+          <a class="text-primary hover:underline" href="{{ url_for('admin.activity_log', user=user.id) }}">{{ _("View full log") }}</a>
+        </div>
+        {% for event in recent_activity %}
+          <div class="ud-row justify-between mt-2">
+            <span>{{ event.action }} · {{ event.outcome }}</span>
+            <small>{{ event.occurred|local_date("%b %d, %H:%M") }}</small>
+          </div>
+        {% else %}
+          <p>{{ _("No activity recorded yet.") }}</p>
+        {% endfor %}
+      </section>
       {% include "partials/user_server_invites.html" %}
     {% endif %}
   </div>

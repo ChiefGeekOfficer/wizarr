@@ -1,13 +1,26 @@
 {% extends "portal/base.html" %}
 {% from "_partials/password_toggle.html" import password_toggle %}
+{% import "portal/_hub.html" as icons %}
 {% block content %}
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div class="min-w-0">
       <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">{{ _("My account") }}</h1>
       <p class="portal-muted mt-1" dir="auto">{{ email }}</p>
     </div>
-    <a href="#help" class="portal-link inline-flex min-h-11 items-center">{{ _("Setup and help") }}</a>
+    <nav class="hub-nav" aria-label="{{ _('Account sections') }}">
+      <a href="#services">{{ _("Services") }}</a>
+      {% if playback %}<a href="#watch-history">{{ _("Watch history") }}</a>{% endif %}
+      <a href="#account">{{ _("Account settings") }}</a>
+      <a href="#help">{{ _("Setup and help") }}</a>
+    </nav>
   </div>
+  {% for notice in notices %}
+    <section class="portal-card space-y-2">
+      <p class="portal-muted">{{ _("Announcement") }} · {{ notice.created|local_date("%b %d") }}</p>
+      <h2 class="portal-heading" dir="auto">{{ notice.subject }}</h2>
+      <p dir="auto" class="hub-notice">{{ notice.body }}</p>
+    </section>
+  {% endfor %}
   {% if password_results %}
     <section class="portal-card space-y-2" role="status">
       <h2 class="portal-heading">{{ _("Password update results") }}</h2>
@@ -44,46 +57,11 @@
       {% endif %}
     </section>
   {% endif %}
-  <section aria-label="{{ _('Media accounts') }}"
-           class="grid gap-5
-                  {% if accounts|length > 1 %}md:grid-cols-2{% endif %}">
-    {% for account in accounts %}
-      <article class="portal-card space-y-4">
-        <div class="flex flex-wrap items-center gap-3">
-          {% set service = account.server.server_type %}
-          {% if service in ["emby", "jellyfin"] %}
-            <img src="{{ url_for('static', filename='img/svg-logos/' ~ service ~ '.svg') }}"
-                 alt=""
-                 width="40"
-                 height="40">
-          {% endif %}
-          <div class="min-w-0 flex-1">
-            <h2 class="portal-heading">{{ account.server.name }}</h2>
-            <p class="portal-muted">{{ service|capitalize }} · <bdi>{{ account.username }}</bdi></p>
-          </div>
-          <span class="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-200">{{ _("Active") }}</span>
-        </div>
-        <dl class="space-y-3 border-t pt-4 dark:border-gray-700">
-          <div class="flex flex-wrap justify-between gap-2">
-            <dt class="portal-muted">{{ _("Expires") }}</dt>
-            <dd class="font-medium">
-              {{ account.expires|human_date if account.expires else _("Never") }}
-            </dd>
-          </div>
-          <div class="flex flex-wrap justify-between gap-2">
-            <dt class="portal-muted">{{ _("Last known libraries") }}</dt>
-            <dd class="flex flex-wrap gap-1.5">
-              {% for library in account.get_accessible_libraries() or [] %}
-                <span class="rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium dark:bg-gray-700">{{ library }}</span>
-              {% else %}
-                <span class="portal-muted">{{ _("Check in the media app") }}</span>
-              {% endfor %}
-            </dd>
-          </div>
-        </dl>
-      </article>
-    {% endfor %}
-  </section>
+  {% include "portal/_services.html" %}
+  {% if playback %}
+    {% include "portal/_playback.html" %}
+  {% endif %}
+  <h2 class="hub-section" id="account">{{ _("Account settings") }}</h2>
   {% if not fresh_login %}
     <section class="portal-card member-verify">
       <div>
@@ -163,16 +141,20 @@
       {% endif %}
     </div>
   {% endif %}
-  {% if playback %}
-    {% include "portal/_playback.html" %}
-  {% endif %}
   {% include "portal/_extras.html" %}
   {% include "portal/_devices.html" %}
   <section id="help" class="portal-card scroll-mt-4">
     <h2 class="portal-heading mb-2">{{ _("Setup and help") }}</h2>
+    {% if resources %}
+      <div class="hub-links">
+        {% for link in resources %}
+          <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">{{ link.name }} {{ icons.external() }}</a>
+        {% endfor %}
+      </div>
+    {% endif %}
     <details>
       <summary class="min-h-11 cursor-pointer py-3 font-medium">{{ _("How do I sign in on a new device?") }}</summary>
-      <p class="portal-muted pb-3">{{ _("Install the app for your media server. If prompted for a server address, use the one your administrator shared. Sign in with the username above and your media password. The emailed code or link only opens this account page.") }}</p>
+      <p class="portal-muted pb-3">{{ _("Open the setup guide on your service card for the app and sign-in instructions. Your emailed code or link only signs you in here.") }}</p>
     </details>
     <details class="border-t dark:border-gray-700">
       <summary class="min-h-11 cursor-pointer py-3 font-medium">{{ _("What if I can’t see a server or library?") }}</summary>

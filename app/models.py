@@ -791,6 +791,11 @@ class WizardStep(db.Model):
         server_default="post_invite",
     )
 
+    # Never publish existing onboarding content without an explicit selection.
+    visibility = db.Column(
+        db.String(16), nullable=False, default="onboarding", server_default="onboarding"
+    )
+
     # Sort index within the server group and category – lower numbers appear first
     position = db.Column(db.Integer, nullable=False)
 
@@ -834,6 +839,7 @@ class WizardStep(db.Model):
             "id": self.id,
             "server_type": self.server_type,
             "category": self.category,
+            "visibility": self.visibility,
             "position": self.position,
             "title": self.title,
             "markdown": self.markdown,

@@ -179,6 +179,28 @@ def register_scheduled_jobs(app, target_scheduler, now: datetime | None = None):
             **JOB_OPTIONS,
         )
 
+    from app.services.announcements import dispatch
+    from app.services.audit import prune
+
+    target_scheduler.add_job(
+        id="announcement_delivery",
+        func=dispatch,
+        args=[app],
+        trigger="interval",
+        seconds=15,
+        **JOB_OPTIONS,
+    )
+
+    target_scheduler.add_job(
+        id="audit_retention",
+        func=prune,
+        args=[app],
+        trigger="interval",
+        hours=24,
+        next_run_time=now + timedelta(minutes=4),
+        **JOB_OPTIONS,
+    )
+
     # Fetch the manifest soon after startup (in the background), then daily.
     target_scheduler.add_job(
         id="fetch_manifest",

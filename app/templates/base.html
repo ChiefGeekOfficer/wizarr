@@ -26,7 +26,7 @@
     <meta name="apple-mobile-web-app-status-bar-style"
           content="black-translucent">
     <meta name="apple-mobile-web-app-title"
-          content="{{ member_name if request.blueprint == 'portal' else 'Wizarr' }}">
+          content="{{ (hub_name or member_name) if request.blueprint == 'portal' else 'Wizarr' }}">
     <meta name="HandheldFriendly" content="true" />
     <!-- PWA Theme Color -->
     <meta name="theme-color" content="#3b82f6">
@@ -61,7 +61,7 @@
     <title>
       {% block title %}
       {% endblock title %}
-    - {{ member_name if request.blueprint == 'portal' else _(server_name) }}</title>
+    - {{ (hub_name or member_name) if request.blueprint == 'portal' else _(server_name) }}</title>
     <meta property="og:title"
           content="{% block og_title %}
                    {% endblock og_title %}" />

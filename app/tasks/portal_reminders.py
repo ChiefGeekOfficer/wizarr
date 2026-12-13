@@ -45,12 +45,12 @@ def _send_once(user_id, expires):
     if (
         not user
         or user.expires != expires
-        or user not in portal_auth.approved_accounts(user.email)
+        or user not in portal_auth.approved_accounts(portal_auth.portal_email(user))
     ):
         return
     date = invitation_email._aware(expires).strftime("%Y-%m-%d at %H:%M UTC")
     mail = portal_auth.prepare_mail(
-        user.email,
+        portal_auth.portal_email(user),
         "/account",
         "Your media access expires soon",
         f"Access to {user.server.name} expires on {date}. "

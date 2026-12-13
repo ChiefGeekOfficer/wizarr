@@ -126,7 +126,7 @@ def restore():
     if not device:
         return None
     user = db.session.get(User, device.user_id)
-    accounts = auth.approved_accounts(user.email) if user and user.email else []
+    accounts = auth.approved_accounts(auth.portal_email(user)) if user else []
     if not accounts or device.binding != auth.account_binding(accounts):
         return None
 
@@ -134,7 +134,7 @@ def restore():
     remaining = int((device.expires_at.replace(tzinfo=UTC) - now).total_seconds())
     # A concurrent logout, revocation or restore must win over a stale read.
     state = {
-        "email": user.email.strip(),
+        "email": auth.portal_email(user),
         "binding": device.binding,
         "device_id": device.id,
         "restored": True,

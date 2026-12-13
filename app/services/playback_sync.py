@@ -14,6 +14,7 @@ from app.extensions import db, scheduler_disabled_by_env
 from app.models import User
 from app.native_models import NativeMigrationJob, utcnow
 from app.playback_models import PlaybackChange, PlaybackGroup, revision
+from app.services import audit
 from app.services.identity_linking import EXPLICIT_LINK_SOURCES
 from app.services.native_matching import fingerprint, keys, protected
 from app.services.native_media_state import safe_error_message
@@ -91,6 +92,7 @@ def create_group(users, *, sync_resume=False, sync_unwatched=False, interval_min
     )
     try:
         db.session.add(group)
+        audit.record("Playback", "Sync created", users, staged=True)
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
@@ -630,6 +632,24 @@ def _save(gid, token, **fields):
 
 def _finish(gid, token, status, message, **fields):
     group = _guard(gid, token)
+    # Skip routine empty polls to keep meaningful activity visible.
+    if (
+        status != "idle"
+        or group.task != "auto"
+        or fields.get("counts", {}).get("verified")
+    ):
+        accounts = User.query.filter(User.id.in_(group.user_ids)).all()
+        audit.record(
+            "Playback",
+            {"preview": "Preview ready", "error": "Sync failed"}.get(
+                status, "Change undone" if group.task == "rollback" else "Sync complete"
+            ),
+            accounts,
+            actor="System",
+            outcome="Failed" if status == "error" else "Success",
+            reference=f"Sync #{gid}",
+            staged=True,
+        )
     automatic = fields.get("enabled", group.enabled) and not group.user_paused
     _save(
         gid,

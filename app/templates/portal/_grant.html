@@ -4,7 +4,11 @@
 <div class="ud-grant" aria-live="polite">
   <div class="ud-person">
     <strong>{{ account.server.name or account.server.server_type|capitalize }} · {{ account.username }}</strong>
-    <p>{{ account.email or _("No email") }}</p>
+    {% set contact = portal_auth.portal_email(account) %}
+    <p>{{ contact or _("No email") }}</p>
+    {% if contact and account.server.server_type == "plex" and contact != account.email %}
+      <p>{{ _("Portal contact only. Plex account") }} · {{ account.email }}</p>
+    {% endif %}
     {% if blockers %}
       <div class="ud-warning mt-2" role="alert">
         {% if enabled %}
@@ -27,7 +31,7 @@
       <p class="ud-warning">{{ _("Account or server details changed. Verify the account and email before turning access back on.") }}</p>
     {% endif %}
     {% if not ready %}<p class="ud-warning">{{ _("Configure invitation email with an HTTPS public URL to allow sign-in.") }}</p>{% endif %}
-    {% if not eligible %}<p class="ud-warning">{{ _("Requires an active local non-admin account with a valid email.") }}</p>{% endif %}
+    {% if not eligible %}<p class="ud-warning">{{ _("Requires an active non-admin account with a valid email.") }}</p>{% endif %}
   </div>
   {% if (eligible and not blockers) or enabled %}
     <form hx-post="{{ url_for('admin.portal_grant', user_id=account.id) }}"

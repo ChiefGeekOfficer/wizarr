@@ -7,6 +7,9 @@
     <div class="ps-text">
       <strong>{{ u.username }} · {{ u.server.name if u.server else _("Local") }}</strong>
       <span class="ps-muted">{{ u.email or _("No email") }}</span>
+      {% if portal_auth is defined and u.server and u.server.server_type == "plex" and portal_auth.portal_email(u) != (u.email or "") %}
+        <span class="ps-muted">{{ _("Portal sign-in") }} · {{ portal_auth.portal_email(u) }}</span>
+    {% endif %}
     </div>
   </div>
 {% endmacro %}
@@ -35,7 +38,7 @@
         </div>
         {% for revision,batch in conflicts.items() %}
           <section class="ps-panel ps-stack">
-            <h2>{{ batch[0].email }}</h2>
+            <h2>{{ portal_auth.portal_email(batch[0]) }}</h2>
             {% for u in batch %}
               <div class="ps-action">
                 {{ account(u) }}
@@ -159,9 +162,9 @@
               <p class="ps-muted">{{ _("The separated account will have its own user card. Its portal access will be turned off.") }}</p>
             {% else %}
               <h2>{{ _("One person") }} · {{ main.identity.nickname if main.identity and main.identity.nickname else main.username }}</h2>
-              <p class="ps-muted">{{ _("Each account keeps its email. Enable portal access only for verified addresses. Mailbox owners can reset passwords.") }}</p>
+              <p class="ps-muted">{{ _("Each account keeps its email. Enable portal access only for verified addresses. Mailbox owners can reset local Emby and Jellyfin passwords. Plex credentials stay with Plex.") }}</p>
               {% if main.email and main.email not in ["empty","None"] %}<p class="ps-muted">{{ _("Primary contact") }} · {{ main.email }}</p>{% endif %}
-              {% if different %}<p class="ps-notice ps-amber">{{ _("These accounts use different addresses. To see them in the same portal, update the contact email in Edit user and review access again.") }}</p>{% endif %}
+              {% if different %}<p class="ps-notice ps-amber">{{ _("These accounts use different sign-in addresses. To see them together, match the local contact email to the portal sign-in address and review access again.") }}</p>{% endif %}
             {% endif %}
             {% for u in accounts %}
               <input type="hidden" name="uids" value="{{ u.id }}">

@@ -21,6 +21,7 @@ from markupsafe import escape
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import set_committed_value
 
+from app.blueprints.admin import announcements, audit_log
 from app.extensions import db, limiter
 from app.jinja_filters import local_to_utc
 from app.models import (
@@ -36,7 +37,7 @@ from app.models import (
     invitation_servers,
     invitation_users,
 )
-from app.services import invitation_email, portal_auth, user_server_invites
+from app.services import audit, invitation_email, portal_auth, user_server_invites
 from app.services.emby_admin_status import invitation_status
 from app.services.expiry import get_expiring_this_week_users
 from app.services.identity_linking import primary_account
@@ -70,6 +71,32 @@ EXPIRED_USERS_PAGE_SIZE = 25
 
 # Invite codes that mean "no invitation".
 _PLACEHOLDER_CODES = ("None", "empty")
+
+
+@admin_bp.route("/admin/announcements", methods=["GET", "POST"])
+@login_required
+def member_announcements():
+    return announcements.compose()
+
+
+@admin_bp.route("/admin/announcements/<int:notice_id>", methods=["GET", "POST"])
+@login_required
+def announcement_detail(notice_id):
+    return announcements.detail(notice_id)
+
+
+@admin_bp.route("/admin/hub", methods=["GET", "POST"])
+@login_required
+def hub_settings():
+    from app.blueprints.admin import hub
+
+    return hub.settings()
+
+
+@admin_bp.route("/admin/activity", methods=["GET", "POST"])
+@login_required
+def activity_log():
+    return audit_log.activity_log()
 
 
 @admin_bp.route("/admin")
@@ -470,6 +497,12 @@ def invite_table():
             invitation = db.session.get(Invitation, delete_pk)
             if invitation:
                 # CASCADE handles association-table cleanup
+                audit.record(
+                    "Invitations",
+                    "Invitation deleted",
+                    reference=f"Invite #{invitation.id}",
+                    staged=True,
+                )
                 db.session.delete(invitation)
                 db.session.commit()
 
@@ -911,6 +944,13 @@ def user_detail(db_id: int):
                 for u in editable:
                     if previous[u.id] != u.email and portal_auth.portal_granted(u):
                         portal_auth.grant_portal([u], False)
+                        audit.record(
+                            "Administration",
+                            "Portal revoked",
+                            [u],
+                            reason="Email changed",
+                            staged=True,
+                        )
             except InvalidEmailError:
                 return _invalid_email_response()
 
@@ -938,6 +978,7 @@ def user_detail(db_id: int):
         # The server-specific expiry should only be set during invitation creation,
         # not during individual user editing.
 
+        audit.record("Administration", "User edited", [user], staged=True)
         db.session.commit()
 
         response = Response("")
@@ -1142,6 +1183,14 @@ def _save_server_access(user, update_remote, update_local):
 
     try:
         update_local()
+        audit.record(
+            "Administration",
+            "Libraries updated"
+            if request.endpoint == "admin.update_user_libraries"
+            else "Permissions updated",
+            [user],
+            staged=True,
+        )
         db.session.commit()
     except Exception:
         db.session.rollback()
@@ -1361,6 +1410,7 @@ def generate_reset_link(user_id: int):
                 has_token=False,
             ), 500
 
+        audit.record("Administration", "Password reset link created", [user])
         # Generate the full reset URL
         reset_path = f"/reset/{token.code}"
         reset_url = request.url_root.rstrip("/") + reset_path
@@ -1466,6 +1516,7 @@ def user_details_modal(db_id: int):
         join_date=details.join_date,
         editing=False,
         accounts_info=details.accounts_info,
+        recent_activity=audit_log.person_events(details.user).limit(5).all(),
         portal_auth=portal_auth,
         source_invites=user_server_invites.history(details.user),
         source_invite_status=user_server_invites.status,
@@ -1518,6 +1569,9 @@ def _nickname_editor(identity, form_action, user=None):
             if user is not None and user.identity is None:
                 user.identity = identity
                 db.session.add(identity)
+            audit.record(
+                "Administration", "Nickname updated", identity.accounts, staged=True
+            )
             db.session.commit()
 
         # Close the modal and refresh the user table to preserve filters/sorting

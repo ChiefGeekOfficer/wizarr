@@ -53,6 +53,23 @@ class PortalGrant(db.Model):
     )
     binding = db.Column(db.String(64), nullable=False)
     nonce = db.Column(db.String(32), nullable=False)
+    # Plex owns User.email. A verified portal contact lives only with its grant.
+    contact_email = db.Column(db.String(320))
+
+
+def portal_email(user: User) -> str:
+    """Return the effective sign-in address, independent of Plex profile edits."""
+    if user.server and user.server.server_type == "plex" and user.id is not None:
+        grant = db.session.get(PortalGrant, user.id)
+        if grant and grant.contact_email:
+            return grant.contact_email.strip()
+    return (user.email or "").strip()
+
+
+def _mailbox():
+    return db.func.lower(
+        db.func.trim(db.func.coalesce(PortalGrant.contact_email, User.email))
+    )
 
 
 def _digest(value: str) -> str:
@@ -100,7 +117,7 @@ def consume_token(token: str, purpose: str) -> dict | None:
 def portal_eligible(user: User) -> bool:
     if (
         not user.server
-        or user.server.server_type not in {"emby", "jellyfin"}
+        or user.server.server_type not in {"emby", "jellyfin", "plex"}
         or user.is_ldap_user is not False
         or user.is_admin is not False
         or user.is_disabled
@@ -108,10 +125,8 @@ def portal_eligible(user: User) -> bool:
     ):
         return False
     try:
-        return (
-            invitation_email.email_address(user.email or "").lower()
-            == user.email.strip().lower()
-        )
+        address = portal_email(user)
+        return invitation_email.email_address(address).lower() == address.lower()
     except ValueError:
         return False
 
@@ -131,6 +146,8 @@ def user_binding(user: User) -> str:
                 user.token,
                 user.server.server_type,
                 user.server.url,
+                # Preserve all existing native grants through the upgrade.
+                *([portal_email(user)] if user.server.server_type == "plex" else []),
             ]
         )
     )
@@ -216,13 +233,12 @@ def _grant_rows():
 
 
 def _mailbox_accounts(address: str, *, active_only=True) -> list[User]:
-    rows = _grant_rows().filter(
-        db.func.lower(db.func.trim(User.email)) == address.lower()
-    )
+    rows = _grant_rows().filter(_mailbox() == address.lower())
     return [
         user
         for user, grant in rows
         if user.server
+        and portal_email(user).lower() == address.lower()
         and grant.binding == user_binding(user)
         and (not active_only or portal_eligible(user))
     ]
@@ -234,7 +250,7 @@ def approval_blockers(user: User, *, active_only=False) -> list[User]:
         return []
     others = [
         u
-        for u in _mailbox_accounts(user.email.strip(), active_only=active_only)
+        for u in _mailbox_accounts(portal_email(user), active_only=active_only)
         if u.id != user.id
     ]
     return [] if _one_person([user, *others]) else others
@@ -242,9 +258,10 @@ def approval_blockers(user: User, *, active_only=False) -> list[User]:
 
 def portal_conflicts() -> dict[str, list[User]]:
     """Find blocked mailboxes in one query, independently of Users pagination."""
-    mailbox = db.func.lower(db.func.trim(User.email))
+    mailbox = _mailbox()
     duplicates = (
         db.select(mailbox)
+        .select_from(User)
         .join(PortalGrant, User.id == PortalGrant.user_id)
         .group_by(mailbox)
         .having(db.func.count() > 1)
@@ -252,7 +269,7 @@ def portal_conflicts() -> dict[str, list[User]]:
     groups = {}
     for user, grant in _grant_rows().filter(mailbox.in_(duplicates)):
         if portal_eligible(user) and grant.binding == user_binding(user):
-            groups.setdefault(user.email.strip().lower(), []).append((user, grant))
+            groups.setdefault(portal_email(user).lower(), []).append((user, grant))
     # A resolution is valid only for the exact set of approvals reviewed.
     conflicts = {}
     for rows in groups.values():
@@ -302,10 +319,19 @@ def portal_available() -> bool:
     return bool(_public_url(invitation_email.settings()))
 
 
-def _deliver(message, recipient, config, password):
-    result = invitation_email._deliver(message, recipient, config, password)
-    if result.state != "sent":
-        logger.warning("Portal email could not be confirmed at %s", result.stage)
+def _deliver(message, recipient, config, password, app, event_id):
+    from app.services import audit
+
+    sent = False
+    try:
+        result = invitation_email._deliver(message, recipient, config, password)
+        sent = result.state == "sent"
+        if not sent:
+            logger.warning("Portal email could not be confirmed at %s", result.stage)
+    finally:
+        if event_id:
+            with app.app_context():
+                audit.mail_result(event_id, sent)
 
 
 def prepare_mail(
@@ -334,8 +360,14 @@ def prepare_mail(
 
 
 def send_link(
-    email: str, path: str, subject: str, introduction: str, *, code: str | None = None
-) -> None:
+    email: str,
+    path: str,
+    subject: str,
+    introduction: str,
+    *,
+    code: str | None = None,
+    event_id: int | None = None,
+) -> bool:
     if code is not None:
         introduction = _(
             "Your sign-in code is %(code)s.\n\n"
@@ -354,18 +386,21 @@ def send_link(
         )
     mail = prepare_mail(email, path, subject, introduction, footer)
     if not mail:
-        return
-    message, recipient, config, password = mail
+        return False
+    delivery = (*mail, current_app._get_current_object(), event_id)
     # Keep SMTP latency out of the public response to avoid revealing membership.
     if current_app.testing:
-        _deliver(message, recipient, config, password)
+        _deliver(*delivery)
     elif _mail_slots.acquire(blocking=False):
         try:
-            task = _mailer.submit(_deliver, message, recipient, config, password)
+            task = _mailer.submit(_deliver, *delivery)
         except RuntimeError:
             _mail_slots.release()
             logger.warning("Portal mailer is shutting down")
+            return False
         else:
             task.add_done_callback(lambda _: _mail_slots.release())
     else:
         logger.warning("Portal mail queue is full")
+        return False
+    return True

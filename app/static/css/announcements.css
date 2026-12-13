@@ -1,0 +1,16 @@
+.playback main.notices { max-width: 56rem; }
+.notices .notice-options { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.notices label { display: grid; gap: .4rem; min-width: 0; font-weight: 620; }
+.notices label :is(input,select,textarea) { width: 100%; min-width: 0; padding: .7rem .8rem; font: inherit; font-weight: 400; background-color: var(--paper); border: 1px solid var(--line); border-radius: .65rem; color: var(--ink); }
+.notices label select { padding-right: 2.3rem; }
+.notices textarea { resize: vertical; }
+.notices .notice-paper { background: var(--soft); border-radius: .75rem; padding: 1.2rem; }
+.notices .notice-paper h2 { margin: .4rem 0 1rem; }
+.notices .notice-paper div { white-space: pre-wrap; line-height: 1.65; }
+.notices .notice-line { padding-top: .8rem; border-top: 1px solid var(--line); }
+.notices summary { font-weight: 620; cursor: pointer; }
+.notices .notice-list { max-height: 15rem; overflow: auto; padding: .6rem; line-height: 1.8; }
+.notices button:disabled { opacity: .55; cursor: not-allowed; }
+@container (max-width: 35rem) {
+  .notices .notice-options { grid-template-columns: 1fr; }
+}

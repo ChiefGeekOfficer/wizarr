@@ -20,6 +20,7 @@ import logging
 import re
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import markdown
 from flask import render_template_string
@@ -447,3 +448,38 @@ def process_widget_placeholders(
 
     # Match {{ widget:... }} patterns specifically (not other {{ }} expressions)
     return WIDGET_PATTERN.sub(replace_widget, content)
+
+
+def render_step_markdown(
+    content: str, ctx: dict, server_type: str | None, *, guide: bool = False
+) -> str:
+    """Render a wizard step. Guides must not run live media or action widgets."""
+    render_ctx = wizard_context(ctx)
+    if server_type is not None:
+        render_ctx["server_type"] = server_type
+
+    # Keep widget calls out of Jinja. Insert their output after rendering.
+    widget_calls = {}
+    token_prefix = uuid4().hex
+
+    def save_widget(match):
+        if guide and match.group(1).split(None, 1)[0] != "widget:button":
+            return ""
+        token = f"WIZARR{token_prefix}WIDGET{len(widget_calls)}END"
+        widget_calls[token] = match.group(0)
+        return token
+
+    source = WIDGET_PATTERN.sub(save_widget, content)
+    rendered_content = render_wizard_template(source, render_ctx)
+    for token, widget_source in widget_calls.items():
+        widget_html = (
+            process_widget_placeholders(widget_source, server_type, context=render_ctx)
+            if server_type and token in rendered_content
+            else ""
+        )
+        rendered_content = rendered_content.replace(token, widget_html)
+
+    return markdown.markdown(
+        process_card_delimiters(rendered_content),
+        extensions=["fenced_code", "tables", "attr_list"],
+    )

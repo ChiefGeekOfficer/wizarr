@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from app.extensions import db
@@ -24,7 +23,8 @@ class WizardStepDTO:
     markdown: str
     requires: list[str] | None
     require_interaction: bool = False
-    category: str = "post_invite"  # NEW: Category field for pre/post-invite distinction
+    category: str = "post_invite"
+    visibility: str = "onboarding"
 
     @classmethod
     def from_model(cls, step: WizardStep) -> WizardStepDTO:
@@ -35,6 +35,7 @@ class WizardStepDTO:
             title=step.title,
             markdown=step.markdown,
             requires=step.requires or [],
+            visibility=step.visibility or "onboarding",
             require_interaction=bool(getattr(step, "require_interaction", False)),
             category=getattr(step, "category", "post_invite"),  # NEW: Include category
         )
@@ -48,6 +49,7 @@ class WizardStepDTO:
             "markdown": self.markdown,
             "requires": self.requires or [],
             "require_interaction": bool(self.require_interaction),
+            "visibility": self.visibility,
             "category": self.category,  # NEW: Include category in export
         }
 
@@ -311,6 +313,9 @@ class WizardExportImportService:
         ):
             errors.append(f"Step {index}: 'require_interaction' must be a boolean")
 
+        if step.get("visibility", "onboarding") not in ("onboarding", "both", "portal"):
+            errors.append(f"Step {index}: invalid visibility")
+
         # NEW: Validate category field (optional, defaults to 'post_invite')
         if "category" in step and step["category"] is not None:
             if not isinstance(step["category"], str):
@@ -390,38 +395,41 @@ class WizardExportImportService:
                 # Sort by position to maintain order
                 server_steps.sort(key=lambda x: x["position"])
 
+                # Snapshot before adding any rows. Pre- and post-invite positions
+                # overlap, and an imported row must not replace another in this file.
+                existing = {}
+                next_positions = {"pre_invite": 0, "post_invite": 0}
                 if not replace_existing:
-                    # For additive import, we need to handle position conflicts
-                    existing_max_position = (
-                        self.session.query(db.func.max(WizardStep.position))
-                        .filter(WizardStep.server_type == server_type)
-                        .scalar()
-                    )
-                    next_position = (existing_max_position or -1) + 1
-                else:
-                    next_position = 0
+                    for row in self.session.query(WizardStep).filter_by(
+                        server_type=server_type
+                    ):
+                        existing[row.category, row.position] = row
+                        next_positions[row.category] = max(
+                            next_positions[row.category], row.position + 1
+                        )
 
-                # Import steps for this server type
                 for step_data in server_steps:
                     try:
                         if not replace_existing:
-                            # Check if step already exists at this position
-                            existing_step = (
-                                self.session.query(WizardStep)
-                                .filter(
-                                    and_(
-                                        WizardStep.server_type == server_type,
-                                        WizardStep.position == step_data["position"],
+                            phase = step_data.get("category", "post_invite")
+                            index = step_data["position"]
+                            existing_step = existing.get((phase, index))
+                            if not existing_step and "category" not in step_data:
+                                # Legacy files had no phase and could update pre-invite rows.
+                                existing_step = existing.get(("pre_invite", index))
+                                if existing_step:
+                                    next_positions[phase] = max(
+                                        next_positions[phase], index + 1
                                     )
-                                )
-                                .first()
-                            )
 
                             if existing_step:
                                 # Update existing step
                                 existing_step.title = step_data.get("title")
                                 existing_step.markdown = step_data["markdown"]
                                 existing_step.requires = step_data.get("requires")
+                                existing_step.visibility = step_data.get(
+                                    "visibility", "onboarding"
+                                )
                                 if "require_interaction" in step_data:
                                     existing_step.require_interaction = bool(
                                         step_data.get("require_interaction") or False
@@ -434,8 +442,8 @@ class WizardExportImportService:
                                 continue
 
                             # Use next available position to avoid conflicts
-                            position = next_position
-                            next_position += 1
+                            position = next_positions[phase]
+                            next_positions[phase] += 1
                         else:
                             position = step_data["position"]
 
@@ -446,6 +454,7 @@ class WizardExportImportService:
                             title=step_data.get("title"),
                             markdown=step_data["markdown"],
                             requires=step_data.get("requires"),
+                            visibility=step_data.get("visibility", "onboarding"),
                             require_interaction=bool(
                                 step_data.get("require_interaction") or False
                             ),
@@ -540,7 +549,9 @@ class WizardExportImportService:
                 .filter(WizardStep.server_type == "custom")
                 .scalar()
             )
-            next_position = (existing_max_position or -1) + 1
+            next_position = (
+                existing_max_position if existing_max_position is not None else -1
+            ) + 1
 
             for bundle_position, step_data in enumerate(bundle_data["steps"]):
                 try:
@@ -551,6 +562,7 @@ class WizardExportImportService:
                         title=step_data.get("title"),
                         markdown=step_data["markdown"],
                         requires=step_data.get("requires"),
+                        visibility=step_data.get("visibility", "onboarding"),
                         require_interaction=bool(
                             step_data.get("require_interaction") or False
                         ),

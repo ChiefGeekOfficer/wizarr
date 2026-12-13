@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% import "playback_sync/_ui.html" as ui %}
+{% block title %}{{ _("Activity log") }}{% endblock %}
+{% block main %}
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/playback-sync.css') }}">
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/audit.css') }}">
+    <div class="playback ps-page">
+        <main class="ps-container ps-stack audit">
+            <nav class="ps-heading">
+                <a class="ps-back"
+                   href="{{ url_for('admin.dashboard', _anchor='users' if person else '') }}">{{ ui.icon("back") }} {{ _("Users") if person else _("Dashboard") }}</a>
+                {% if person %}<a class="ps-link"
+   href="{{ url_for("admin.activity_log") }}">{{ _("All activity") }}</a>{% endif %}
+            </nav>
+            <header>
+                <h1 class="ps-title">{{ _("Activity log") }}{% if person %} <span>· {{ person.username }}</span>{% endif %}</h1>
+                <p class="ps-muted">{{ _("Portal sign-ins, account changes, invitations and playback sync.") }}</p>
+            </header>
+            {% for ip, total in alerts %}
+                <div class="ps-notice ps-amber">
+                    {{ ui.icon("warning") }}
+                    <a class="underline"
+                       href="{{ url_for('admin.activity_log',q=ip,category='Portal') }}">{{ _("%(total)s failed or blocked portal attempts from %(ip)s in the last 15 minutes",total=total,ip=ip) }}</a>
+                </div>
+            {% endfor %}
+            <section class="ps-panel ps-stack">
+                <form method="get" class="ps-actions">
+                    {% if person %}<input type="hidden" name="user" value="{{ person.id }}">{% endif %}
+                    <label class="audit-search">
+                        {{ _("Search") }}
+                        <input name="q"
+                               type="search"
+                               maxlength="100"
+                               value="{{ filters.q }}"
+                               placeholder="{{ _("Username, IP, action or reason") }}">
+                    </label>
+                    {% for field, label, choices in [('category',_('Category'),categories),('outcome',_('Result'),outcomes)] %}
+                        <label>
+                            {{ label }}
+                            <select name="{{ field }}">
+                                <option value="">{{ _("All") }}</option>
+                                {% for value in choices %}<option value="{{ value }}"
+        {% if filters[field]==value %}selected{% endif %}>{{ value }}</option>{% endfor %}
+                            </select>
+                        </label>
+                    {% endfor %}
+                    <button type="submit" class="ps-button ps-primary">{{ _("Filter") }}</button>
+                    <a class="ps-button"
+                       href="{{ url_for('admin.activity_log', user=filters.user) }}">{{ _("Clear") }}</a>
+                </form>
+                <div class="ps-heading">
+                    <h2>{{ _("Events") }} · {{ page.total }}</h2>
+                    <small class="ps-muted">{{ _("Newest first") }}</small>
+                </div>
+                <ol>
+                    {% for event in page.items %}
+                        <li>
+                            <div>
+                                <strong>{{ event.action }}</strong>
+                                <span>{{ event.category }} · {{ event.occurred|local_date("%b %d, %Y %H:%M:%S %Z") }}</span>
+                            </div>
+                            <div>
+                                <strong>{{ event.subject or event.actor }}</strong>
+                                {% if event.subject %}<span>{{ event.actor }}</span>{% endif %}
+                            </div>
+                            <div>
+                                {{ event.browser or "—" }}
+                                <span>{{ event.ip or "" }}</span>
+                            </div>
+                            <div>
+                                <b class="ps-pill {{ {'Success':'ps-green','Failed':'ps-red','Blocked':'ps-amber','Queued':'ps-blue'}[event.outcome] }}">{{ event.outcome }}</b>
+                                {% if event.reason %}<span>{{ event.reason }}</span>{% endif %}
+                            </div>
+                        </li>
+                    {% else %}
+                        <li>{{ _("No events found.") }}</li>
+                    {% endfor %}
+                </ol>
+                {% if page.has_prev or page.has_next %}
+                    <nav class="ps-heading">
+                        {% if page.has_prev %}<a class="ps-link"
+   href="{{ url_for('admin.activity_log',page=page.prev_num,**filters) }}">{{ _("Previous") }}</a>{% endif %}
+                        <span>{{ page.page }} / {{ page.pages }}</span>
+                        {% if page.has_next %}<a class="ps-link"
+   href="{{ url_for('admin.activity_log',page=page.next_num,**filters) }}">{{ _("Next") }}</a>{% endif %}
+                    </nav>
+                {% endif %}
+            </section>
+            <details class="ps-panel">
+                <summary>{{ _("Log retention") }} · {{ days }} {{ _("days") }}</summary>
+                <p class="ps-muted">{{ _("Daily cleanup permanently deletes older events for all users. The background scheduler must be running.") }}</p>
+                <form class="ps-actions"
+                      method="post"
+                      action="{{ url_for("admin.activity_log") }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <label>
+                        {{ _("Keep events for") }}
+                        <select name="days">
+                            {% for value in periods %}<option value="{{ value }}"
+        {% if value==days %}selected{% endif %}>{{ value }} {{ _("days") }}</option>{% endfor %}
+                        </select>
+                    </label>
+                    <button type="submit" class="ps-button">{{ _("Save retention") }}</button>
+                </form>
+            </details>
+        </main>
+    </div>
+{% endblock %}

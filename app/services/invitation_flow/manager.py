@@ -279,7 +279,9 @@ class InvitationFlowManager:
                 .all()
             )
             has_pre_phase = any(
-                assoc.step and assoc.step.category == "pre_invite"
+                assoc.step
+                and assoc.step.visibility != "portal"
+                and assoc.step.category == "pre_invite"
                 for assoc in bundle_steps
             )
             if has_pre_phase:

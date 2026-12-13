@@ -10,6 +10,7 @@
       {{ form.server_type(class="w-full border rounded p-2 dark:bg-gray-700 dark:border-gray-600") }}
     </div>
     <div>
+      {% include "settings/wizard/_visibility.html" %}
       {{ form.title.label(class="block mb-1 text-sm font-medium text-gray-700 dark:text-gray-300") }}
       {{ form.title(class="w-full border rounded p-2 dark:bg-gray-700 dark:border-gray-600") }}
     </div>

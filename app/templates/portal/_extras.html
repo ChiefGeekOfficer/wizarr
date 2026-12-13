@@ -2,7 +2,7 @@
   {% if fresh_login %}
     <section class="portal-card space-y-3">
       <h2 class="portal-heading">{{ _("Change sign-in email") }}</h2>
-      <p class="portal-muted">{{ _("Update the sign-in address for the accounts shown here. Your Emby Connect login stays the same.") }}</p>
+      <p class="portal-muted">{{ _("Update the portal sign-in address for the accounts shown here. Your Plex and Emby Connect logins stay the same.") }}</p>
       <form method="post"
             action="{{ url_for('portal.change_email') }}"
             class="space-y-3">

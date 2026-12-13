@@ -13,6 +13,7 @@ from app.extensions import db
 from app.models import User
 from app.native_models import NativeMigrationJob
 from app.playback_models import PlaybackGroup
+from app.services import audit
 from app.services import portal_auth as auth
 from app.services.identity_linking import (
     EXPLICIT_LINK_SOURCES,
@@ -277,6 +278,12 @@ def manage_accounts():
                 if error:
                     db.session.rollback()
                 else:
+                    audit.record(
+                        "Administration",
+                        "Accounts separated" if detached else "Accounts merged",
+                        accounts,
+                        staged=True,
+                    )
                     db.session.commit()
                     return redirect(
                         url_for(
@@ -295,10 +302,14 @@ def manage_accounts():
         "admin/account_merge.html",
         accounts=accounts,
         main=main,
+        portal_auth=auth,
         detached=detached,
         states=states,
         eligible=eligible,
         review=signer.dumps(snapshot),
         error=error,
-        different=len({_address(u.email) for u in accounts if u.id in eligible}) > 1,
+        different=len(
+            {_address(auth.portal_email(u)) for u in accounts if u.id in eligible}
+        )
+        > 1,
     ), status

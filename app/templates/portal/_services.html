@@ -1,0 +1,57 @@
+<section id="services" aria-label="{{ _('Media accounts') }}">
+  <h2 class="hub-section">{{ _("My services") }}</h2>
+  <div class="hub-grid">
+    {% for account in accounts %}
+      {% set service = services[account.id] %}
+      {% set platform = account.server.server_type %}
+      <article class="portal-card hub-service">
+        <div class="hub-heading">
+          {{ icons.logo(platform) }}
+          <div>
+            <h3 class="portal-heading">{{ account.server.name }}</h3>
+            <p class="portal-muted">{% if platform not in account.server.name|lower %}{{ platform|capitalize }} · {% endif %}<bdi>{{ account.username }}</bdi></p>
+          </div>
+          <span class="hub-active">{{ _("Active") }}</span>
+        </div>
+        <div class="hub-actions">
+          {% if service.url %}
+            <a class="portal-button" href="{{ service.url }}" target="_blank" rel="noopener noreferrer">{{ _("Open %(platform)s",platform=platform|capitalize) }} {{ icons.external() }}</a>
+          {% endif %}
+          <a class="portal-button-secondary" href="{{ url_for('portal.guide',account_id=account.id) }}">{{ _("Setup guide") }}</a>
+        </div>
+        {% if platform == 'plex' %}
+          <div class="hub-plex">{{ icons.plex_account() }}</div>
+        {% elif service.url %}
+          {{ icons.address(service.url) }}
+        {% endif %}
+        <div>
+          <p class="hub-label">{{ _("Last known libraries") }}</p>
+          <div class="hub-libraries">
+            {% for library in account.get_accessible_libraries() or [] %}
+              <span>{{ library }}</span>
+            {% else %}
+              <small class="portal-muted">{{ _("Check in the media app") }}</small>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="hub-expiry">
+          <span class="portal-muted">{{ _("Expires") }}</span>
+          <strong>{{ account.expires|human_date if account.expires else _("Never") }}</strong>
+        </div>
+      </article>
+    {% endfor %}
+  </div>
+  {% if request_sites %}
+    <section class="hub-requests portal-card">
+      <div>
+        <h3 class="portal-heading">{{ _("Media requests") }}</h3>
+        <p class="portal-muted">{{ _("Request a movie or show and check on previous requests. You may need to sign in separately.") }}</p>
+      </div>
+      <div class="hub-links">
+        {% for link in request_sites %}
+          <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">{{ link.name }} {{ icons.external() }}</a>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+</section>

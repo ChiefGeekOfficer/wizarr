@@ -382,6 +382,11 @@ def delete_user(
     # Delete from companion apps
     _delete_from_companion_apps(user)
 
+    from app.services import audit
+
+    audit.record(
+        "Administration", "Local user removed", reference=user.username, staged=True
+    )
     # Delete the user - SQLite handles all foreign key cascades automatically
     db.session.delete(user)
     if commit:

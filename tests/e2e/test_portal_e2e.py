@@ -174,7 +174,7 @@ def test_admin_portal_controls(invite_admin, session):  # noqa: F811
 def test_cross_device_code(page, browser, guarded_url, portal_inbox, width):  # noqa: F811
     page.set_viewport_size({"width": width, "height": 960})
     page.goto(f"{guarded_url}/")
-    expect(page.get_by_text("My Terawhat", exact=True)).to_be_visible()
+    expect(page.get_by_text("My Terawhat Hub", exact=True)).to_be_visible()
     page.get_by_label("Email address").fill("jane@example.org")
     page.get_by_role("button", name="Send sign-in code").click()
     expect(page.get_by_label("6-digit code")).to_be_visible()

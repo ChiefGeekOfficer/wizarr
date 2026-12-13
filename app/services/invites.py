@@ -16,6 +16,7 @@ from app.models import (
     invitation_servers,
     invitation_users,
 )
+from app.services import audit
 from app.services.plex_restrictions import PlexRestrictions
 
 MIN_CODESIZE = 6  # Minimum allowed invite code length
@@ -289,6 +290,14 @@ def create_invite(
                 source_user_id=source_user_id,
             )
         )
+    source = db.session.get(User, source_user_id) if source_user_id else None
+    audit.record(
+        "Invitations",
+        "Invitation created",
+        [source] if source else [],
+        reference=f"Invite #{invite.id}",
+        staged=True,
+    )
     db.session.commit()
     return invite
 
@@ -428,6 +437,14 @@ def mark_server_used(
         inv.used = True
         inv.used_at = datetime.datetime.now(datetime.UTC)
 
+    audit.record(
+        "Invitations",
+        "Invitation accepted",
+        [user] if user else [],
+        reference=f"Invite #{inv.id}",
+        actor="Member",
+        staged=True,
+    )
     db.session.commit()
 
 

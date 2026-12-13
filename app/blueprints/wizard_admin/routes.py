@@ -266,6 +266,7 @@ def create_step():
         step = WizardStep(
             server_type=stype,
             category=category,
+            visibility="onboarding" if simple else form.visibility.data,
             position=next_pos,
             title=(getattr(form, "title", None) and form.title.data) or None,
             markdown=cleaned_md,
@@ -409,6 +410,8 @@ def edit_step(step_id: int):
         step.title = (getattr(form, "title", None) and form.title.data) or None
         cleaned_md = _strip_localization(form.markdown.data or "")
         step.markdown = cleaned_md
+        if not simple:
+            step.visibility = form.visibility.data
 
         # Update interaction requirement if present on this form
         if getattr(form, "require_interaction", None) is not None:

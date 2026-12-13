@@ -1,8 +1,6 @@
 from pathlib import Path
-from uuid import uuid4
 
 import frontmatter
-import markdown
 from flask import (
     Blueprint,
     abort,
@@ -246,9 +244,8 @@ def _steps(server: str, _cfg: dict, category: str = "post_invite"):
                 """Make _RowAdapter iterable for compatibility."""
                 return iter([self])
 
-        steps = [_RowAdapter(r) for r in db_rows]
-        if steps:
-            return steps
+        # An explicitly portal-only set must not trigger the legacy file fallback.
+        return [_RowAdapter(r) for r in db_rows if r.visibility != "portal"]
 
     # ─── 2) Fallback to bundled markdown files ─────────────────────────────
     # Legacy markdown files are always treated as post_invite only
@@ -291,43 +288,10 @@ def _render(post, ctx: dict, server_type: str | None = None) -> str:
     Handles rendering errors gracefully by logging and returning error message.
     Requirement 13.6: Graceful degradation for missing/broken steps.
     """
-    from app.services.wizard_templates import render_wizard_template, wizard_context
-    from app.services.wizard_widgets import (
-        WIDGET_PATTERN,
-        process_card_delimiters,
-        process_widget_placeholders,
-    )
+    from app.services.wizard_widgets import render_step_markdown
 
     try:
-        render_ctx = wizard_context(ctx)
-        if server_type is not None:
-            render_ctx["server_type"] = server_type
-
-        # Keep widget calls out of Jinja. Insert their output after rendering.
-        widget_calls = {}
-        token_prefix = uuid4().hex
-
-        def save_widget(match):
-            token = f"WIZARR{token_prefix}WIDGET{len(widget_calls)}END"
-            widget_calls[token] = match.group(0)
-            return token
-
-        source = WIDGET_PATTERN.sub(save_widget, post.content)
-        rendered_content = render_wizard_template(source, render_ctx)
-        for token, widget_source in widget_calls.items():
-            widget_html = (
-                process_widget_placeholders(
-                    widget_source, server_type, context=render_ctx
-                )
-                if server_type and token in rendered_content
-                else ""
-            )
-            rendered_content = rendered_content.replace(token, widget_html)
-
-        return markdown.markdown(
-            process_card_delimiters(rendered_content),
-            extensions=["fenced_code", "tables", "attr_list"],
-        )
+        return render_step_markdown(post.content, ctx, server_type)
     except Exception as e:
         current_app.logger.error(
             f"Error rendering wizard step for {server_type}: {e}", exc_info=True
@@ -784,6 +748,7 @@ def post_wizard(idx: int = 0):
     try:
         db_steps = (
             WizardStep.query.filter_by(server_type=server_type, category="post_invite")
+            .filter(WizardStep.visibility != "portal")
             .order_by(WizardStep.position)
             .all()
         )
@@ -1194,13 +1159,17 @@ def bundle_view(idx: int):
         steps_raw = [
             assoc.step
             for assoc in ordered
-            if assoc.step and assoc.step.category == "pre_invite"
+            if assoc.step
+            and assoc.step.visibility != "portal"
+            and assoc.step.category == "pre_invite"
         ]
     else:
         steps_raw = [
             assoc.step
             for assoc in ordered
-            if assoc.step and assoc.step.category == "post_invite"
+            if assoc.step
+            and assoc.step.visibility != "portal"
+            and assoc.step.category == "post_invite"
         ]
 
     if not steps_raw:
@@ -1365,12 +1334,16 @@ def bundle_preview(bundle_id: int, idx: int):
     pre_steps = [
         assoc.step
         for assoc in ordered
-        if assoc.step and assoc.step.category == "pre_invite"
+        if assoc.step
+        and assoc.step.visibility != "portal"
+        and assoc.step.category == "pre_invite"
     ]
     post_steps = [
         assoc.step
         for assoc in ordered
-        if assoc.step and assoc.step.category == "post_invite"
+        if assoc.step
+        and assoc.step.visibility != "portal"
+        and assoc.step.category == "post_invite"
     ]
 
     # Combine: pre_invite first, then post_invite

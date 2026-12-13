@@ -20,6 +20,7 @@ from app.blueprints.auth.sessions import is_current_admin, keep_signed_in
 from app.extensions import db, limiter
 from app.forms.admin import AdminCreateForm, AdminUpdateForm
 from app.models import AdminAccount, WebAuthnCredential
+from app.services import audit
 
 admin_accounts_bp = Blueprint("admin_accounts", __name__, url_prefix="/settings/admins")
 
@@ -51,6 +52,12 @@ def create_admin():
             if form.password.data:
                 acc.set_password(form.password.data)
             db.session.add(acc)
+            audit.record(
+                "Administration",
+                "Administrator created",
+                reference=acc.username,
+                staged=True,
+            )
             db.session.commit()
             flash(_("Admin created"), "success")
             return redirect(url_for("admin_accounts.list_admins"))
@@ -78,6 +85,12 @@ def edit_admin(admin_id):
             acc.username = form.username.data
             if form.password.data:
                 acc.set_password(form.password.data)
+            audit.record(
+                "Administration",
+                "Administrator edited",
+                reference=acc.username,
+                staged=True,
+            )
             db.session.commit()
             # A new password ends the other sessions of the account.
             if form.password.data and is_current_admin(acc):
@@ -132,6 +145,12 @@ def delete_admin():
                 db.session.rollback()
                 error = _("You cannot delete the last admin account.")
             else:
+                audit.record(
+                    "Administration",
+                    "Administrator removed",
+                    reference=account.username,
+                    staged=True,
+                )
                 db.session.commit()
                 if deleting_self:
                     logout_user()
@@ -215,6 +234,12 @@ def change_password():
 
     try:
         current_user.set_password(new_password)
+        audit.record(
+            "Administration",
+            "Admin password changed",
+            reference=current_user.username,
+            staged=True,
+        )
         db.session.commit()
         # The new password ends the other sessions of the account.
         keep_signed_in()
@@ -238,6 +263,12 @@ def reset_passkeys(admin_id):
         # Delete all passkeys for this admin and end their other sessions
         WebAuthnCredential.query.filter_by(admin_account_id=admin_id).delete()
         admin.rotate_session_token()
+        audit.record(
+            "Administration",
+            "Admin passkeys reset",
+            reference=admin.username,
+            staged=True,
+        )
         db.session.commit()
         if is_current_admin(admin):
             keep_signed_in()

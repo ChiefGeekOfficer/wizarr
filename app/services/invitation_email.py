@@ -405,6 +405,15 @@ def send_invitation(invitation, key):
     Invitation.query.filter_by(id=invitation.id, email_request_key=key).update(
         values, synchronize_session=False
     )
+    from app.services import audit
+
+    audit.record(
+        "Invitations",
+        "Invitation email",
+        outcome="Success" if state == "sent" else "Failed",
+        reference=f"Invite #{invitation.id}",
+        staged=True,
+    )
     db.session.commit()
     db.session.refresh(invitation)
     return error

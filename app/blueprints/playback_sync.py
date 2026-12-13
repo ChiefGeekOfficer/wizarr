@@ -24,6 +24,7 @@ from app.extensions import db, limiter, scheduler_disabled_by_env
 from app.models import Identity, MediaServer, User
 from app.native_models import utcnow
 from app.playback_models import PlaybackChange, PlaybackGroup
+from app.services import audit
 from app.services import playback_sync as service
 from app.services.identity_linking import EXPLICIT_LINK_SOURCES, canonical_remote_id
 from app.services.media.service import sync_users
@@ -318,6 +319,7 @@ def detail(group_id):
     group = db.get_or_404(PlaybackGroup, group_id)
     if request.method == "GET":
         return _render(group, partial=bool(request.headers.get("HX-Request")))
+    accounts = User.query.filter(User.id.in_(group.user_ids)).all()
     action = request.form.get("action")
     revision = request.form.get("revision")
     try:
@@ -351,10 +353,16 @@ def detail(group_id):
             service.rollback(group, change_id)
         elif action == "remove":
             service.remove_group(group)
+            audit.record(
+                "Playback", "Sync removed", accounts, reference=f"Sync #{group_id}"
+            )
             return redirect(url_for(".index"), code=303)
         else:
             abort(400)
     except ValueError as exc:
         db.session.rollback()
         return _render(group, error=str(exc))
+    audit.record(
+        "Playback", f"Sync · {action}", accounts, reference=f"Sync #{group_id}"
+    )
     return redirect(url_for(".detail", group_id=group.id), code=303)

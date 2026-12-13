@@ -33,6 +33,8 @@ def test_all_maintenance_jobs_are_registered(app, session):
 
     assert set(jobs) == {
         "check_expiring",
+        "audit_retention",
+        "announcement_delivery",
         "fetch_manifest",
         "sync_ldap_users",
         "sqlite_optimize",
