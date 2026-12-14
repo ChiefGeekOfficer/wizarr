@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.blueprints.admin import announcements, audit_log
+from app.blueprints.admin import inbox as admin_inbox
 from app.extensions import db, limiter
 from app.jinja_filters import local_to_utc
 from app.models import (
@@ -71,6 +72,26 @@ EXPIRED_USERS_PAGE_SIZE = 25
 
 # Invite codes that mean "no invitation".
 _PLACEHOLDER_CODES = ("None", "empty")
+
+
+@admin_bp.get("/admin/inbox")
+@login_required
+def inbox():
+    return admin_inbox.index()
+
+
+@admin_bp.route("/admin/inbox/<int:request_id>", methods=["GET", "POST"])
+@login_required
+@limiter.limit("30 per minute", methods=["POST"])
+def inbox_detail(request_id):
+    return admin_inbox.detail(request_id)
+
+
+@admin_bp.route("/admin/enrollment", methods=["GET", "POST"])
+@login_required
+@limiter.limit("15 per minute", methods=["POST"])
+def enrollment_settings():
+    return admin_inbox.settings()
 
 
 @admin_bp.route("/admin/announcements", methods=["GET", "POST"])
@@ -135,6 +156,7 @@ def dashboard():
 
     return render_template(
         "admin.html",
+        inbox_count=admin_inbox.pending_count(),
         update_available=update_available,
         sponsors=sponsors,
         hide_support_banner=hide_support_banner,

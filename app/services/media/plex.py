@@ -1791,7 +1791,10 @@ def handle_oauth_token(app, token: str, code: str) -> list[int]:
         account = MyPlexAccount(token=token)
         email = account.email
 
+        from app.services import enrollment
+
         inv = Invitation.query.filter_by(code=code).first()
+        context = enrollment.authorize(inv, email or "")
         servers: list[MediaServer] = []
 
         if inv and inv.servers:
@@ -1836,8 +1839,12 @@ def handle_oauth_token(app, token: str, code: str) -> list[int]:
                 .filter((User.remote_user_id == remote_id) | (User.email == email))
                 .all()
             )
-            if len(candidates) > 1 or (
-                candidates and candidates[0].remote_user_id not in (None, remote_id)
+            if (
+                (context and candidates)
+                or len(candidates) > 1
+                or (
+                    candidates and candidates[0].remote_user_id not in (None, remote_id)
+                )
             ):
                 raise IdentityLinkConflict(
                     "The Plex account needs administrator review."
@@ -1877,7 +1884,11 @@ def handle_oauth_token(app, token: str, code: str) -> list[int]:
                 "plex",
                 server_remote_id=client.server.machineIdentifier,
             )
-            db.session.commit()
+            if context:
+                # _invite_user commits only after the share succeeds.
+                enrollment.activate(context, new_user)
+            else:
+                db.session.commit()
             created_user_ids.append(new_user.id)
 
             _invite_user(email, code, new_user.id, server)
@@ -1968,7 +1979,9 @@ def _invite_user(email: str, code: str, _user_id: int, server: MediaServer) -> N
             email, libs, allow_sync, allow_tv, allow_camera_upload, restrictions
         )
     except PlexInvitationError as e:
-        if "already sharing" in e.message.lower():
+        from app.services import enrollment
+
+        if "already sharing" in e.message.lower() and not enrollment.for_invite(inv):
             # User already has a share — update libraries and permissions instead
             structlog.get_logger().info(
                 "User already has share, updating libraries and permissions",

@@ -2,6 +2,23 @@
 {% block title %}
   {{ _("Admin") }}
 {% endblock title %}
+{% macro inbox_link() %}
+  <a href="{{ url_for('admin.inbox') }}"
+     title="{{ _('Needs attention') }}"
+     class="inline-flex items-center gap-1 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:text-primary">
+    <svg class="w-5 h-5"
+         fill="none"
+         stroke="currentColor"
+         viewBox="0 0 24 24"
+         aria-hidden="true">
+      <path d="M3 13l4-9h10l4 9v7H3zM3 13h5l2 3h4l2-3h5" stroke-width="2" stroke-linejoin="round" />
+    </svg>
+    <span class="hidden lg:inline">{{ _("Inbox") }}</span>
+    <span class="sr-only">{{ _("Needs attention") }}</span>
+    <span class="rounded-full px-2 py-1 text-xs
+                 {% if inbox_count %}bg-primary text-white{% else %}bg-gray-100 dark:bg-gray-700{% endif %}">{{ inbox_count }}</span>
+  </a>
+{% endmacro %}
 {% block main %}
   <div class="admin-shell flex flex-col overflow-hidden">
     {% if update_available %}
@@ -63,6 +80,7 @@
             <div class="hidden md:block w-px h-6 bg-gray-300 dark:bg-gray-600"></div>
             <!-- User Controls -->
             <div class="flex flex-col md:flex-row md:items-center gap-3 md:gap-4 pt-4 md:pt-0 border-t md:border-0 border-gray-200 dark:border-gray-700">
+              {{ inbox_link() }}
               <!-- User Profile -->
               <div class="relative" x-data="{ open: false }">
                 <button aria-label="{{ _('Account menu') }}"
@@ -161,6 +179,7 @@
           <span class="self-center text-xl font-semibold whitespace-nowrap dark:text-white">Wizarr</span>
         </a>
         <div class="flex items-center gap-2">
+          {{ inbox_link() }}
           <!-- User Profile for mobile -->
           <button aria-label="{{ _('Profile') }}"
                   hx-get="/profile"

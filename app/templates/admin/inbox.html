@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% import "playback_sync/_ui.html" as ui %}
+{% block title %}{{ _("Inbox") }}{% endblock %}
+{% macro stamp(value) %}{{ value|local_date("%b %d, %Y %H:%M %Z") }}{% endmacro %}
+{% macro summary(row) %}
+  <div class="ps-media">
+    {{ ui.logo(row.server.server_type if row.server else '') }}
+    <div>
+      <h2>{{ row.username }} → {{ row.server_name }}</h2>
+      <p class="ps-muted">{{ row.email }} · {{ stamp(row.created_at) }}</p>
+    </div>
+  </div>
+{% endmacro %}
+{% macro labels(row) %}
+  {% set states = {"pending":_("Pending"),"approved":_("Approved"),"declined":_("Declined"),"self":_("Self-service")} %}
+  <span class="ps-pill {{ 'ps-amber' if row.state == 'pending' else 'ps-neutral' }}">{{ states[row.state] }}</span>
+  {% if row.state in ("approved","self") %}
+    {% set stage = status(row) %}
+    <span class="ps-pill {{ 'ps-green' if stage in ('accepted','ready') else 'ps-neutral' }}">{{ {"accepted":_("Joined"), "ready":_("Ready for setup"), "revoked":_("Revoked"), "expired":_("Expired"), "setup":_("Setup in progress")}[stage] }}</span>
+  {% endif %}
+{% endmacro %}
+{% block main %}
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/playback-sync.css') }}">
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/enrollment.css') }}">
+  <div class="playback ps-page enrollment">
+    <main class="ps-container ps-stack">
+      <nav class="ps-heading">
+        <a class="ps-back"
+           href="{{ url_for('admin.inbox' if item else 'admin.dashboard') }}">{{ ui.icon("back") }} {{ _("Inbox") if item else _("Dashboard") }}</a>
+        <a class="ps-link" href="{{ url_for('admin.enrollment_settings') }}">{{ _("Enrollment settings") }}</a>
+      </nav>
+      {% if item %}
+        <h1 class="ps-title">{{ _("Review request") if item.state == "pending" else _("Enrollment details") }}</h1>
+        {% if error %}<p class="ps-notice ps-red" role="alert">{{ ui.icon("warning") }} {{ error }}</p>{% endif %}
+        <section class="ps-panel ps-stack">
+          <div class="ps-heading">
+            {{ summary(item) }}
+            <div class="ps-actions">{{ labels(item) }}</div>
+          </div>
+          {% if item.decided_at %}
+            <p class="ps-muted">{{ _("Decision") }} · {{ stamp(item.decided_at) }}</p>
+          {% endif %}
+          {% if item.state == "pending" %}
+            {% if can_approve %}
+              <div>
+                <h3>{{ _("Access on approval") }}</h3>
+                <p>{{ libraries|join(" · ") }}</p>
+                <p class="ps-muted">
+                  {{ _("%(days)s days",days=policy.duration) if policy.duration else _("No expiration") }}
+                  {% if policy.allow_downloads %}· {{ _("Downloads") }}{% endif %}
+                  {% if policy.allow_live_tv %}· {{ _("Live TV") }}{% endif %}
+                </p>
+              </div>
+              <p class="ps-notice ps-blue">{{ _("The member will have seven days to finish setup in the Hub.") }}</p>
+            {% else %}
+              <p class="ps-notice ps-amber">{{ _("The member, service or enrollment policy has changed. Decline this request so the member can start again under the current policy.") }}</p>
+            {% endif %}
+            <form class="ps-actions" method="post">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="revision" value="{{ revision }}">
+              {% if can_approve %}
+                <button type="submit"
+                        class="ps-button ps-primary"
+                        name="action"
+                        value="approve">{{ ui.icon("check") }} {{ _("Approve request") }}</button>
+              {% endif %}
+              <button type="submit"
+                      class="ps-button ps-danger"
+                      name="action"
+                      value="decline">{{ _("Decline request") }}</button>
+            </form>
+          {% endif %}
+        </section>
+        <section class="ps-panel ps-stack">
+          <h2>{{ _("Email delivery") }}</h2>
+          {% set events = {"requested":_("Admin alert"),"approved":_("Approval"),"declined":_("Decline"),"self":_("Setup")} %}
+          {% set statuses = {"sent":_("Sent"),"failed":_("Failed"),"sending":_("Sending"),"unknown":_("Unconfirmed"),"queued":_("Queued"),"skipped":_("Skipped")} %}
+          {% for attempt in attempts %}
+            <div class="ps-heading delivery-entry">
+              <div>
+                <strong>{{ events[attempt.event] }} · {{ attempt.recipient or _("No recipient") }}</strong>
+                <p class="ps-muted">{{ statuses[attempt.status] }} · {{ stamp(attempt.created_at) }}</p>
+                {% if attempt.error %}<p>{{ attempt.error }}</p>{% endif %}
+              </div>
+              {% if attempt.retryable %}
+                <form method="post">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="attempt_id" value="{{ attempt.id }}">
+                  <button type="submit" class="ps-button" name="action" value="retry">{{ _("Retry email") }}</button>
+                </form>
+              {% endif %}
+            </div>
+          {% else %}
+            <p class="ps-muted">{{ _("No emails recorded.") }}</p>
+          {% endfor %}
+        </section>
+      {% else %}
+        <header>
+          <h1 class="ps-title">{{ _("Inbox") }}</h1>
+          <p class="ps-muted">{{ _("Review requests for additional services and follow email delivery.") }}</p>
+        </header>
+        {% if not configured %}
+          <div class="ps-notice ps-amber">
+            {{ ui.icon("warning") }}
+            <div>
+              {{ _("Admin email alerts are off. Requests will still appear here.") }}
+              <a class="ps-link" href="{{ url_for('admin.enrollment_settings') }}">{{ _("Set up alerts") }}</a>
+            </div>
+          </div>
+        {% endif %}
+        <nav class="ps-actions">
+          {% for key, label in [('pending',_('Needs attention') ~ ' · ' ~ pending), ('delivery',_('Email issues') ~ ' · ' ~ delivery), ('history',_('History'))] %}
+            <a class="ps-button
+                      {% if key == view %}ps-primary{% endif %}"
+               {% if key == view %}aria-current="page"{% endif %}
+               href="{{ url_for('admin.inbox',view=key) }}">{{ label }}</a>
+          {% endfor %}
+        </nav>
+        {% for row in page.items %}
+          <article class="ps-panel ps-heading">
+            {{ summary(row) }}
+            <div class="ps-actions">
+              {{ labels(row) }}
+              <a class="ps-button"
+                 href="{{ url_for('admin.inbox_detail', request_id=row.id) }}">{{ _("Review") if row.state == "pending" else _("Details") }}</a>
+            </div>
+          </article>
+        {% else %}
+          <p class="ps-panel">{{ {"pending":_("No requests waiting for approval."),"delivery":_("No email issues need attention."),"history":_("Completed decisions and self-service enrollments will appear here.")}[view] }}</p>
+        {% endfor %}
+        {% if page.has_prev or page.has_next %}
+          <nav class="ps-heading">
+            {% if page.has_prev %}<a class="ps-link"
+   href="?view={{ view }}&amp;page={{ page.prev_num }}">{{ _("Previous") }}</a>{% endif %}
+            <span>{{ page.page }} / {{ page.pages }}</span>
+            {% if page.has_next %}<a class="ps-link"
+   href="?view={{ view }}&amp;page={{ page.next_num }}">{{ _("Next") }}</a>{% endif %}
+          </nav>
+        {% endif %}
+      {% endif %}
+    </main>
+  </div>
+{% endblock %}

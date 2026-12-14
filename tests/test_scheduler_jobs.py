@@ -35,6 +35,7 @@ def test_all_maintenance_jobs_are_registered(app, session):
         "check_expiring",
         "audit_retention",
         "announcement_delivery",
+        "enrollment_delivery",
         "fetch_manifest",
         "sync_ldap_users",
         "sqlite_optimize",

@@ -646,7 +646,10 @@ class JellyfinClient(RestApiMixin):
         allow_downloads = bool(getattr(inv, "allow_downloads", False))
         allow_live_tv = bool(getattr(inv, "allow_live_tv", False))
 
-        if server_id:
+        from app.services import enrollment
+
+        enrolled = enrollment.for_invite(inv)
+        if server_id and not enrolled:
             from app.models import MediaServer
 
             current_server = db.session.get(MediaServer, server_id)
@@ -663,6 +666,8 @@ class JellyfinClient(RestApiMixin):
         current_policy = self.get(f"/Users/{user_id}").json().get("Policy", {})
         current_policy["EnableContentDownloading"] = allow_downloads
         current_policy["EnableLiveTvAccess"] = allow_live_tv
+        if enrolled and enrolled.server.server_type == "emby":
+            current_policy["AllowCameraUpload"] = False
         current_policy.update(self.invitation_login_policy(inv))
 
         # Apply Jellyfin max active sessions setting
@@ -701,9 +706,18 @@ class JellyfinClient(RestApiMixin):
         if existing:
             return False, "User or e-mail already exists."
 
+        from app.services import enrollment
+
+        inv = Invitation.query.filter_by(code=code).first()
+        if not inv:
+            return False, "Invalid invitation."
+        try:
+            context = enrollment.authorize(inv, email, server_id)
+        except enrollment.EnrollmentError as exc:
+            return False, str(exc)
+        user_id = None
         try:
             user_id = self.create_user(username, password)
-            inv = Invitation.query.filter_by(code=code).first()
 
             self.configure_invited_user(user_id, inv)
 
@@ -717,7 +731,7 @@ class JellyfinClient(RestApiMixin):
 
             from app.services.identity_linking import canonical_remote_id
 
-            self._create_user_with_identity_linking(
+            user = self._create_user_with_identity_linking(
                 {
                     "username": username,
                     "email": email,
@@ -728,7 +742,9 @@ class JellyfinClient(RestApiMixin):
                     "server_id": server_id,
                 }
             )
+            enrollment.activate(context, user)
             db.session.commit()
+            context = None
 
             from app.services.ombi_client import schedule_media_user_on_connections
 
@@ -739,6 +755,13 @@ class JellyfinClient(RestApiMixin):
         except Exception:
             logging.error("Jellyfin join error", exc_info=True)
             db.session.rollback()
+            # Never leave a new enrollment with the server's unrestricted
+            # default policy if applying the selected libraries failed.
+            if context and user_id:
+                try:
+                    self.delete_user(user_id)
+                except Exception:
+                    logging.error("Failed to remove unconfigured enrollment account")
             return False, "An unexpected error occurred."
 
     def _get_artwork_urls(

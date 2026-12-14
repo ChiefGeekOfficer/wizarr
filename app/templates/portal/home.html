@@ -9,6 +9,7 @@
     </div>
     <nav class="hub-nav" aria-label="{{ _('Account sections') }}">
       <a href="#services">{{ _("Services") }}</a>
+      {% if more_services %}<a href="#more-services">{{ _("More services") }}</a>{% endif %}
       {% if discover_enabled %}<a href="{{ url_for('portal.discover') }}">{{ _("Discover & request") }}</a>{% endif %}
       {% if playback %}<a href="#watch-history">{{ _("Watch history") }}</a>{% endif %}
       <a href="#account">{{ _("Account settings") }}</a>
@@ -62,6 +63,9 @@
     </section>
   {% endif %}
   {% include "portal/_services.html" %}
+  {% if more_services %}
+    {% include "portal/_enrollment.html" %}
+  {% endif %}
   {% if playback %}
     {% include "portal/_playback.html" %}
   {% endif %}

@@ -231,6 +231,22 @@
           </li>
           <li class="min-w-0">
             <a class="tab-btn settings-tab"
+               data-section="enrollment"
+               href="{{ url_for('admin.enrollment_settings') }}"
+               hx-get="{{ url_for('admin.enrollment_settings') }}"
+               hx-target="#tab-body">
+              <svg class="w-4 h-4"
+                   fill="none"
+                   stroke="currentColor"
+                   viewBox="0 0 24 24"
+                   aria-hidden="true">
+                <path d="M3 13l4-9h10l4 9v7H3zM3 13h5l2 3h4l2-3h5" stroke-width="2" stroke-linejoin="round" />
+              </svg>
+              {{ _("Enrollment") }}
+            </a>
+          </li>
+          <li class="min-w-0">
+            <a class="tab-btn settings-tab"
                data-section="seerr"
                href="{{ url_for('admin.seerr_settings') }}"
                hx-get="{{ url_for('admin.seerr_settings') }}"

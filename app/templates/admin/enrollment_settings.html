@@ -1,0 +1,144 @@
+{% extends "settings/_panel.html" if request.headers.get("HX-Target") == "tab-body" else "settings/index.html" %}
+{% import "playback_sync/_ui.html" as ui %}
+{% block title %}{{ _("Enrollment") }}{% endblock %}
+{% block settings_content %}
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/playback-sync.css') }}">
+  <link rel="stylesheet"
+        href="{{ url_for('static', filename='css/enrollment.css') }}">
+  <div class="playback enrollment" data-panel="enrollment">
+    <div class="ps-stack">
+      <nav class="ps-heading">
+        <a class="ps-back"
+           data-switch="general"
+           href="{{ url_for('settings.page') }}">{{ ui.icon("back") }} {{ _("Settings") }}</a>
+        <a class="ps-link" href="{{ url_for('admin.inbox') }}">{{ _("Open inbox") }}</a>
+      </nav>
+      <header>
+        <h1 class="ps-title">{{ _("Enrollment") }}</h1>
+        <p class="ps-muted">{{ _("Choose which services members can add in the Hub. Require approval to review each request, or allow self-service for immediate setup.") }}</p>
+      </header>
+      {% if error %}
+        <p class="ps-notice ps-red" role="alert">{{ ui.icon("warning") }} {{ error }}</p>
+      {% elif request.args.get("saved") %}
+        <p class="ps-notice ps-green" role="status">{{ ui.icon("check") }} {{ _("Enrollment settings saved.") }}</p>
+      {% elif request.args.get("tested") %}
+        <p class="ps-notice ps-green"
+           role="status">{{ ui.icon("check") }} {{ _("Test email sent to the saved addresses.") }}</p>
+      {% endif %}
+      {% if configured %}
+        <form id="test-enrollment"
+              method="post"
+              action="{{ url_for('admin.enrollment_settings') }}"
+              hx-post="{{ url_for('admin.enrollment_settings') }}"
+              hx-target="#tab-body">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="revision" value="{{ revision }}">
+          <input type="hidden" name="action" value="test">
+        </form>
+      {% endif %}
+      <form class="ps-stack"
+            method="post"
+            action="{{ url_for('admin.enrollment_settings') }}"
+            hx-post="{{ url_for('admin.enrollment_settings') }}"
+            hx-target="#tab-body"
+            data-settings-form>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ revision }}">
+        <section class="ps-panel ps-stack">
+          <div>
+            <h2>{{ _("Admin notifications") }}</h2>
+            <p class="ps-muted">{{ _("New requests always appear in the inbox. Add admin email addresses separated by commas to receive alerts.") }}</p>
+          </div>
+          <label>
+            {{ _("Admin email") }}
+            <input type="email"
+                   multiple
+                   name="recipients"
+                   value="{{ addresses }}"
+                   placeholder="admin@example.org">
+          </label>
+          <div class="ps-heading">
+            {% if configured %}
+              <button class="ps-button" type="submit" form="test-enrollment">{{ _("Test saved addresses") }}</button>
+            {% else %}
+              <span class="ps-muted">{{ _("Admin alerts need a saved address and configured email delivery.") }}</span>
+            {% endif %}
+            <a class="ps-link"
+               data-switch="email"
+               href="{{ url_for('settings.page', tab='email') }}">{{ _("Email settings") }}</a>
+          </div>
+        </section>
+        <div>
+          <h2>{{ _("Service access") }}</h2>
+          <p class="ps-muted">{{ _("Select the libraries each new account should receive. Members have seven days to finish setup. Access duration starts when they join.") }}</p>
+        </div>
+        {% for server in servers %}
+          {% set config = options[server.id] %}
+          <section class="ps-panel ps-stack">
+            <div class="ps-media">
+              {{ ui.logo(server.server_type) }}
+              <div>
+                <h2>{{ server.name }}</h2>
+                {% if server.name|lower != server.server_type %}<p class="ps-muted">{{ server.server_type|title }}</p>{% endif %}
+              </div>
+            </div>
+            <div class="enrollment-fields">
+              <label>
+                {{ _("Enrollment mode") }}
+                <select name="mode_{{ server.id }}" required>
+                  {% for value, label in [('hidden',_('Hidden')),('request',_('Require approval')),('self',_('Self-service'))] %}
+                    <option value="{{ value }}" {% if value == config.mode %}selected{% endif %}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <label>
+                {{ _("Access duration in days") }}
+                <input name="duration_{{ server.id }}"
+                       type="number"
+                       min="1"
+                       max="3650"
+                       value="{{ config.duration }}"
+                       placeholder="{{ _('Unlimited') }}">
+              </label>
+            </div>
+            <fieldset>
+              <legend>{{ _("Libraries") }}</legend>
+              <div class="ps-actions">
+                {% for library in libraries(server) %}
+                  <label><input type="checkbox"
+       name="libraries_{{ server.id }}"
+       value="{{ library.id }}"
+       {% if library.id in config.libraries %}checked{% endif %}> {{ library.name }}</label>
+                {% else %}
+                  <p class="ps-muted">{{ _("Scan and enable libraries in server settings before offering enrollment.") }}</p>
+                {% endfor %}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>{{ _("Permissions") }}</legend>
+              <div class="ps-actions">
+                <label><input type="checkbox"
+       name="allow_downloads_{{ server.id }}"
+       value="yes"
+       {% if config.allow_downloads %}checked{% endif %}> {{ _("Downloads") }}</label>
+                <label><input type="checkbox"
+       name="allow_live_tv_{{ server.id }}"
+       value="yes"
+       {% if config.allow_live_tv %}checked{% endif %}> {{ _("Live TV") }}</label>
+              </div>
+            </fieldset>
+          </section>
+        {% else %}
+          <p class="ps-notice ps-blue">{{ _("Add a supported media server to configure enrollment.") }}</p>
+        {% endfor %}
+        <div class="ps-actions">
+          <button class="ps-button ps-primary" type="submit">{{ _("Save settings") }}</button>
+          <a class="ps-button"
+             data-switch="general"
+             href="{{ url_for('settings.page') }}">{{ _("Cancel") }}</a>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endblock %}

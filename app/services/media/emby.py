@@ -365,6 +365,11 @@ class EmbyClient(JellyfinClient):
         allow_mobile_uploads = bool(getattr(inv, "allow_mobile_uploads", False))
 
         # Fall back to server defaults if not set on invitation
+        from app.services import enrollment
+
+        if enrollment.for_invite(inv):
+            # The explicit enrollment policy already applied in configure_invited_user.
+            return success, message
         if not allow_downloads:
             allow_downloads = bool(getattr(current_server, "allow_downloads", False))
         if not allow_live_tv:

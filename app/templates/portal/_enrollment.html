@@ -1,0 +1,86 @@
+<section id="more-services" aria-labelledby="more-services-heading">
+  <h2 id="more-services-heading" class="hub-section">{{ _("More services") }}</h2>
+  <div class="hub-grid">
+    {% for option in more_services %}
+      {% set server = option.server %}
+      {% set mode = option.policy.mode %}
+      {% set state = option.status %}
+      {% set actionable = state in ("new", "declined", "expired", "revoked", "ready") %}
+      <article class="portal-card hub-service hub-offer">
+        <div class="hub-heading">
+          {{ icons.logo(server.server_type) }}
+          <div>
+            <h3 class="portal-heading">{{ server.name }}</h3>
+            {% if server.server_type not in server.name|lower %}<p class="portal-muted">{{ server.server_type|capitalize }}</p>{% endif %}
+          </div>
+          {% if state == "pending" %}
+            <span class="hub-label">{{ _("Pending approval") }}</span>
+          {% elif state == "ready" %}
+            <span class="hub-active">{{ _("Ready to set up") }}</span>
+          {% elif state == "setup" %}
+            <span class="hub-label">{{ _("Setup in progress") }}</span>
+          {% elif state == "new" and mode == "self" %}
+            <span class="hub-active">{{ _("Self-service") }}</span>
+          {% endif %}
+        </div>
+        {% if state == "pending" %}
+          <p class="portal-muted">{{ _("Your request is with an administrator. You can check back here for the decision.") }}</p>
+        {% elif state == "ready" %}
+          <p class="portal-muted">{{ _("Finish setup to add this service to your account.") }}</p>
+        {% elif state == "external" %}
+          <p class="portal-muted">{{ _("You already have an invitation. Use the original link or contact your administrator.") }}</p>
+        {% elif state == "setup" %}
+          <p class="portal-muted">{{ _("Finish setup using your original invitation. Contact your administrator if you need help.") }}</p>
+        {% elif state == "accepted" %}
+          <p class="portal-muted">{{ _("Setup is complete. Sign in again to refresh your services.") }}</p>
+        {% else %}
+          {% if state == "declined" %}
+            <p class="portal-muted">{{ _("Your last request was declined. Contact your administrator if you have questions.") }}</p>
+          {% elif state in ("expired","revoked") %}
+            <p class="portal-muted">{{ _("Your previous invitation is no longer active.") }}</p>
+          {% endif %}
+          <p class="portal-muted">
+            {% if mode == "request" %}
+              {{ _("An administrator must approve access before you can start setup.") }}
+            {% elif server.server_type == "plex" %}
+              {{ _("Connect your Plex account to this Hub.") }}
+            {% else %}
+              {{ _("Set up your login and link it to this Hub account.") }}
+            {% endif %}
+          </p>
+          {% if option.policy.duration %}
+            <p class="hub-label">{{ ngettext("Up to %(num)s day", "Up to %(num)s days", option.policy.duration|int) }}</p>
+          {% endif %}
+        {% endif %}
+        {% if actionable %}
+          {% set setup_email = option.row.email if state == "ready" else email %}
+          {% if server.server_type == "plex" %}
+            <p class="portal-muted">{{ _("Use a Plex account with the email %(email)s.", email=setup_email) }}</p>
+          {% elif state == "ready" %}
+            <p class="portal-muted">{{ _("Use %(email)s for setup.", email=setup_email) }}</p>
+          {% endif %}
+          <p class="hub-label">{{ _("Access is limited to your current membership term. Sign back in to the Hub after setup.") }}</p>
+          {% if not fresh_login %}
+            <a class="portal-link" href="#account">{{ _("Verify your email to continue") }}</a>
+          {% else %}
+            <form method="post"
+                  action="{{ url_for('portal.continue_enrollment', request_id=option.row.id) if state == 'ready' else url_for('portal.enroll_service', server_id=server.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="mode" value="{{ mode }}">
+              <button type="submit"
+                      class="{{ 'portal-button-secondary' if mode == 'request' and state != 'ready' else 'portal-button' }}">
+                {% if state == "ready" %}
+                  {{ _("Continue setup") }}
+                {% elif mode == "request" %}
+                  {{ _("Request access") }}
+                {% else %}
+                  {{ _("Set up %(platform)s", platform=server.server_type|capitalize) }}
+                {% endif %}
+              </button>
+            </form>
+          {% endif %}
+        {% endif %}
+      </article>
+    {% endfor %}
+  </div>
+</section>

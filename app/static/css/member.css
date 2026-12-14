@@ -95,3 +95,8 @@ dialog.hub-password { margin:auto; width:min(29rem, calc(100% - 2rem)); max-heig
 .hub-password-extra:has(:checked) { border-color:var(--hub-accent); background:var(--hub-highlight); }
 .hub-password .hub-actions { justify-content:flex-end; }
 body:has(.hub-password[open]) { overflow:hidden; }
+
+.hub-offer form, .hub-offer > .portal-link { margin-top:auto; }
+.hub-offer button { width:100%; }
+.hub-offer .hub-heading { flex-wrap:wrap; }
+.hub-offer .hub-heading > div { flex-basis:7rem; overflow-wrap:anywhere; }

@@ -150,7 +150,7 @@
     <script src="{{ url_for('static', filename='js/connection-form.js', v=app_version) }}"></script>
     {% block layout_scripts %}
       {# The settings page can also load as a full page without admin.html. #}
-      {% if (request.blueprint == "settings" or request.endpoint in ("admin.hub_settings","admin.seerr_settings")) and not request.headers.get("HX-Request") %}
+      {% if (request.blueprint == "settings" or request.endpoint in ("admin.hub_settings","admin.seerr_settings","admin.enrollment_settings")) and not request.headers.get("HX-Request") %}
         {% include "partials/editor_assets.html" %}
       {% endif %}
       {# In-app browser escape: public pages only, on a full page load. #}

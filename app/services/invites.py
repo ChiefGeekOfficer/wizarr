@@ -51,6 +51,12 @@ def is_invite_valid(code: str) -> tuple[bool, str]:
             return False, "Invitation has expired."
     if invitation.used is True and invitation.unlimited is not True:
         return False, "Invitation has already been used."
+    from app.services import enrollment
+
+    try:
+        enrollment.authorize(invitation)
+    except enrollment.EnrollmentError as exc:
+        return False, str(exc)
     return True, "okay"
 
 
@@ -69,7 +75,7 @@ def _get_form_list(form: Any, key: str) -> list[str]:
 
 
 def create_invite(
-    form: Any, *, source_user_id=None, source_invite_key=None
+    form: Any, *, source_user_id=None, source_invite_key=None, commit=True
 ) -> Invitation:
     """Takes a WTForms or dict-like `form` with the same keys as your old version."""
     # Metadata stays on the invitation; it is not a media-user name or policy.
@@ -298,7 +304,8 @@ def create_invite(
         reference=f"Invite #{invite.id}",
         staged=True,
     )
-    db.session.commit()
+    if commit:
+        db.session.commit()
     return invite
 
 

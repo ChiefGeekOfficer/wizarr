@@ -23,6 +23,7 @@ from app.playback_models import PlaybackGroup
 from app.services import (
     announcements,
     audit,
+    enrollment,
     hub,
     hub_guides,
     playback_sync,
@@ -155,6 +156,7 @@ def _home(accounts, *, plan=None, password_results=None):
     return render_template(
         "portal/home.html",
         services=services,
+        more_services=enrollment.options(accounts),
         request_sites=list(requests.values()),
         discover_enabled=seerr.enabled(),
         resources=hub.resources(),
@@ -172,6 +174,42 @@ def _home(accounts, *, plan=None, password_results=None):
         playback=playback,
         **portal_extras(accounts),
     )
+
+
+def _enrollment_return():
+    return redirect(url_for("portal.index", _anchor="more-services"), code=303)
+
+
+@portal_bp.post("/services/<int:server_id>/enroll")
+@limiter.limit("10 per 15 minutes")
+def enroll_service(server_id):
+    accounts = portal_accounts(fresh=True)
+    try:
+        row = enrollment.enroll(
+            accounts, server_id, expected_mode=request.form.get("mode", "")
+        )
+        if row.state in ("self", "approved"):
+            invite = enrollment.ready_invite(accounts, row.id)
+            return redirect(url_for("public.invite", code=invite.code), code=303)
+    except enrollment.EnrollmentError as exc:
+        flash(str(exc), "portal-error")
+        return _enrollment_return()
+    flash(
+        _("Request received. Check More services for the decision."), "portal-success"
+    )
+    return _enrollment_return()
+
+
+@portal_bp.post("/services/<int:request_id>/continue")
+@limiter.limit("15 per 15 minutes")
+def continue_enrollment(request_id):
+    accounts = portal_accounts(fresh=True)
+    try:
+        invite = enrollment.ready_invite(accounts, request_id)
+    except enrollment.EnrollmentError as exc:
+        flash(str(exc), "portal-error")
+        return _enrollment_return()
+    return redirect(url_for("public.invite", code=invite.code), code=303)
 
 
 @portal_bp.get("/guide/<int:account_id>")

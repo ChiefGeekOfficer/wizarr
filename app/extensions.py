@@ -181,6 +181,16 @@ def register_scheduled_jobs(app, target_scheduler, now: datetime | None = None):
 
     from app.services.announcements import dispatch
     from app.services.audit import prune
+    from app.services.enrollment_mail import dispatch as dispatch_enrollment_mail
+
+    target_scheduler.add_job(
+        id="enrollment_delivery",
+        func=dispatch_enrollment_mail,
+        args=[app],
+        trigger="interval",
+        seconds=15,
+        **JOB_OPTIONS,
+    )
 
     target_scheduler.add_job(
         id="announcement_delivery",
