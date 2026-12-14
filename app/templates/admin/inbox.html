@@ -12,7 +12,7 @@
   </div>
 {% endmacro %}
 {% macro labels(row) %}
-  {% set states = {"pending":_("Pending"),"approved":_("Approved"),"declined":_("Declined"),"self":_("Self-service")} %}
+  {% set states = {"seerr_review":_("Link review"),"seerr_linked":_("Linked"),"seerr_closed":_("Dismissed"),"pending":_("Pending"),"approved":_("Approved"),"declined":_("Declined"),"self":_("Self-service")} %}
   <span class="ps-pill {{ 'ps-amber' if row.state == 'pending' else 'ps-neutral' }}">{{ states[row.state] }}</span>
   {% if row.state in ("approved","self") %}
     {% set stage = status(row) %}
@@ -32,7 +32,7 @@
         <a class="ps-link" href="{{ url_for('admin.enrollment_settings') }}">{{ _("Enrollment settings") }}</a>
       </nav>
       {% if item %}
-        <h1 class="ps-title">{{ _("Review request") if item.state == "pending" else _("Enrollment details") }}</h1>
+        <h1 class="ps-title">{{ _("Review request") if item.state in ("pending","seerr_review") else _("Request details") }}</h1>
         {% if error %}<p class="ps-notice ps-red" role="alert">{{ ui.icon("warning") }} {{ error }}</p>{% endif %}
         <section class="ps-panel ps-stack">
           <div class="ps-heading">
@@ -42,7 +42,15 @@
           {% if item.decided_at %}
             <p class="ps-muted">{{ _("Decision") }} · {{ stamp(item.decided_at) }}</p>
           {% endif %}
-          {% if item.state == "pending" %}
+          {% if item.state == "seerr_review" %}
+            <p>{{ _("A possible Seerr account already exists. Confirm ownership before linking its request history. Dismissing this review lets the member try again.") }}</p>
+            <form method="post" class="ps-actions">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <a class="ps-button ps-primary"
+                 href="{{ url_for('admin.seerr_settings',review=item.id) }}">{{ _("Review Seerr match") }}</a>
+              <button class="ps-button" name="action" value="dismiss">{{ _("Dismiss review") }}</button>
+            </form>
+          {% elif item.state == "pending" %}
             {% if can_approve %}
               <div>
                 <h3>{{ _("Access on approval") }}</h3>
@@ -75,7 +83,7 @@
         </section>
         <section class="ps-panel ps-stack">
           <h2>{{ _("Email delivery") }}</h2>
-          {% set events = {"requested":_("Admin alert"),"approved":_("Approval"),"declined":_("Decline"),"self":_("Setup")} %}
+          {% set events = {"seerr":_("Seerr review"),"requested":_("Admin alert"),"approved":_("Approval"),"declined":_("Decline"),"self":_("Setup")} %}
           {% set statuses = {"sent":_("Sent"),"failed":_("Failed"),"sending":_("Sending"),"unknown":_("Unconfirmed"),"queued":_("Queued"),"skipped":_("Skipped")} %}
           {% for attempt in attempts %}
             <div class="ps-heading delivery-entry">
@@ -99,7 +107,7 @@
       {% else %}
         <header>
           <h1 class="ps-title">{{ _("Inbox") }}</h1>
-          <p class="ps-muted">{{ _("Review requests for additional services and follow email delivery.") }}</p>
+          <p class="ps-muted">{{ _("Review service requests, link existing Seerr accounts and check email delivery.") }}</p>
         </header>
         {% if not configured %}
           <div class="ps-notice ps-amber">
@@ -124,7 +132,7 @@
             <div class="ps-actions">
               {{ labels(row) }}
               <a class="ps-button"
-                 href="{{ url_for('admin.inbox_detail', request_id=row.id) }}">{{ _("Review") if row.state == "pending" else _("Details") }}</a>
+                 href="{{ url_for('admin.inbox_detail', request_id=row.id) }}">{{ _("Review") if row.state in ("pending","seerr_review") else _("Details") }}</a>
             </div>
           </article>
         {% else %}

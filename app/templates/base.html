@@ -9,6 +9,8 @@
     <link rel="stylesheet"
           href="{{ url_for('static', filename='css/main.css', v=app_version) }}" />
     {% if request.blueprint in ("admin", "settings") %}
+      <link rel="stylesheet"
+            href="{{ url_for('static',filename='css/settings-feedback.css') }}">
       <script defer src="{{ url_for('static',filename='js/settings-tabs.js') }}"></script>
     {% endif %}
     {# defer: no inline script calls htmx while the page parses. #}

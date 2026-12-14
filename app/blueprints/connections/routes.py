@@ -5,6 +5,7 @@ from flask import (
     redirect,
     render_template,
     request,
+    session,
     url_for,
 )
 from flask_babel import gettext as _
@@ -115,7 +116,7 @@ def create_connection():
         db.session.add(connection)
         db.session.commit()
 
-        flash(_("Connection created successfully!"), "success")
+        session["connections_saved"] = True
 
         if request.headers.get("HX-Request"):
             return list_connections()
@@ -151,7 +152,7 @@ def edit_connection(connection_id: int):
 
         db.session.commit()
 
-        flash(_("Connection updated successfully!"), "success")
+        session["connections_saved"] = True
 
         if request.headers.get("HX-Request"):
             return list_connections()

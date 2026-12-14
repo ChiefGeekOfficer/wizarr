@@ -8,6 +8,112 @@
   const buttons = () => Array.from(tabs().querySelectorAll("[data-section]"));
   const find = name => buttons().find(button => button.dataset.section === name);
 
+  let feedbackTimer;
+  function dismissFeedback() {
+    clearTimeout(feedbackTimer);
+    document.querySelector(".settings-feedback")?.remove();
+  }
+
+  function notify(message, kind) {
+    if (!tabs()) return;
+    dismissFeedback();
+    const box = document.createElement("div");
+    box.className = "settings-feedback";
+    box.dataset.kind = kind;
+    // The dashboard scrolls inside its fixed navigation shell.
+    const content = tabs().closest("#content");
+    if (content) box.style.top = Math.max(0, content.getBoundingClientRect().top) + 12 + "px";
+    const icon = document.createElement("span");
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = kind === "success" ? "✓" : "!";
+    const text = document.createElement("p");
+    text.setAttribute("role", kind === "success" ? "status" : "alert");
+    text.setAttribute("aria-atomic", "true");
+    const close = document.createElement("button");
+    close.type = "button";
+    close.setAttribute("aria-label", tabs().dataset.dismiss);
+    close.textContent = "×";
+    close.onclick = dismissFeedback;
+    box.append(icon, text, close);
+    document.body.append(box);
+    text.textContent = message;
+    if (kind === "success") {
+      const start = () => { clearTimeout(feedbackTimer); feedbackTimer = setTimeout(dismissFeedback, 5500); };
+      box.onmouseenter = box.onfocusin = () => clearTimeout(feedbackTimer);
+      box.onmouseleave = box.onfocusout = start;
+      start();
+    }
+  }
+
+  function showResult(root) {
+    const marker = root?.querySelector("[data-settings-result]");
+    if (!marker) return;
+    notify(marker.textContent.trim(), marker.dataset.settingsResult);
+    marker.remove();
+  }
+
+  // Keep the member list filter across settings panel replacement.
+  const filters = new WeakMap();
+  document.addEventListener("htmx:beforeRequest", event => {
+    const {target, xhr, elt} = event.detail;
+    if (!tabs()) return;
+    if (target === body() || target.id === "content") dismissFeedback();
+    if (target !== body() || !elt.matches("form")) return;
+    const filter = body().querySelector("[data-member-filter]");
+    if (filter && elt.closest("[data-member]")) filters.set(xhr, filter.value);
+  });
+
+  function filterMembers(input) {
+    const term = input.value.trim().toLowerCase();
+    for (const row of body().querySelectorAll("[data-member]")) {
+      row.hidden = !row.querySelector(".ps-heading > div").textContent.toLowerCase().includes(term);
+    }
+  }
+
+  document.addEventListener("input", event => {
+    if (event.target.matches("[data-member-filter]")) filterMembers(event.target);
+    if (event.target.closest("#tab-body form")) dismissFeedback();
+  });
+
+  document.addEventListener("click", event => {
+    if (event.target.closest("[data-jump-members]")) {
+      const field = body().querySelector("[data-member-filter]") || body().querySelector("[data-members-heading]");
+      field.focus({preventScroll:true});
+      field.scrollIntoView({block:"center"});
+    }
+    if (event.target.closest("[data-close-review]")) {
+      const row = event.target.closest("[data-member]");
+      row.querySelector("[data-review]").remove();
+      row.querySelector("[data-find-seerr]").focus();
+    }
+  });
+
+  document.addEventListener("htmx:afterSettle", event => {
+    if (!tabs()) return;
+    const {target, xhr} = event.detail;
+    if (target === body()) {
+      const input = body().querySelector("[data-member-filter]");
+      if (input && filters.has(xhr)) {
+        input.value = filters.get(xhr);
+        filterMembers(input);
+      }
+      focusMember();
+    }
+    if (target === body() || target.closest("#tab-body")) showResult(target);
+  });
+  function focusMember() {
+    const row = body()?.querySelector("[data-active-member]");
+    if (!row || row.hidden) return;
+    const panel = row.querySelector("[data-review]") || row;
+    panel.focus({preventScroll:true});
+    panel.scrollIntoView({block:"center"});
+  }
+  for (const name of ["htmx:sendError", "htmx:timeout", "htmx:responseError"]) {
+    document.addEventListener(name, event => {
+      if (tabs() && event.detail.target === body()) notify(tabs().dataset.failed, "error");
+    });
+  }
+
   function select(button, remember) {
     for (const tab of buttons()) {
       tab.setAttribute("aria-pressed", String(tab === button));
@@ -96,6 +202,14 @@
     const panel = body()?.querySelector("[data-panel]");
     if (!panel || panel.dataset.ready) return;
     panel.dataset.ready = "true";
+    for (const card of panel.querySelectorAll(".enrollment-service")) {
+      const mode = card.querySelector("select");
+      const update = () => {
+        for (const field of card.querySelectorAll("input")) field.disabled = mode.value === "hidden";
+      };
+      mode.addEventListener("change", update);
+      update();
+    }
     const list = panel.querySelector("#hub-resources");
     if (list) new MutationObserver(() => {
       list.closest("form").dataset.modified = "true";
@@ -158,6 +272,8 @@
     if (panel) {
       select(find(panel.dataset.panel), false);
       setupPanel();
+      showResult(body());
+      requestAnimationFrame(focusMember);
     } else {
       const name = new URL(location.href).searchParams.get("tab");
       (find(name) || find("general")).click();

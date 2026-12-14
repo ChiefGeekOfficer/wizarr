@@ -13,6 +13,7 @@ from app.services import audit, invitation_email, portal_auth
 _KEY = "enrollment_admin_recipients_private"
 _EVENTS = {
     "requested": "pending",
+    "seerr": "seerr_review",
     "approved": "approved",
     "declined": "declined",
     "self": "self",
@@ -108,7 +109,7 @@ def notify(row, event):
     """Queue private deliveries in the same transaction as the enrollment event."""
     if row.state != _EVENTS[event]:
         return
-    targets = _admins() if event == "requested" else [row.email]
+    targets = _admins() if event in ("requested", "seerr") else [row.email]
     for target in targets or [""]:
         entry = EnrollmentMail(enrollment=row, event=event, recipient=target)
         if not target:
@@ -131,9 +132,16 @@ def _prepare(entry):
         )
     if not row or row.state != _EVENTS.get(entry.event):
         return False
-    if entry.event == "requested":
+    if entry.event in ("requested", "seerr"):
         if entry.recipient not in _admins():
             return False
+        if entry.event == "seerr":
+            return portal_auth.prepare_mail(
+                entry.recipient,
+                f"/admin/inbox/{row.id}",
+                "Seerr account needs review",
+                "A Hub member may already have a Seerr account. Review the match in the admin inbox before linking request history.",
+            )
         return portal_auth.prepare_mail(
             entry.recipient,
             f"/admin/inbox/{row.id}",
@@ -246,7 +254,7 @@ def retry(entry_id):
     if not previous or not previous.retryable:
         raise ValueError("Delivery is no longer eligible for retry.")
     targets = [previous.recipient]
-    if previous.event == "requested":
+    if previous.event in ("requested", "seerr"):
         admins = _admins()
         if previous.recipient not in admins:
             existing = {

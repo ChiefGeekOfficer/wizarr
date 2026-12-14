@@ -8,7 +8,7 @@ from flask_babel import _
 
 from app.extensions import db
 from app.models import MediaServer
-from app.services import audit, enrollment, enrollment_mail
+from app.services import audit, enrollment, enrollment_mail, seerr_reviews
 
 
 def _revision(data):
@@ -106,8 +106,13 @@ def settings():
     return response
 
 
+PENDING = ("pending", "seerr_review")
+
+
 def pending_count():
-    return enrollment.Enrollment.query.filter_by(state="pending").count()
+    return enrollment.Enrollment.query.filter(
+        enrollment.Enrollment.state.in_(PENDING)
+    ).count()
 
 
 def _page(error=None, **context):
@@ -131,11 +136,11 @@ def index():
     query = db.select(model)
     failed = model.id.in_(enrollment_mail.failed_ids())
     if view == "pending":
-        query = query.filter_by(state="pending").order_by(model.id)
+        query = query.where(model.state.in_(PENDING)).order_by(model.id)
     elif view == "delivery":
         query = query.where(failed).order_by(model.id.desc())
     elif view == "history":
-        query = query.where(model.state != "pending").order_by(model.id.desc())
+        query = query.where(model.state.notin_(PENDING)).order_by(model.id.desc())
     else:
         abort(404)
     return _page(
@@ -166,7 +171,9 @@ def detail(request_id):
                     raise ValueError(
                         _("Email delivery failed. Check the delivery history below.")
                     )
-            elif action in {"approve", "decline"}:
+            elif action == "dismiss" and item.state == "seerr_review":
+                seerr_reviews.dismiss(item)
+            elif action in {"approve", "decline"} and item.state == "pending":
                 if action == "approve" and request.form.get("revision") != revision:
                     raise ValueError(
                         _(

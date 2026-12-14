@@ -1,3 +1,4 @@
+{% if saved %}<p role="status" data-settings-result="success">{{ _("General settings saved.") }}</p>{% elif form.errors %}<p role="alert" data-settings-result="error">{{ _("Check the highlighted fields and save again.") }} {{ form.errors.values()|first|first }}</p>{% endif %}
 <div id="create-api-key-modal"></div>
 <section class="animate__animated animate__fadeIn">
   <div class="space-y-4">

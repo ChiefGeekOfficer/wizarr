@@ -6,3 +6,11 @@
 .enrollment fieldset label { display: flex; gap: .5rem; align-items: center; font-weight: 400; cursor: pointer; padding-block: .4rem; }
 .enrollment .ps-heading > div { min-width: 0; }
 .enrollment .delivery-entry { border-top: 1px solid var(--line); padding-top: 1rem; }
+/* A hidden service only needs the mode selector. */
+.enrollment .enrollment-service:has(option[value="hidden"]:checked) fieldset,
+.enrollment .enrollment-service:has(option[value="hidden"]:checked) .enrollment-fields label:last-child { display:none; }
+@container (min-width: 36rem) {
+  .playback.enrollment .enrollment-service:has(option[value="hidden"]:checked) {
+    flex-direction:row; align-items:center; justify-content:space-between;
+  }
+}

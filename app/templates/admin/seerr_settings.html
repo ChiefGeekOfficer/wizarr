@@ -33,53 +33,24 @@
            href="{{ url_for('admin.hub_settings') }}">{{ _("Hub settings") }}</a>
       </nav>
       <header>
-        <h1 class="ps-title">{{ _("Seerr requests") }}</h1>
+        <div class="ps-heading">
+          <h1 class="ps-title">{{ _("Seerr requests") }}</h1>
+        {% if connected %}<button class="ps-button"
+        type="button"
+        data-jump-members>{{ _("Portal members") }} · {{ members|length }} ↓</button>{% endif %}</div>
+        {% if review_id %}<a class="ps-link" href="{{ url_for('admin.inbox') }}">{{ _("Back to inbox") }}</a>{% endif %}
         <p class="ps-muted">{{ _("Use one Seerr library for all Hub members. Existing server connections stay unchanged.") }}</p>
       </header>
       {% if error %}
-        <p class="ps-notice ps-red" role="alert">{{ ui.icon("warning") }} {{ error }}</p>
+        <p data-settings-result="error" class="ps-notice ps-red" role="alert">{{ ui.icon("warning") }} {{ error }}</p>
       {% elif warning %}
-        <p class="ps-notice ps-amber" role="status">{{ ui.icon("warning") }} {{ warning }}</p>
+        <p data-settings-result="warning"
+           class="ps-notice ps-amber"
+           role="status">{{ ui.icon("warning") }} {{ warning }}</p>
       {% elif message %}
-        <p class="ps-notice ps-green" role="status">{{ ui.icon("check") }} {{ _(message) }}</p>
-      {% endif %}
-      {% if selected and not error %}
-        <section class="ps-panel ps-stack">
-          <h2>{{ _("Link requests for") }} {{ selected.username }}</h2>
-          <form method="post"
-                action="{{ url_for('admin.seerr_settings') }}"
-                hx-post="{{ url_for('admin.seerr_settings') }}"
-                hx-target="#tab-body"
-                class="hub-destination">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            {{ fields("search",selected) }}
-            <label>
-              {{ _("Seerr username or email") }}<input name="query" maxlength="254" value="{{ query }}" required>
-            </label>
-            <button class="ps-button">{{ _("Search") }}</button>
-          </form>
-          <p class="ps-muted">{{ _("Only regular, unlinked Seerr members appear. Search another address if their Plex email differs.") }}</p>
-          {% for match in matches %}
-            <form method="post"
-                  action="{{ url_for('admin.seerr_settings') }}"
-                  hx-post="{{ url_for('admin.seerr_settings') }}"
-                  hx-target="#tab-body"
-                  class="hub-server ps-stack">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              {{ fields("link",selected) }}
-              <input type="hidden" name="token" value="{{ match.token }}">
-              <strong>{{ match.username or _("Member") }} · #{{ match.uid }} · {{ match.email }}</strong>
-              <label class="hub-hide">
-                <input type="checkbox" name="confirmed" value="yes" required>{{ _("I verified that this Seerr account belongs to this member. They can see its request history and submit requests under its permissions.") }}
-              </label>
-              <div>
-                <button class="ps-button ps-primary">{{ _("Link account") }}</button>
-              </div>
-            </form>
-          {% else %}
-            <p class="ps-notice ps-amber">{{ _("No eligible match found. Check the address and permissions or allow creation for new users below.") }}</p>
-          {% endfor %}
-        </section>
+        <p data-settings-result="success"
+           class="ps-notice ps-green"
+           role="status">{{ ui.icon("check") }} {{ _(message) }}</p>
       {% endif %}
       <section class="ps-panel ps-stack">
         <div class="ps-heading">
@@ -161,21 +132,24 @@
       {% if connected %}
         <section class="ps-panel ps-stack">
           <div>
-            <h2>{{ _("Portal members") }} · {{ members|length }}</h2>
+            <h2 tabindex="-1" data-members-heading>{{ _("Portal members") }} · {{ members|length }}</h2>
             <p class="ps-muted">{{ _("Link existing Seerr accounts to keep their request history. Removing a link leaves the Seerr account intact.") }}</p>
           </div>
           {% if members %}
             <label>
-              {{ _("Find a member") }}<input type="search"
-       oninput="for (const row of document.querySelectorAll('[data-member]')) row.hidden=!row.textContent.toLowerCase().includes(this.value.trim().toLowerCase())">
+              {{ _("Find a member") }}<input type="search" data-member-filter>
             </label>
           {% endif %}
           {% for item in members %}
-            <div class="hub-server" data-member>
+            <div class="hub-server"
+                 data-member="{{ item.user.id }}"
+                 tabindex="-1"
+                 {% if item.user.id == focus_id %}data-active-member{% endif %}>
               <div class="ps-heading">
                 <div>
                   <strong>{{ item.user.username }}</strong>
                   <p class="ps-muted">{{ item.email }}</p>
+                  {% if item.link and not item.problem %}<span class="ps-pill ps-green">{{ _("Linked") }}</span>{% endif %}
                   {% if item.link %}<p>{{ _("Seerr") }} #{{ item.link.remote_id }} · {{ item.link.email }}</p>{% endif %}
                   {% if item.problem %}<p class="ps-notice ps-amber">{{ item.problem }}</p>{% endif %}
                 </div>
@@ -199,10 +173,55 @@
                         hx-post="{{ url_for('admin.seerr_settings') }}"
                         hx-target="#tab-body">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    {{ fields("search",item.user) }}<button class="ps-button">{{ _("Find in Seerr") }}</button>
+                    {{ fields("search",item.user) }}<button class="ps-button"
+        data-find-seerr>{{ _("Find in Seerr") }}</button>
                   </form>
                 {% endif %}
               </div>
+              {% if selected == item.user and not error %}
+                <section class="ps-stack seerr-review" data-review tabindex="-1">
+                  <div class="ps-heading">
+                    <h3>{{ _("Link requests for") }} {{ selected.username }}</h3>
+                    <button type="button" class="ps-button" data-close-review>{{ _("Cancel") }}</button>
+                  </div>
+                  <form method="post"
+                        action="{{ url_for('admin.seerr_settings') }}"
+                        hx-post="{{ url_for('admin.seerr_settings') }}"
+                        hx-target="#tab-body"
+                        class="hub-destination">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    {{ fields("search",selected) }}
+                    <label>
+                      {{ _("Seerr username or email") }}<input name="query"
+       maxlength="254"
+       value="{{ query }}"
+       required>
+                    </label>
+                    <button class="ps-button">{{ _("Search") }}</button>
+                  </form>
+                  <p class="ps-muted">{{ _("Only regular, unlinked Seerr members appear. Search another address if their Plex email differs.") }}</p>
+                  {% for match in matches %}
+                    <form method="post"
+                          action="{{ url_for('admin.seerr_settings') }}"
+                          hx-post="{{ url_for('admin.seerr_settings') }}"
+                          hx-target="#tab-body"
+                          class="hub-server ps-stack">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      {{ fields("link",selected) }}
+                      <input type="hidden" name="token" value="{{ match.token }}">
+                      <strong>{{ match.username or _("Member") }} · #{{ match.uid }} · {{ match.email }}</strong>
+                      <label class="hub-hide">
+                        <input type="checkbox" name="confirmed" value="yes" required>{{ _("I verified that this Seerr account belongs to this member. They can see its request history and submit requests under its permissions.") }}
+                      </label>
+                      <div>
+                        <button class="ps-button ps-primary">{{ _("Link account") }}</button>
+                      </div>
+                    </form>
+                  {% else %}
+                    <p class="ps-notice ps-amber">{{ _("No eligible match found. Check the address and permissions or verify the account is not already linked.") }}</p>
+                  {% endfor %}
+                </section>
+              {% endif %}
             </div>
           {% else %}
             <p>{{ _("Enable portal access in Users to add members here.") }}</p>

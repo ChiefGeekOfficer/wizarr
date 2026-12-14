@@ -235,3 +235,74 @@ def test_failed_save_never_echoes_key(admin_client, remote):
     assert BASE in response.text and form["public_url"] in response.text
     assert "Re-enter the API key" in response.text
     assert not seerr.config()
+
+
+def test_existing_account_activation_queues_one_review_and_links(
+    admin_client, app, account, remote, session, monkeypatch
+):
+    from app.services import enrollment_mail, seerr_reviews
+    from app.services.enrollment import Enrollment
+    from tests.test_portal_actions import _login
+
+    monkeypatch.setattr(auth, "portal_available", lambda: True)
+    enrollment_mail.set_recipients("admin@example.org")
+    seerr.save(BASE, KEY, active=True, auto=True)
+    remote.users = [remote.profile]
+    browser = app.test_client()
+    _login(browser, account)
+    for _ in range(2):
+        result = browser.post("/account/discover/activate")
+        assert result.status_code == 200
+        assert "Account link pending" in result.text
+    assert "Activate requests" not in browser.get("/account/discover").text
+    row = Enrollment.query.one()
+    assert row.state == "seerr_review" and not row.server_id
+    mail = enrollment_mail.EnrollmentMail.query.one()
+    assert mail.event == "seerr" and mail.recipient == "admin@example.org"
+    assert "Seerr" in admin_client.get("/admin/inbox").text
+    detail = f"/admin/inbox/{row.id}"
+    assert "Review Seerr match" in admin_client.get(detail).text
+    assert admin_client.post(detail, data={"action": "approve"}).status_code == 400
+    page = admin_client.get(f"{PATH}?review={row.id}")
+    assert "Alice · #4" in page.text and "data-active-member" in page.text
+    token = re.search('name="token" value="([^"]+)"', page.text)[1]
+    result = admin_client.post(
+        PATH,
+        data={
+            "action": "link",
+            "token": token,
+            "account": account.id,
+            "confirmed": "yes",
+        },
+    )
+    assert result.status_code == 303
+    session.expire_all()
+    assert row.state == "seerr_linked" and not seerr_reviews.pending([account])
+    assert "Linked" in admin_client.get(detail).text
+    assert seerr.member([account]).user_id == 4
+    assert not any(c[0] == "POST" for c in remote.calls)
+
+
+def test_seerr_review_requires_current_access_and_can_be_dismissed(
+    admin_client, account, remote, session
+):
+    from app.services import seerr_reviews
+
+    seerr.save(BASE, KEY, active=True, auto=True)
+    remote.users = [remote.profile]
+    with pytest.raises(seerr.ReviewPending):
+        seerr.member([account], provision=True)
+    row = seerr_reviews.pending([account])
+    auth.grant_portal([account], False)
+    session.commit()
+    remote.calls.clear()
+    assert admin_client.get(f"{PATH}?review={row.id}").status_code == 400
+    assert not remote.calls
+    assert (
+        admin_client.post(
+            f"/admin/inbox/{row.id}", data={"action": "dismiss"}
+        ).status_code
+        == 303
+    )
+    session.expire_all()
+    assert row.state == "seerr_closed"

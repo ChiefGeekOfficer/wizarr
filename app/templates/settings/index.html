@@ -18,6 +18,8 @@
       <div class="settings-navigation mb-5 lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100dvh-11rem)] lg:overflow-y-auto">
         {# Hover preloads share hx-sync and can cancel the selected tab request. #}
         <ul id="settings-tabs"
+            data-dismiss="{{ _('Dismiss') }}"
+            data-failed="{{ _('Couldn’t confirm your changes. Check your connection and try again.') }}"
             data-root="{{ url_for('settings.page') }}"
             data-confirm="{{ _('Discard your unsaved settings?') }}"
             aria-label="{{ _('Settings sections') }}"

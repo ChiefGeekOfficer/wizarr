@@ -293,7 +293,7 @@ def create_step():
             )
 
         if _commit_or_rollback():
-            flash(_("Step created"), "success")
+            flash(_("Step created"), "wizard-save")
 
         # HTMX target refresh depending on origin
         if request.headers.get("HX-Request"):
@@ -369,7 +369,7 @@ def create_preset():
             )
             db.session.add(step)
             if _commit_or_rollback():
-                flash(_("Preset step created successfully"), "success")
+                flash(_("Preset step created successfully"), "wizard-save")
 
             # HTMX refresh
             if request.headers.get("HX-Request"):
@@ -418,7 +418,7 @@ def edit_step(step_id: int):
             step.require_interaction = bool(form.require_interaction.data)
 
         if _commit_or_rollback():
-            flash(_("Step updated"), "success")
+            flash(_("Step updated"), "wizard-save")
 
         # HTMX refresh
         if request.headers.get("HX-Request"):
@@ -456,7 +456,7 @@ def delete_step(step_id: int):
 
     db.session.delete(step)
     if _commit_or_rollback():
-        flash(_("Step deleted"), "success")
+        flash(_("Step deleted"), "wizard-save")
 
     # For HTMX requests return the updated steps list fragment so the client
     # can refresh the table without a full page reload. Otherwise fall back
@@ -536,7 +536,7 @@ def create_bundle():
         )
         db.session.add(bundle)
         if _commit_or_rollback():
-            flash(_("Bundle created"), "success")
+            flash(_("Bundle created"), "wizard-save")
 
         # For HTMX requests return the updated bundles list fragment so the client
         # can refresh the table without a full page reload. Otherwise fall back
@@ -566,7 +566,7 @@ def edit_bundle(bundle_id: int):
         bundle.name = form.name.data
         bundle.description = form.description.data or None
         if _commit_or_rollback():
-            flash(_("Bundle updated"), "success")
+            flash(_("Bundle updated"), "wizard-save")
 
         # For HTMX requests return the updated bundles list fragment so the client
         # can refresh the table without a full page reload. Otherwise fall back
@@ -590,7 +590,7 @@ def delete_bundle(bundle_id: int):
     bundle = db.get_or_404(WizardBundle, bundle_id)
     db.session.delete(bundle)
     if _commit_or_rollback():
-        flash(_("Bundle deleted"), "success")
+        flash(_("Bundle deleted"), "wizard-save")
 
     if request.headers.get("HX-Request"):
         return list_bundles()
@@ -734,7 +734,7 @@ def add_steps(bundle_id: int):
         bundle.steps.append(WizardBundleStep(step_id=sid_int, position=next_pos))
         next_pos += 1
     if _commit_or_rollback():
-        flash(_("Steps added"), "success")
+        flash(_("Steps added"), "wizard-save")
     if request.headers.get("HX-Request"):
         return list_bundles()
     return redirect(url_for("wizard_admin.list_bundles"))
@@ -746,7 +746,7 @@ def delete_bundle_step(bundle_step_id: int):
     bundle_step = db.get_or_404(WizardBundleStep, bundle_step_id)
     db.session.delete(bundle_step)
     if _commit_or_rollback():
-        flash(_("Orphaned step removed"), "success")
+        flash(_("Orphaned step removed"), "wizard-save")
 
     if request.headers.get("HX-Request"):
         return list_bundles()
@@ -884,7 +884,7 @@ def import_steps():
                 success_msg += _(" and updated {} existing items").format(
                     result.updated_count
                 )
-            flash(success_msg, "success")
+            flash(success_msg, "wizard-save")
         else:
             flash(_("Import failed: {}").format(result.message), "error")
             for error in result.errors:

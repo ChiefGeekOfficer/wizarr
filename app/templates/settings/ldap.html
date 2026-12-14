@@ -1,3 +1,4 @@
+{% if saved %}<p role="status" data-settings-result="success">{{ _("LDAP settings saved.") }}</p>{% elif form.errors %}<p role="alert" data-settings-result="error">{{ _("Check the highlighted fields and save again.") }} {{ form.errors.values()|first|first }}</p>{% endif %}
 <section class="animate__animated animate__fadeIn">
   <div class="p-6 space-y-8">
     <!-- Page Header -->

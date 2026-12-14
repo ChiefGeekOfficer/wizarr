@@ -23,18 +23,29 @@ def _member(view):
             )
             return view(accounts, client, **kwargs)
         except seerr.SeerrError as exc:
+            if request.method == "GET" and request.args.get("label") == "1":
+                return "", 204
+            if isinstance(exc, seerr.ReviewPending):
+                return render_template(
+                    "portal/discover.html",
+                    accounts=accounts,
+                    error=str(exc),
+                    review_pending=True,
+                ), 200
             unlinked = isinstance(exc, seerr.Unlinked)
             if request.method == "POST":
                 audit.portal("Media requests", accounts, outcome="Failed")
-            if request.method == "GET" and request.args.get("label") == "1":
-                return "", 204
             activate = unlinked and seerr.auto_provision()
             return render_template(
                 "portal/discover.html",
                 accounts=accounts,
                 error=str(exc),
                 activate=activate,
-            ), 200 if activate else (409 if unlinked else 502)
+            ), 200 if activate else (
+                409
+                if unlinked or request.endpoint == "portal.discover_activate"
+                else 502
+            )
 
     return run
 

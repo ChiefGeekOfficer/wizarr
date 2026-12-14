@@ -10,6 +10,7 @@ from flask import (
     render_template,
     render_template_string,
     request,
+    session,
     url_for,
 )
 from flask_login import login_required
@@ -173,6 +174,7 @@ def create_server():
 
             logging.error(f"Failed to sync users for new server {server.name}: {exc}")
 
+        session["servers_saved"] = True
         return redirect(url_for("media_servers.list_servers"))
     # GET
     return render_template(
@@ -267,6 +269,7 @@ def edit_server(server_id):
         # The URL or key can have changed: the next sync and health check
         # must use the new values.
         invalidate_server_caches(server.id)
+        session["servers_saved"] = True
         return redirect(url_for("media_servers.list_servers"))
     # GET → modal
     return render_template(

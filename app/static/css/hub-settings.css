@@ -26,3 +26,9 @@
 .hub-preview { background: var(--soft); margin-top: .75rem; border-radius: .6rem; padding: .65rem .8rem; font-weight: 550; }
 .hub-settings [data-save-error][hidden] { display: none; }
 .hub-settings [data-save-error] { white-space: pre-line; }
+.hub-settings [data-member] { scroll-margin-block: 5rem; overflow-wrap: anywhere; }
+.hub-settings [data-member][hidden], .hub-settings .seerr-review[hidden] { display:none; }
+.hub-settings .seerr-review { padding:1rem; margin-top:1rem; border:1px solid var(--line); border-left:4px solid var(--brand); border-radius:.85rem; background:var(--paper); scroll-margin-block:4rem; }
+.hub-settings .seerr-review .hub-hide { align-items:flex-start; line-height:1.55; font-weight:500; }
+.hub-settings .seerr-review input[type=checkbox] { flex:none; margin-top:.2rem; }
+.hub-settings [data-member]:focus-visible, .hub-settings .seerr-review:focus-visible { outline:2px solid var(--brand); outline-offset:3px; }

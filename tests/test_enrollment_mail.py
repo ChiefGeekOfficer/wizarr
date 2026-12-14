@@ -146,3 +146,22 @@ def test_interrupted_dispatch_and_superseded_retry(app, session, request_row):
     with pytest.raises(ValueError):
         mail.retry(entry.id)
     assert not FakeSMTP.messages
+
+
+def test_seerr_review_notifies_admin_once(app, session, approved, mail_setup):  # noqa: F811
+    from app.services import seerr_reviews
+
+    mail.set_recipients("admin@example.org")
+    session.commit()
+    for _ in range(2):
+        seerr_reviews.enqueue([approved], approved.email, "http://seerr:5055")
+    row = seerr_reviews.pending([approved])
+    mail.dispatch(app)
+    session.expire_all()
+    assert len(FakeSMTP.messages) == 1
+    message, envelope = FakeSMTP.messages[0]
+    assert envelope["to_addrs"] == ["admin@example.org"]
+    assert "Seerr" in message["Subject"]
+    assert f"/admin/inbox/{row.id}" in message.get_content()
+    assert approved.email not in str(message)
+    assert mail.attempts(row)[0].status == "sent"

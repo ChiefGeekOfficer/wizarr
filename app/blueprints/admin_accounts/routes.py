@@ -59,7 +59,7 @@ def create_admin():
                 staged=True,
             )
             db.session.commit()
-            flash(_("Admin created"), "success")
+            flash(_("Admin created"), "admin-save")
             return redirect(url_for("admin_accounts.list_admins"))
     # GET or POST-with-errors: render modal
     if request.headers.get("HX-Request"):
@@ -95,7 +95,7 @@ def edit_admin(admin_id):
             # A new password ends the other sessions of the account.
             if form.password.data and is_current_admin(acc):
                 keep_signed_in()
-            flash(_("Admin updated"), "success")
+            flash(_("Admin updated"), "admin-save")
             return redirect(url_for("admin_accounts.list_admins"))
     if request.headers.get("HX-Request"):
         return render_template("modals/edit-admin.html", form=form, admin=acc)

@@ -50,9 +50,11 @@
         <p class="ps-muted">{{ _("Choose what members see when they sign in. Media server and connection settings stay unchanged.") }}</p>
       </header>
       {% if error %}
-        <p class="ps-notice ps-red" role="alert">{{ ui.icon("warning") }} {{ error }}</p>
+        <p data-settings-result="error" class="ps-notice ps-red" role="alert">{{ ui.icon("warning") }} {{ error }}</p>
       {% elif saved %}
-        <p class="ps-notice ps-green" role="status">{{ ui.icon("check") }} {{ _("Hub settings saved.") }}</p>
+        <p data-settings-result="success"
+           class="ps-notice ps-green"
+           role="status">{{ ui.icon("check") }} {{ _("Hub settings saved.") }}</p>
       {% endif %}
       <form method="post"
             action="{{ url_for('admin.hub_settings') }}"
@@ -68,6 +70,7 @@
                    maxlength="80"
                    placeholder="{{ default_name }}"
                    value="{{ name }}">
+            <span class="ps-muted">{{ _("Leave blank to use the member site name from General settings.") }}</span>
           </label>
         </div>
         <section class="ps-panel ps-stack">

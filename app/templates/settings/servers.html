@@ -1,3 +1,5 @@
+{% if session.pop("servers_saved", False) %}<p role="status"
+   data-settings-result="success">{{ _("Server settings saved.") }}</p>{% endif %}
 <div id="create-server-modal"></div>
 <section class="py-8 animate__animated animate__fadeIn">
   <div class="container px-4 mx-auto">

@@ -76,7 +76,7 @@ def config():
 
 
 def hub_name():
-    return config().get("name") or f"{member_name()} Hub"
+    return config().get("name") or member_name()
 
 
 def resources():

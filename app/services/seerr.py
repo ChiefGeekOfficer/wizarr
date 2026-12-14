@@ -44,6 +44,13 @@ class SeerrError(Exception):
     """Safe to display. Do not propagate upstream response bodies or secrets."""
 
 
+class ReviewPending(SeerrError):
+    def __init__(self):
+        super().__init__(
+            "An administrator needs to link your existing Seerr account. Your request is in the admin inbox. Return here after approval to see your request history."
+        )
+
+
 class Unlinked(SeerrError):
     """No link exists yet. Creation still requires a deliberate POST."""
 
@@ -292,8 +299,11 @@ def _persist(accounts, uid, stamp, profile, *, created):
         fingerprint=stamp,
         email=profile["email"],
     )
+    from app.services import seerr_reviews
+
     db.session.add(link)
     try:
+        seerr_reviews.resolve(link.binding)
         db.session.flush()
         audit.record(
             "Portal" if created else "Administration",
@@ -326,10 +336,12 @@ def _create(accounts, cfg):
     check(cfg)
     email = auth.communication_email(accounts[0]).lower()
     addresses = {auth.portal_email(a).lower() for a in accounts} | {email}
-    if any(candidates(address) for address in addresses):
-        raise SeerrError(
-            "Ask your administrator to review your existing Seerr account."
-        )
+    for address in sorted(addresses):
+        if candidates(address):
+            from app.services import seerr_reviews
+
+            seerr_reviews.enqueue(accounts, address, cfg["url"])
+            raise ReviewPending()
     # Use a random, discarded password so Seerr does not email separate credentials.
     created = _call(
         cfg,
@@ -392,10 +404,14 @@ def member(accounts, *, provision=False):
                 "Your account changed. Ask your administrator to review the Seerr link."
             )
         profile = _verify(cfg, link.remote_id, link.fingerprint)
-    elif provision and cfg.get("auto") is True:
-        profile = _create(accounts, cfg)
     else:
-        raise Unlinked("Ask your administrator to link your Seerr account.")
+        from app.services import seerr_reviews
+
+        if seerr_reviews.pending(accounts):
+            raise ReviewPending()
+        if not provision or cfg.get("auto") is not True:
+            raise Unlinked("Ask your administrator to link your Seerr account.")
+        profile = _create(accounts, cfg)
     return _Member(cfg, profile)
 
 

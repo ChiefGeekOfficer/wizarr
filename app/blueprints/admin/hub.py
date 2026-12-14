@@ -84,7 +84,7 @@ def settings():
             centralized=centralized,
             resources=resources,
             name=name,
-            default_name=f"{member_name()} Hub",
+            default_name=member_name(),
             error=error,
             saved=request.method == "GET" and request.args.get("saved") == "1",
         ),

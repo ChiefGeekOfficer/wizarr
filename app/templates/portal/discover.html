@@ -69,7 +69,11 @@
     {% if error %}
       <section class="portal-card space-y-4">
         <h1>{{ _("Media requests") }}</h1>
-        {% if activate %}
+        {% if review_pending %}
+          <h2 class="portal-heading">{{ _("Account link pending") }}</h2>
+          <p role="status">{{ error }}</p>
+          <a class="portal-link" href="{{ url_for('portal.discover') }}">{{ _("Check status") }}</a>
+        {% elif activate %}
           <p>{{ _("Activate requests with your member email to browse movies and TV shows, request titles and check their progress.") }}</p>
           <form method="post" action="{{ url_for('portal.discover_activate') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

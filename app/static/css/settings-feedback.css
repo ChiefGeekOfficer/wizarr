@@ -1,0 +1,28 @@
+.settings-feedback {
+  position:fixed; z-index:10000; top:calc(env(safe-area-inset-top, 0px) + 1rem);
+  left:50%; transform:translateX(-50%); width:max-content; max-width:min(34rem,calc(100vw - 2rem));
+  display:flex; gap:.75rem; align-items:center; padding:.55rem .55rem .55rem 1rem;
+  background:#065f46; color:white; border-radius:.95rem; border:1px solid #ffffff42;
+  box-shadow:0 10px 30px #0f172a38,0 2px 6px #0f172a24;
+  font-size:1rem; font-weight:600; line-height:1.45;
+}
+.settings-feedback[data-kind=error] { background:#9f1239; }
+.settings-feedback[data-kind=warning] { background:#854d0e; }
+.settings-feedback > span { font-size:1.2rem; flex:none; text-align:center; width:1.75rem; border-radius:50%; background:#ffffff24; }
+.settings-feedback p { white-space:pre-line; overflow-wrap:anywhere; max-height:32vh; overflow:auto; margin:0; }
+.settings-feedback button { flex:none; width:2.75rem; height:2.75rem; font-size:1.4rem; color:inherit; border-radius:.6rem; }
+.settings-feedback button:is(:focus-visible,:hover) { background:#ffffff25; outline:2px solid white; }
+#tab-body form.htmx-request button[type=submit], #tab-body form.htmx-request button:not([type]) { opacity:.65; cursor:progress; }
+/* Keep the primary action close while editing long forms. */
+#tab-body .playback [data-settings-form] > .ps-actions:last-child {
+  position:sticky; bottom:0; z-index:3; padding:.65rem;
+  padding-bottom:max(.65rem,env(safe-area-inset-bottom,0px)); background:var(--paper);
+  border:1px solid var(--line); border-radius:.85rem; box-shadow:0 -4px 16px #0f172a0b;
+  display:flex; flex-direction:row; gap:.65rem; align-items:center; flex-wrap:wrap;
+}
+#tab-body .playback [data-settings-form] > .ps-actions:last-child > .ps-button { width:auto; }
+#tab-body .playback [data-settings-form] :is(select,input,textarea) { scroll-margin-block:6rem; }
+#tab-body .playback .ps-panel.ps-stack, #tab-body .playback [data-settings-form] { gap:.85rem; }
+@media (max-width: 520px) {
+  #tab-body .playback [data-settings-form] > .ps-actions:last-child > .ps-primary { flex:1; }
+}

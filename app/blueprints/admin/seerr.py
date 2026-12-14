@@ -5,8 +5,9 @@ from flask_babel import gettext as _
 
 from app.extensions import db
 from app.models import User
-from app.services import audit, seerr
+from app.services import audit, seerr, seerr_reviews
 from app.services import portal_auth as auth
+from app.services.enrollment import Enrollment
 
 _MESSAGES = {
     "save": "Seerr settings saved.",
@@ -90,11 +91,14 @@ def settings():
     warning = None
     cfg = seerr.config()
     selected = None
+    focus_id = request.args.get("member", type=int)
+    review_id = request.args.get("review", type=int)
     query = ""
     matches = []
     if request.method == "POST":
         form = request.form
         action = form.get("action")
+        focus_id = form.get("account", type=int)
         try:
             if action == "save":
                 seerr.save(
@@ -131,7 +135,7 @@ def settings():
                 db.session.commit()
             elif action == "search":
                 accounts = _selected()
-                selected = accounts[0]
+                selected = db.session.get(User, focus_id)
                 query = form.get("query", "").strip()[:254] or auth.communication_email(
                     selected
                 )
@@ -143,7 +147,9 @@ def settings():
                     "Confirm the accounts belong to the same person."
                 )
             if action in _MESSAGES:
-                return redirect(url_for("admin.seerr_settings", done=action), 303)
+                return redirect(
+                    url_for("admin.seerr_settings", done=action, member=focus_id), 303
+                )
         except seerr.SeerrError as exc:
             error = (
                 _defaults_help(exc.value)
@@ -170,6 +176,29 @@ def settings():
                 if form.get("key"):
                     error += " " + _("Re-enter the API key before saving.")
     members, stale = _members() if cfg.get("secret") else ([], [])
+    if request.method == "GET" and review_id:
+        row = db.session.get(Enrollment, review_id)
+        accounts = seerr_reviews.current(row, cfg.get("url", ""))
+        matching = next(
+            (
+                m
+                for m in members
+                if m["user"] in accounts and not m["problem"] and not m["link"]
+            ),
+            None,
+        )
+        if not matching:
+            error = _(
+                "This review is closed or the member’s access changed. Return to the inbox to check the request."
+            )
+        else:
+            selected = matching["user"]
+            focus_id = selected.id
+            query = row.email
+            try:
+                matches = seerr.review(accounts, query)
+            except seerr.SeerrError as exc:
+                error = str(exc)
     response = make_response(
         render_template(
             "admin/seerr_settings.html",
@@ -182,6 +211,8 @@ def settings():
             members=members,
             stale=stale,
             selected=selected,
+            focus_id=focus_id,
+            review_id=review_id,
             query=query,
             matches=matches,
             message=message,

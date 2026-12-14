@@ -110,5 +110,5 @@ def test_hub_settings(admin_client, session, app):
     )
     assert hub.resources()[0]["url"] == "https://status.example.org"
     assert admin_client.post(path, data={"hub_name": ""}).status_code == 303
-    assert hub.hub_name() == "Wizarr Hub" and hub.resources() == []
+    assert hub.hub_name() == "Wizarr" and hub.resources() == []
     assert hub.service_for(emby) == {"url": "https://watch.example.org", "requests": []}

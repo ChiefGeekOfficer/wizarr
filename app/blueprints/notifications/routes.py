@@ -6,6 +6,7 @@ from flask import (
     redirect,
     render_template,
     request,
+    session,
     url_for,
 )
 from flask_login import login_required
@@ -146,6 +147,7 @@ def create():
             agent = Notification(**form)
             db.session.add(agent)
             db.session.commit()
+            session["notifications_saved"] = True
             return redirect(url_for(".list_agents"))
 
         # on failure, re-render the HTMX modal with an error
@@ -272,6 +274,7 @@ def edit(agent_id):
             agent.pushover_api_token = form["pushover_api_token"]
             agent.notification_events = form["notification_events"]
             db.session.commit()
+            session["notifications_saved"] = True
             return redirect(url_for(".list_agents"))
 
         # on failure, re-render the HTMX modal with an error

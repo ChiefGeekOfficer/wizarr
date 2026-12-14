@@ -19,11 +19,14 @@
         <p class="ps-muted">{{ _("Choose which services members can add in the Hub. Require approval to review each request, or allow self-service for immediate setup.") }}</p>
       </header>
       {% if error %}
-        <p class="ps-notice ps-red" role="alert">{{ ui.icon("warning") }} {{ error }}</p>
+        <p data-settings-result="error" class="ps-notice ps-red" role="alert">{{ ui.icon("warning") }} {{ error }}</p>
       {% elif request.args.get("saved") %}
-        <p class="ps-notice ps-green" role="status">{{ ui.icon("check") }} {{ _("Enrollment settings saved.") }}</p>
+        <p data-settings-result="success"
+           class="ps-notice ps-green"
+           role="status">{{ ui.icon("check") }} {{ _("Enrollment settings saved.") }}</p>
       {% elif request.args.get("tested") %}
-        <p class="ps-notice ps-green"
+        <p data-settings-result="success"
+           class="ps-notice ps-green"
            role="status">{{ ui.icon("check") }} {{ _("Test email sent to the saved addresses.") }}</p>
       {% endif %}
       {% if configured %}
@@ -48,7 +51,7 @@
         <section class="ps-panel ps-stack">
           <div>
             <h2>{{ _("Admin notifications") }}</h2>
-            <p class="ps-muted">{{ _("New requests always appear in the inbox. Add admin email addresses separated by commas to receive alerts.") }}</p>
+            <p class="ps-muted">{{ _("Service requests and Seerr account reviews appear in the inbox. For email alerts, enter admin addresses separated by commas.") }}</p>
           </div>
           <label>
             {{ _("Admin email") }}
@@ -75,7 +78,7 @@
         </div>
         {% for server in servers %}
           {% set config = options[server.id] %}
-          <section class="ps-panel ps-stack">
+          <section class="ps-panel ps-stack enrollment-service">
             <div class="ps-media">
               {{ ui.logo(server.server_type) }}
               <div>

@@ -272,7 +272,7 @@ def general_settings():
             current.get("hide_support_banner", False)
         )
         _save_settings(data)
-        flash(_("Settings saved successfully!"), "success")
+        session["general_saved"] = True
         # Reload settings from database and create a fresh form to display updated values
         current = _load_settings()
         form = GeneralSettingsForm(data=current)
@@ -281,7 +281,12 @@ def general_settings():
 
     if request.headers.get("HX-Request"):
         response = make_response(
-            render_template("settings/general.html", form=form, app_version=app_version)
+            render_template(
+                "settings/general.html",
+                form=form,
+                app_version=app_version,
+                saved=not banner_changed and session.pop("general_saved", False),
+            )
         )
         if banner_changed:
             # The banner belongs to the outer admin shell, not the settings tab.
@@ -415,8 +420,9 @@ def ldap_settings():
         config.admin_group_dn = form.admin_group_dn.data
 
         db.session.commit()
-        flash(_("LDAP configuration saved successfully"), "success")
-        return render_template("settings/ldap.html", form=form, config=config)
+        return render_template(
+            "settings/ldap.html", form=form, config=config, saved=True
+        )
 
     # Populate form with existing config
     if config and request.method == "GET":

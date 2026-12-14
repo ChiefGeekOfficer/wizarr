@@ -1,3 +1,5 @@
+{% if session.pop("notifications_saved", False) %}<p role="status"
+   data-settings-result="success">{{ _("Notification settings saved.") }}</p>{% endif %}
 <div id="create-modal"></div>
 <section class="animate__animated animate__fadeIn">
   <div class="p-6 space-y-8">
