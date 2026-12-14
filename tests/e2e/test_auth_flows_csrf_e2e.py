@@ -73,6 +73,7 @@ def test_last_admin_delete_shows_its_error(page: Page, guarded_url, admin_user):
 
     page.click(f"[data-admin-id='{admin_user.id}'] button[hx-delete]")
 
-    expect(page.locator("#tab-body")).to_contain_text(
-        "You cannot delete the last admin account."
-    )
+    warning = page.locator(".settings-feedback").get_by_role("alert")
+    expect(warning).to_have_text("You cannot delete the last admin account.")
+    expect(warning).to_be_in_viewport()
+    expect(page.locator(f"[data-admin-id='{admin_user.id}']")).to_be_visible()
